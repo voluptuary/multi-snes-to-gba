@@ -44,6 +44,35 @@ def verify(image, rows):
         raise ValueError("unexpected reset path to $C0:88B1")
     entry(0xc088b1, "eb_reset_nested_call")
 
+    def expect(pc, data):
+        if image[pc:pc+len(data)] != data:
+            raise ValueError(f"unexpected reset sequence at $C0:{pc:04X}")
+
+    # Mode 1 and no special queue. Check the actual taken path, including
+    # the two balanced DP changes and return, before trusting DBR at JSR.
+    expect(0x811b, bytes.fromhex("a9 ff ff 8d 02 24"))
+    expect(0x812d, bytes.fromhex("a9 01 00 8d 2e 00"))
+    expect(0x88b1, bytes.fromhex("e2 20 c2 10 a2 00 00 8e 04 25 8e 06 26 8e 08 27 "
+                                 "8e 0a 28 ae 2e 00 ca f0 03"))
+    expect(0x88cd, bytes.fromhex("a2 00 05 8e 03 00 a2 00 07 8e 05 00 a2 00 07 "
+                                 "8e 07 00 a9 80 8d 0a 00 a9 e0 0b"))
+    stores = b"".join(bytes((0x85, y)) for y in range(1, 256, 4))
+    for page in (5, 6):
+        expect(0x88e7 + (page-5)*132, bytes((0xf4, 0, page, 0x2b)) + stores)
+    expect(0x89ef, bytes.fromhex("2b c2 20 6b"))
+    expect(0x8b26, bytes.fromhex("c2 30 20 8e 8b"))
+    entry(0xc08b8e, "eb_reset_queues")
+
+    # PHP/PLP preserves P. $2402=$FFFF skips all special calls; each
+    # CPX is 0 vs 0 (carry set), so no sprite emitter is reached.
+    expect(0x8b8e, bytes.fromhex("08 c2 20"))
+    for i in range(4):
+        pc = 0x8b91 + i*48
+        expect(pc, bytes((0xad, 2, 0x24, 0xc9, i, 0, 0xd0, 3)))
+        expect(pc+11, bytes.fromhex("a2 00 00 80 1b"))
+        expect(pc+43, bytes((0xec, 4+2*i, 0x25+i, 0x90, 0xe0)))
+    expect(0x8c51, bytes.fromhex("28 60"))
+
 
 def verified_images():
     lines = (ROOT / "docs/flag-ledger.tsv").read_text().splitlines()
@@ -60,4 +89,4 @@ def verified_images():
 
 if __name__ == "__main__":
     for game, image in verified_images():
-        print(f"{game}: byte-identical rebuild and four reset contracts verified")
+        print(f"{game}: byte-identical rebuild and reset contracts verified")

@@ -369,3 +369,12 @@ Both paths restore D and return M/X=16/16, DBR/PBR=`$7E/$C0`.
 and all 1,024 list bytes with both images for modes 1, 0, 2, $0101 and
 $FFFF. Non-cold modes are synthetic. Strict Thumb compilation and `make`
 passed. The 84-byte function is not yet connected to the launcher or OBJ.
+
+### Empty queue path
+
+Both images passed `make -C port reset-check` through `$C0:8B28` JSR
+`$C0:8B8E` (16/16, `$7E/$C0`). After the mode-1 list reset, `$2402`
+is `$FFFF` and all four queue byte counts are zero. Each BNE skips the
+special call, and CPX sets carry so no emitter runs. PLP/RTS at `$C0:8C51`
+restores status and leaves banks unchanged. Nonempty queues are not
+verified. Thumb header syntax and plain `make` passed.
