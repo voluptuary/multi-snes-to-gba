@@ -10,8 +10,38 @@ class State(Structure):
         "field_a3", "field_2402")] + [("field_09", c_uint8), ("display_shadow", c_uint8)]
 
 
+class SpriteLists(Structure):
+    _fields_ = [("queues", c_uint16 * 4), ("cursors", c_uint16 * 3),
+                ("remaining", c_uint8), ("lists", (c_uint8 * 512) * 2)]
+
+
+def check_sprites(lib, image, mode):
+    reset = lib.eb_sprite_lists_reset
+    reset.argtypes = [POINTER(SpriteLists), c_uint16]
+    reset.restype = None
+    sprites = SpriteLists()
+    memset(byref(sprites), 0xa5, sizeof(sprites))
+    reset(sprites, mode)
+    index = 0 if mode == 1 else 1
+    start = (0x88cd, 0x89f3)[index]
+    cursors = [int.from_bytes(image[p:p+2], "little")
+               for p in (start+1, start+7, start+13)]
+    if any(sprites.queues) or list(sprites.cursors) != cursors or sprites.remaining != image[start+19]:
+        raise ValueError(f"mode {mode}: wrong sprite list metadata")
+    expected = [bytearray([0xa5]) * 512 for _ in range(2)]
+    for page in range(2):
+        pc = start + 30 + page * 132
+        for op, offset in zip(image[pc:pc+128:2], image[pc+1:pc+128:2]):
+            if op != 0x85:
+                raise ValueError("expected direct-page STA")
+            expected[index][page * 256 + offset] = image[start+24]
+    if bytes(sprites.lists) != b"".join(expected):
+        raise ValueError(f"mode {mode}: incorrect sprite writes")
+
+
 if __name__ == "__main__":
-    seed = CDLL(str(ROOT / "build/eb-reset-test.so")).eb_reset_seed
+    lib = CDLL(str(ROOT / "build/eb-reset-test.so"))
+    seed = lib.eb_reset_seed
     seed.argtypes = [POINTER(State)]
     seed.restype = None
     for game, image in verified_images():
@@ -24,4 +54,6 @@ if __name__ == "__main__":
             expected = int.from_bytes(image[offset:offset + sizeof(kind)], "little")
             if getattr(state, name) != expected:
                 raise ValueError(f"{game}: {name} should be {expected:#x}")
-        print(f"{game}: native reset fields match")
+        for mode in (state.mode, 0, 2, 0x101, 0xffff):
+            check_sprites(lib, image, mode)
+        print(f"{game}: native reset fields and both sprite lists match")

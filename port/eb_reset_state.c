@@ -19,3 +19,22 @@ void eb_reset_seed(eb_reset_state_t *state)
      * A=$8500, N=0,Z=1; C,V unchanged. No CPU flags stored in game data. */
     state->field_09 = 0;
 }
+
+// SRC: $C0:88B1 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+void eb_sprite_lists_reset(eb_sprite_lists_t *sprites, uint16_t mode)
+{
+    /* SEP #$20 / REP #$10: byte A, word X. DEX/BEQ tests all 16
+     * bits. Both branches restore D and M before RTL, leaving X=16.
+     * PLD sets N/Z from saved D ($1F00 on reset); C/V unchanged. */
+    for (uint16_t i = 0; i < 4; ++i)
+        sprites->queued_bytes[i] = 0;
+    const uint16_t list = mode == 1 ? 0 : 1;
+    sprites->low_cursor = list ? 0x0800 : 0x0500;
+    sprites->high_cursor = sprites->high_base = sprites->low_cursor + 0x0200;
+    sprites->remaining = 128;
+
+    /* Two direct pages, 64 byte stores per page. Preserve X, tile,
+     * attributes and the other list. $E0 is a source Y, not a GBA Y. */
+    for (uint16_t i = 0; i < 128; ++i)
+        sprites->lists[list][i].y = 0xe0;
+}

@@ -17,4 +17,19 @@ typedef struct {
 
 void eb_reset_seed(eb_reset_state_t *state);
 
+/* Game-side sprite lists, not GBA OBJ attributes. Source offsets are
+ * selectors only; never cast one to a pointer. */
+typedef struct {
+    uint8_t x, y, tile, attributes;
+} eb_sprite_t;
+
+typedef struct {
+    uint16_t queued_bytes[4]; /* $2504, $2606, $2708, $280A */
+    uint16_t low_cursor, high_cursor, high_base; /* $03, $05, $07 */
+    uint8_t remaining; /* $0A */
+    eb_sprite_t lists[2][128];
+} eb_sprite_lists_t;
+
+void eb_sprite_lists_reset(eb_sprite_lists_t *sprites, uint16_t mode);
+
 #endif

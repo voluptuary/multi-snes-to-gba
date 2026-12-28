@@ -359,3 +359,13 @@ Astra updated `AGENTS.md` to continue after green commits without waiting
 for a new prompt, scope the 1–3 routine limit per milestone, and preserve
 stop conditions and resume notes. Plain `make` and `make -C port reset-check`
 passed. This routing change establishes no new entry states.
+
+### Sprite list reset
+
+`eb_sprite_lists_reset` maps `$C0:88B1` through either RTL (`$89F2`
+or `$8B18`) to native list data. Cold mode 1 selects the first list.
+Both paths restore D and return M/X=16/16, DBR/PBR=`$7E/$C0`.
+`make -C port reset-check` compared queue counts, selectors, capacity
+and all 1,024 list bytes with both images for modes 1, 0, 2, $0101 and
+$FFFF. Non-cold modes are synthetic. Strict Thumb compilation and `make`
+passed. The 84-byte function is not yet connected to the launcher or OBJ.
