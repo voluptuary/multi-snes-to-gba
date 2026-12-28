@@ -494,3 +494,10 @@ and plain `make`. On header mismatch `$EF:0676` calls `$EF:05A9` with
 `$C0:8F22` counts the 20 bytes before the terminator at `$EF:0591`.
 `$C0:8EED` copies those bytes in descending order. Both long calls
 enter 16/16 with `$7E/$C0`. No prefix bytes added to source control.
+
+### Record repair direction
+
+`$EF:086C` and `$EF:0888` both call `$EF:06A2` in 16/16,
+DBR/PBR `$7E/$EF`. A selects the damaged destination, X the surviving
+source. The copy spans exactly the patch stride, not the partition.
+Both patches passed `make -C port reset-thumb-check` and `make`.

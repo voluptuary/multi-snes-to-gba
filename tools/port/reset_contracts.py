@@ -157,6 +157,17 @@ def verify(image, rows):
     expect(0x2f0628, bytes.fromhex("a5 16 22 ed 8e c0 2b 60"))
     entry(0xc08eed, "eb_save_copy_bytes")
     expect(0x8eed, bytes.fromhex("a8 e2 20 80 04 b7 12 97 0e 88 10 f9 c2 30 6b"))
+    # Either invalid record is blanked; A is the destination, X the
+    # surviving source. Both JSRs enter after a 16-bit validation return.
+    expect(0x2f0839, bytes.fromhex("c9 00 00 f0 31 a5 02 20 a9 05"))
+    expect(0x2f084c, bytes.fromhex("c9 00 00 f0 17 a6 0e 8a 20 a9 05"))
+    expect(0x2f0868, bytes.fromhex("a6 0e a5 02 20 a2 06"))
+    expect(0x2f0878, bytes.fromhex("c9 00 00 f0 0e a4 10 98 20 a9 05 a6 02 a4 10 98 20 a2 06 c2 20 2b 60"))
+    entry(0xef06a2, "eb_save_copy_record")
+    expect(0x2f06a2, bytes.fromhex("c2 31 0b 48 7b 69 e0 ff 5b 68 85 1e a9 00 60 85 06 a9 30 00 85 08 a0")
+           + stride + bytes.fromhex("a5 1e 22 32 90 c0"))
+    expect(0x2f06e2, b"\xa0" + stride + bytes.fromhex("8a 22 32 90 c0"))
+    expect(0x2f072b, b"\xa9" + stride + bytes.fromhex("22 ed 8e c0 2b 60"))
 
 
 def verified_images():

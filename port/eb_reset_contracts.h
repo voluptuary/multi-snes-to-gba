@@ -61,4 +61,7 @@ static const snes_flag_contract_t eb_save_prefix_length = {0xc08f22, 16, 16, 0x7
 // SRC: $C0:8EED | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 static const snes_flag_contract_t eb_save_copy_bytes = {0xc08eed, 16, 16, 0x7e, 0xc0};
 
+// SRC: $EF:06A2 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_save_copy_record = {0xef06a2, 16, 16, 0x7e, 0xef};
+
 #endif
