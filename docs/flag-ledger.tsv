@@ -1,5 +1,8 @@
 addr	sym	M	X	DBR	PBR	status
-# Baseline: no verified 65816 entry contracts. Require // SRC: evidence per port/flag_contracts.h.
+# EBBR and EBGSB cold reset only; verify with python3 -m tools.port.reset_contracts.
+$00:8141	eb_reset_vector	8	8	$00	$00	verified
+$C0:8000	eb_reset_init	8	8	$00	$C0	verified
+$C0:8B19	eb_reset_first_call	16	16	$7E	$C0	verified
 # Keep unverified entry states out of data rows; hand off under "## Flag & Bank Ledger" in PROGRESS.md.
 # SPC build dependencies do not establish 65816 entry states.
 # make -C port contracts: use $BB:AAAA, decimal widths, $BB banks; only verified or lifted rows authorize SRC comments.

@@ -306,4 +306,28 @@ header files against verified or lifted ledger states. It passed with zero
 entries, as did plain `make`. Synthetic tests accepted a matching contract
 and rejected pending status, wrong PBR, invalid width, changed DBR and a
 missing row. This checks consistency, not missing annotations or source
-accuracy. Next: establish patch-specific entry evidence before lifting.
+accuracy. The cold-reset evidence below supersedes the zero-entry baseline.
+
+### EBBR / EBGSB cold reset and opening verification
+
+`python3 -m tools.port.reset_contracts` checked both local 4 MiB inputs
+(CRC32 `51bc901b` / `f096a9ad`) against their existing byte-identical
+rebuilds and followed the reset path to the first call in each patch.
+`make -C port contracts`, strict C11 header syntax and plain `make` passed.
+
+* `$00:8141`: reset vector `$FFFC` selects bank zero, E=1 forces M/X=8,
+  DBR/PBR=`$00/$00`. CLC then XCE leaves E=0, C=1, widths unchanged.
+* `$C0:8000`: JML at `$00:8143` changes PBR to `$C0`, not DBR.
+  M/X=8/8, DBR=`$00`. REP `$30` at `$C0:8009` widens both; SEP `$20`
+  at `$C0:8016` narrows only A.
+* `$C0:8B19` via JSL `$C0:8139` only: REP `$30` at `$C0:810A` restores
+  16/16, MVN at `$C0:810F` sets DBR=`$7E`, PBR=`$C0`. No other callers
+  certified. These are entry contracts, not lifted routines or a proof of
+  the controller entry state.
+
+With `build/usr/bin` prepended to PATH, relinked `collection/native.s` and
+`native.c` for ARM7TDMI Thumb at `$08C00000` using existing opening assets.
+All 67,352 bytes matched the engine and opening cartridge at offset `$C00000`.
+`python3 collection/test_native.py` passed the symbol checks and both mGBA
+choices, distinct credits and Start return. This tests the existing opening,
+not a new gameplay build. Gameplay, saves, audio and hardware remain unverified.

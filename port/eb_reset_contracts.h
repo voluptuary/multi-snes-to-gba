@@ -1,0 +1,16 @@
+#ifndef EB_RESET_CONTRACTS_H
+#define EB_RESET_CONTRACTS_H
+
+#include "flag_contracts.h"
+
+/* Both patches, cold reset path only. Not a contract for other callers. */
+// SRC: $00:8141 | ENTRY M=8 X=8 | DBR=$00 PBR=$00
+static const snes_flag_contract_t eb_reset_vector = {0x008141, 8, 8, 0, 0};
+
+// SRC: $C0:8000 | ENTRY M=8 X=8 | DBR=$00 PBR=$C0
+static const snes_flag_contract_t eb_reset_init = {0xc08000, 8, 8, 0, 0xc0};
+
+// SRC: $C0:8B19 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_reset_first_call = {0xc08b19, 16, 16, 0x7e, 0xc0};
+
+#endif
