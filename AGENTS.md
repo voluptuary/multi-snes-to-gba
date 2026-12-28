@@ -52,6 +52,8 @@ Follow the role matching your active agent/model identity (or `[ROLE: ...]` prom
 
 ## Session & escalation discipline (2-strike rule)
 
-- Keep sessions focused on 1–3 routines or a single bug (`/new` between tasks) to prevent context bloat.
+- In an autonomous port loop, a green commit is a checkpoint, not a stopping point. After verification, update `PROGRESS.md` and `docs/flag-ledger.tsv`, commit only your scoped changes, and immediately continue with the next eligible task in your role without waiting for another prompt. If a task is blocked, record it and take the next independent task.
+- Yield when quota or context runs low, no eligible work remains, or a safety, two-strike, rate-limit or explicit user stop applies. Leave a concise resume note with the last completed item, next queued item and modified files. Never retry a rate-limit or context error.
+- Keep each milestone focused on 1–3 routines or a single bug. In autonomous runs, use the recorded checkpoint rather than requiring a manual `/new` between tasks.
 - In a shared checkout, record `git status --short`, `git diff --stat` and the `make` baseline before editing. Preserve inherited changes, including staged work and deleted archives.
 - After two failures caused by your edit, stop and undo only your own broken hunks. Never restore a whole inherited dirty file. Record `Source address & symbol`, `Files touched`, `Exact compiler/test error` and `Suspected root cause` under `## Flag & Bank Ledger` in `PROGRESS.md`. Route cross-file or hardware blockers to Astra.

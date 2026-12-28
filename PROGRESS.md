@@ -352,3 +352,10 @@ freestanding ARM7TDMI Thumb compilation produced 52 bytes of text and no
 undefined symbols. Not linked into the opening. Next: use `mode` at
 `$C0:88C4` when lifting the verified cold path from `$C0:88B1`; other
 callers and the return contract are still unverified.
+
+### Autonomous checkpoint policy
+
+Astra updated `AGENTS.md` to continue after green commits without waiting
+for a new prompt, scope the 1–3 routine limit per milestone, and preserve
+stop conditions and resume notes. Plain `make` and `make -C port reset-check`
+passed. This routing change establishes no new entry states.
