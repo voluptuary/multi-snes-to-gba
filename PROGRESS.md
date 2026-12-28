@@ -617,3 +617,7 @@ also passed. No ARM link, cartridge or runtime behavior was tested.
 Collection targets and menu probe work remain outside this checkpoint.
 
 
+
+HANDOFF | FROM=astra | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
+
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=After watchdog recovery, ROM-free make and port contracts passed without code edits. No new M/X/DBR/PBR evidence or ARM runtime tests.
