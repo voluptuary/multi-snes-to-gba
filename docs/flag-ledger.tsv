@@ -22,6 +22,7 @@ $EF:05A9	eb_save_blank_record	16	16	$7E	$EF	verified
 $C0:8F22	eb_save_prefix_length	16	16	$7E	$C0	verified
 $C0:8EED	eb_save_copy_bytes	16	16	$7E	$C0	verified
 $EF:06A2	eb_save_copy_record	16	16	$7E	$EF	verified
+# $EF:086C/$EF:0888 repair-call paths: verified 16/16 $7E/$EF (both patches, menu-check+make); symbol names not assigned.
 # File menu trace, both patches; see make -C port menu-check.
 $C1:ED5B	eb_file_menu	16	16	$7E	$C1	verified
 $EF:0A68	eb_load_slot	16	16	$7E	$EF	verified

@@ -603,3 +603,10 @@ Added an in-code note that `eb_menu_keys` is a native GBA key adapter,
 not a lifted SNES input scanner, matching the existing ledger comment.
 No entry states, control flow, or build rules changed; plain `make` passed.
 
+### Repair-path ledger note
+
+Recorded `$EF:086C`/`$EF:0888` as a verified-state ledger comment (16/16,
+`$7E/$EF`, both patches per PROGRESS/menu-check evidence) without
+assigning guessed symbol names. `make -C port contracts` and `make` passed.
+
+
