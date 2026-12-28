@@ -561,3 +561,11 @@ partitions after the traced copy and confirmed deletion. The other title's
 8 KiB sentinel stayed intact. `make -C port menu-check reset-thumb-check`
 and `make` passed. These actions require initialized storage and a menu
 caller; this is not yet the playable selector.
+
+### Thumb file action restart
+
+`make -C port reset-thumb-check` rejected same-slot, occupied-destination,
+empty-source and out-of-range copies without writes. For each title it
+copied file 3 to 2, erased 3, compared all SRAM, then restarted with
+only the synthetic SRAM retained. Both reported occupied/occupied/blank
+without repairs. `make` passed. Not physical cartridge verification.

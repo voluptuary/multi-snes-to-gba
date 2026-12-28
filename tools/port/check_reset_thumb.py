@@ -197,6 +197,37 @@ def main():
         fixture[start:start+6*size] = good*2 + blank*2 + good*2
         if cpu.mem_read(SAVE, 32768) != fixture:
             raise ValueError("startup recovery crossed a slot or partition boundary")
+        writes.clear()
+        for src, dst in ((0, 0), (0, 2), (1, 0), (3, 1), (0, 3)):
+            if call("eb_slot_copy", SAVE, game, src, dst):
+                raise ValueError("invalid copy accepted")
+        if call("eb_slot_erase", SAVE, game, 3, RAM+0xc00) or writes:
+            raise ValueError("invalid file action modified SRAM")
+        if not call("eb_slot_copy", SAVE, game, 2, 1):
+            raise ValueError("could not copy file 3 to file 2")
+        fixture[start+2*size:start+4*size] = good*2
+        if cpu.mem_read(SAVE, 32768) != fixture:
+            raise ValueError("wrong copy destination")
+        if not call("eb_slot_erase", SAVE, game, 2, RAM+0xc00):
+            raise ValueError("could not erase file 3")
+        fixture[start+4*size:start+6*size] = blank*2
+        if cpu.mem_read(SAVE, 32768) != fixture or any(
+                width != 1 or not SAVE+start+2*size <= addr < SAVE+start+6*size
+                for addr, width, _ in writes):
+            raise ValueError("file action crossed a slot boundary")
+        retained = bytes(cpu.mem_read(SAVE, 32768))
+        cpu = boot()
+        cpu.mem_write(SAVE, retained)
+        cpu.mem_write(RAM+0xc00, prefix)
+        writes.clear()
+        if call("eb_save_startup", SAVE, game, RAM+0xc00, RAM) or writes:
+            raise ValueError("post-action startup needed repairs")
+        for slot in range(3):
+            if not call("eb_file_row", SAVE, game, slot, RAM):
+                raise ValueError("missing menu row after restart")
+            if cpu.mem_read(RAM+2, 1)[0] != (slot != 2):
+                raise ValueError("wrong menu occupancy after restart")
+    print("Thumb: guarded copy, erase and restarted menu occupancy passed")
     print("Thumb: both formats, clean restarts and mixed three-slot recovery passed")
 
 
