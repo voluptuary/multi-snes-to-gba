@@ -553,3 +553,11 @@ Full 8 KiB comparisons confirmed paired writes and preserved file 3.
 With all three files filled, one Right selected Delete (Copy absent).
 The first script used two Rights, selecting Setup; correcting the input
 made both traces pass. Plain `make` passed.
+
+### Native file actions
+
+`eb_slot_copy` and `eb_slot_erase` matched every byte of both source
+partitions after the traced copy and confirmed deletion. The other title's
+8 KiB sentinel stayed intact. `make -C port menu-check reset-thumb-check`
+and `make` passed. These actions require initialized storage and a menu
+caller; this is not yet the playable selector.

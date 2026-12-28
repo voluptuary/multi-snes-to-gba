@@ -165,6 +165,48 @@ uint32_t eb_file_row(const volatile uint8_t *base, uint32_t game,
     return 1;
 }
 
+// SRC: $EF:0C15 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+uint32_t eb_slot_copy(volatile uint8_t *base, uint32_t game,
+                      uint32_t source, uint32_t destination)
+{
+    eb_file_row_t row;
+    if (source == destination || !eb_file_row(base, game, source, &row) || !row.occupied ||
+        !eb_file_row(base, game, destination, &row) || row.occupied)
+        return 0;
+    /* X=source, A=destination. ASL selects the first record; INX/INC
+     * advance to the second. No carry for indices 0..2. $EF:06A2
+     * copies each record backward, never crossing the patch stride. */
+    const uint16_t size = record_bytes(game);
+    volatile uint8_t *save = base + game * EB_SAVE_BYTES;
+    for (uint16_t c = 0; c < 2; ++c) {
+        const uint16_t src = (2 * source + c) * size;
+        const uint16_t dst = (2 * destination + c) * size;
+        for (uint16_t i = size; i != 0; --i)
+            save[dst+i-1] = save[src+i-1];
+    }
+    return 1;
+}
+
+// SRC: $EF:0BFA | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+uint32_t eb_slot_erase(volatile uint8_t *base, uint32_t game,
+                       uint32_t slot, const uint8_t *prefix)
+{
+    if (!slot_ready(base, game, slot) || !prefix_valid(prefix))
+        return 0;
+    /* ASL/INC select 2*A and 2*A+1. Both blank calls leave M/X=16;
+     * final PLD sets N/Z from the restored D. No CPU status is exported. */
+    const uint16_t size = record_bytes(game);
+    volatile uint8_t *pair = base + game * EB_SAVE_BYTES + 2 * slot * size;
+    for (uint16_t c = 0; c < 2; ++c) {
+        volatile uint8_t *record = pair + c * size;
+        for (uint16_t i = size; i != 0; --i)
+            record[i-1] = 0;
+        for (uint16_t i = EB_PREFIX_BYTES; i != 0; --i)
+            record[i-1] = prefix[i-1];
+    }
+    return 1;
+}
+
 uint32_t eb_slot_load(const volatile uint8_t *base, uint32_t game,
                       uint32_t slot, eb_slot_image_t *out)
 {

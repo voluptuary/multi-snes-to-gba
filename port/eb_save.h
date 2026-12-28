@@ -38,6 +38,13 @@ uint32_t eb_slot_repair(eb_slot_image_t *image, uint32_t game,
 uint32_t eb_save_startup(volatile uint8_t *base, uint32_t game,
                          const uint8_t *prefix, eb_slot_image_t *scratch);
 
+/* Menu actions after startup. Copy requires an empty destination.
+ * Invoke erase only after explicit confirmation in the menu. */
+uint32_t eb_slot_copy(volatile uint8_t *base, uint32_t game,
+                      uint32_t source, uint32_t destination);
+uint32_t eb_slot_erase(volatile uint8_t *base, uint32_t game,
+                       uint32_t slot, const uint8_t *prefix);
+
 /* Zero-based slot. Return 0 for invalid requests or unformatted SRAM.
  * Call only with a complete, patch-formatted pair in separate RAM.
  * Loading preserves damaged records for inspection; storing requires

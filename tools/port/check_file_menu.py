@@ -9,7 +9,7 @@ class Row(Structure):
     _fields_ = [("parameter", c_uint16), ("occupied", c_uint8), ("name", c_uint8 * 6)]
 
 
-def trace_actions(emu, stride):
+def trace_actions(emu, stride, lib, cart, choice):
     """Select file 1, copy to 2, then confirm erase of file 1."""
     emu.unwatch()
     copy, erase, menu = 0xef0c15, 0xef0bfa, 0xc1ed5b
@@ -21,6 +21,11 @@ def trace_actions(emu, stride):
             1140: "right", 1220: "a", 1260: "down", 1300: "a"}
     expected = [copy, menu, erase, menu]
     initial = bytes(emu.sram[:8192])
+    prefix = (c_uint8 * 20).from_buffer_copy(initial[:20])
+    lib.eb_slot_copy.argtypes = [POINTER(c_uint8), c_uint32, c_uint32, c_uint32]
+    lib.eb_slot_erase.argtypes = [POINTER(c_uint8), c_uint32, c_uint32, POINTER(c_uint8)]
+    other = (1-choice)*8192
+    cart[other:other+8192] = b"\xa5" * 8192
     while emu.frame < 1400:
         hit = emu.step(keys.get(emu.frame, 0))
         if not hit:
@@ -34,6 +39,12 @@ def trace_actions(emu, stride):
         if hit.pc == erase and regs["a"] != 0:
             raise ValueError("unexpected erase target")
         if hit.pc == menu:
+            ok = (lib.eb_slot_copy(cart, choice, 0, 1) if expected else
+                  lib.eb_slot_erase(cart, choice, 0, prefix))
+            if not ok or bytes(cart[other:other+8192]) != b"\xa5" * 8192:
+                raise ValueError("native action failed or modified the other game")
+            if bytes(cart[choice*8192:(choice+1)*8192]) != bytes(emu.sram[:8192]):
+                raise ValueError("native action differs from original patch")
             pair = 2 * stride
             blank = initial[:20].ljust(stride, b"\0") * 2
             first = initial[:pair] if expected else blank
@@ -45,7 +56,8 @@ def trace_actions(emu, stride):
 
 
 def check(game, image):
-    row_fn = CDLL(str(ROOT / "build/eb-reset-test.so")).eb_file_row
+    lib = CDLL(str(ROOT / "build/eb-reset-test.so"))
+    row_fn = lib.eb_file_row
     row_fn.argtypes = [POINTER(c_uint8), c_uint32, c_uint32, POINTER(Row)]
     row_fn.restype = c_uint32
     choice = {"ebbr": 0, "ebgsb": 1}[game]
@@ -96,7 +108,7 @@ def check(game, image):
                         or row.parameter != emu.u16(regs["d"]+0x1c) or bytes(row.name) != name):
                     raise ValueError(f"{game}: native row {slot} differs from patch")
             if not expected:
-                trace_actions(emu, stride)
+                trace_actions(emu, stride, lib, cart, choice)
                 print(f"{game}: file rows, copy and confirmed erase verified")
                 return
         raise ValueError(f"{game}: did not reach ${expected[0]:06X}")

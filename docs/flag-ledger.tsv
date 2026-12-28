@@ -25,8 +25,8 @@ $EF:06A2	eb_save_copy_record	16	16	$7E	$EF	verified
 # File menu trace, both patches; see make -C port menu-check.
 $C1:ED5B	eb_file_menu	16	16	$7E	$C1	verified
 $EF:0A68	eb_load_slot	16	16	$7E	$EF	verified
-$EF:0C15	eb_file_copy	16	16	$7E	$EF	verified
-$EF:0BFA	eb_file_erase	16	16	$7E	$EF	verified
+$EF:0C15	eb_file_copy	16	16	$7E	$EF	lifted
+$EF:0BFA	eb_file_erase	16	16	$7E	$EF	lifted
 # eb_file_row projects only primary occupancy, name and row parameter; not the whole loader or menu.
 # eb_slot_payload_mask fuses both passes; successful CMPs set the corresponding copy bit.
 # eb_save_startup uses eb_slot_repair for $EF:0630/$EF:0825; pair-loss bits follow $EF:05A6.
