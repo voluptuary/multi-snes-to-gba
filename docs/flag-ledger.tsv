@@ -2,3 +2,4 @@ addr	sym	M	X	DBR	PBR	status
 # Baseline: no verified 65816 entry contracts. Require // SRC: evidence per port/flag_contracts.h.
 # Keep unverified entry states out of data rows; hand off under "## Flag & Bank Ledger" in PROGRESS.md.
 # SPC build dependencies do not establish 65816 entry states.
+# make -C port contracts: use $BB:AAAA, decimal widths, $BB banks; only verified or lifted rows authorize SRC comments.

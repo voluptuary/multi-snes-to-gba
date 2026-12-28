@@ -298,3 +298,12 @@ rollback with own-hunk recovery, and route cross-file and hardware failures
 to Astra. ROM-free `make` passed before and after the change. No verified
 entry state is available for the collection controller path; do not lift it
 from the prototype's input description.
+
+### ROM-free entry contract check
+
+`make -C port contracts` checks explicit `// SRC:` lines in `port/` C and
+header files against verified or lifted ledger states. It passed with zero
+entries, as did plain `make`. Synthetic tests accepted a matching contract
+and rejected pending status, wrong PBR, invalid width, changed DBR and a
+missing row. This checks consistency, not missing annotations or source
+accuracy. Next: establish patch-specific entry evidence before lifting.

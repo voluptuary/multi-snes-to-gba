@@ -2,6 +2,7 @@
 # Run from the repository root through `make port` / `make port-check`.
 REGION ?= usa
 CC     ?= gcc
+PYTHON ?= python3
 CFLAGS ?= -O1
 GEN    := ../build/port/$(REGION)
 OBJ    := $(GEN)/obj
@@ -13,6 +14,10 @@ OBJS   := $(patsubst $(GEN)/%.c,$(OBJ)/%.o,$(SRC)) $(patsubst core/%.c,$(OBJ)/co
 
 $(GEN)/libsmas.so: $(OBJS)
 	$(CC) -shared -o $@ $^
+
+.PHONY: contracts
+contracts:
+	$(PYTHON) ../tools/port/contracts.py
 
 $(OBJ)/%.o: $(GEN)/%.c core/cpu.h core/gen.h | $(OBJ)
 	$(CC) $(CFLAGS) -std=gnu11 -fPIC -w -Icore -c -o $@ $<
