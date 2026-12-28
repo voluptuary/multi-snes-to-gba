@@ -97,14 +97,30 @@ def verify(image, rows):
     flags &= ~0x30
     expect(0x2f0bd2, bytes.fromhex("20 83 06"))
     entry(0xef0683, "eb_reset_save_scan")
-    # Only the first iteration is proven until the validator's return
-    # contract is known. X=0, CPX #6 takes BCC, TXA forwards index 0.
+    # X=0, CPX #6 takes BCC, TXA forwards index 0.
     expect(0x2f0683, bytes.fromhex("c2 31 0b 7b 69 f0 ff 5b a2 00 00 86 0e 80 09 8a 20 30 06"))
     expect(0x2f069b, bytes.fromhex("e0 06 00 90 f2"))
     entry(0xef0630, "eb_save_record_check")
     expect(0x2f0630, bytes.fromhex("c2 31 0b 48 7b 69 e8 ff 5b 68 aa 86 16 a0"))
     expect(0x2f0640, bytes.fromhex("8a 22 32 90 c0"))
     entry(0xc09032, "eb_save_stride_product")
+    # Product returns in 16-bit A without a bank change. Follow only
+    # already-matching record headers: no repair routine on this path.
+    expect(0x9082, bytes.fromhex("ad b0 00 6b"))
+    expect(0x2f0645, bytes.fromhex("85 06 64 08 18 a5 06 69 00 60 85 06 a5 08 69 30 00 85 08 "
+                                  "a9 91 05 85 0e a9 ef 00 85 10 a5 06 85 12 a5 08 85 14 22 2f 8f c0"))
+    entry(0xc08f2f, "eb_save_header_compare")
+    expect(0x8f2f, bytes.fromhex("e2 20 a0 ff ff c8 b7 0e f0 06 d7 12 f0 f7 a9 01 c2 30 6b"))
+    expect(0x2f066e, bytes.fromhex("c9 00 00 f0 0b"))
+    expect(0x2f067e, bytes.fromhex("a9 00 00 2b 60"))
+    expect(0x2f0696, bytes.fromhex("a6 0e e8 86 0e e0 06 00 90 f2 2b 60"))
+    expect(0x2f0bd5, bytes.fromhex("e2 20 9c 79 9f a2 00 00 86 12 80 0b c2 20 8a 20 25 08 "
+                                  "a6 12 e8 86 12 e0 03 00 90 f0"))
+    entry(0xef0825, "eb_save_slot_pair")
+    # ASL selects record 2*slot; both follow-up paths increment by one.
+    expect(0x2f0825, bytes.fromhex("c2 31 0b 48 7b 69 ee ff 5b 68 a8 84 10 98 0a 85 02 20 c0 07"))
+    expect(0x2f0843, bytes.fromhex("a6 02 e8 86 0e 8a 20 c0 07"))
+    expect(0x2f086f, bytes.fromhex("a4 02 c8 84 10 98 20 c0 07"))
 
 
 def verified_images():

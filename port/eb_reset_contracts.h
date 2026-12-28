@@ -37,4 +37,10 @@ static const snes_flag_contract_t eb_save_record_check = {0xef0630, 16, 16, 0x7e
 // SRC: $C0:9032 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 static const snes_flag_contract_t eb_save_stride_product = {0xc09032, 16, 16, 0x7e, 0xc0};
 
+// SRC: $C0:8F2F | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_save_header_compare = {0xc08f2f, 16, 16, 0x7e, 0xc0};
+
+// SRC: $EF:0825 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_save_slot_pair = {0xef0825, 16, 16, 0x7e, 0xef};
+
 #endif

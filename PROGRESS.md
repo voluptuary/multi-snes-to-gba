@@ -438,3 +438,12 @@ patches passed cold-state comparison, 8,192 descending byte writes only
 to the selected partition on marker mismatch, no writes on marker match,
 and six physical addresses per title. `make` passed. This is synthetic
 memory, not cartridge power-cycle evidence.
+
+### Three independent slots per title
+
+Astra added six-slot isolation to `AGENTS.md` acceptance. With all six
+headers matching, `$C0:8F2F` returns 16/16 and the scan skips repairs.
+`$EF:0BEC` compares against three player slots; `$EF:0825` enters 16/16,
+DBR/PBR `$7E/$EF`. ASL selects `2*slot`; the second record is `2*slot+1`
+on both paths. The two titles use different strides. `make` and
+`make -C port reset-thumb-check` passed. No claim of menu or repair support.

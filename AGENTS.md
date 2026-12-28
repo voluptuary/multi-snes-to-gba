@@ -17,6 +17,8 @@ Decompile the patched SNES games and compile the recovered game logic into nativ
 
 ## Acceptance
 
+Each EarthBound title must expose three independent player save slots. Keep both physical records of each slot together. Saving, copying or erasing one slot must leave the other two slots and the other title untouched. Verify all six slots after power cycles.
+
 Build one selectable cartridge with an English launcher and North American cartridge artwork. Verify both choices, gameplay, input, graphics, audio, timing, and separate saves across power cycles. Check the linked code and dependencies for the runtime boundary above. Report actual test coverage and remaining gaps. Reserve `The EarthBound Collection.gba` for the finished port.
 
 ---

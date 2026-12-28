@@ -10,9 +10,11 @@ $EF:0B9E	eb_reset_bank_ef	16	16	$7E	$EF	verified
 $C0:8F15	eb_reset_save_fill	8	16	$7E	$C0	verified
 # eb_save_begin specializes $C0:8F15 only for X=$2000 and A low=0; no general fill or marker commit.
 $EF:0683	eb_reset_save_scan	16	16	$7E	$EF	verified
-# First scan iteration only; Y=$0550 for EBBR or $0500 for EBGSB at the product call.
+# Matching headers path; Y=$0550 for EBBR or $0500 for EBGSB at the product call.
 $EF:0630	eb_save_record_check	16	16	$7E	$EF	verified
 $C0:9032	eb_save_stride_product	16	16	$7E	$C0	verified
+$C0:8F2F	eb_save_header_compare	16	16	$7E	$C0	verified
+$EF:0825	eb_save_slot_pair	16	16	$7E	$EF	verified
 # eb_save_record projects only the low product for indices 0..5, not full $C0:9032 side effects.
 # make -C port reset-thumb-check exercises native reset/save projections, not unverified return states.
 # eb_sprite_lists_reset: both list branches; caller evidence covers cold reset only.
