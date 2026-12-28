@@ -25,4 +25,10 @@ static const snes_flag_contract_t eb_reset_continue = {0xc0b99a, 16, 16, 0x7e, 0
 // SRC: $EF:0B9E | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
 static const snes_flag_contract_t eb_reset_bank_ef = {0xef0b9e, 16, 16, 0x7e, 0xef};
 
+// SRC: $C0:8F15 | ENTRY M=8 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_reset_save_fill = {0xc08f15, 8, 16, 0x7e, 0xc0};
+
+// SRC: $EF:0683 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_reset_save_scan = {0xef0683, 16, 16, 0x7e, 0xef};
+
 #endif

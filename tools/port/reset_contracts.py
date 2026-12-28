@@ -85,6 +85,19 @@ def verify(image, rows):
     expect(0xb99a, bytes.fromhex("c2 31 22 9e 0b ef"))
     entry(0xef0b9e, "eb_reset_bank_ef")
 
+    # HiROM bank EF. Either the marker matches, or the byte fill restores
+    # 16/16 before both paths reach the same bank-local JSR.
+    marker = image[0x2f0ba7:0x2f0ba9]
+    expect(0x2f0b9e, bytes.fromhex("c2 31 0b 7b 69 ec ff 5b a9") + marker +
+           bytes.fromhex("8d 77 9f a9 fe 7f 85 06 a9 30 00 85 08 a7 06 c9") + marker +
+           bytes.fromhex("f0 15 a9 00 60 85 0e a9 30 00 85 10 a2 00 20 e2 20 a9 00 22 15 8f c0"))
+    flags |= 0x20
+    entry(0xc08f15, "eb_reset_save_fill")
+    expect(0x8f15, bytes.fromhex("e2 20 9b 88 30 04 97 0e 80 f9 c2 30 6b"))
+    flags &= ~0x30
+    expect(0x2f0bd2, bytes.fromhex("20 83 06"))
+    entry(0xef0683, "eb_reset_save_scan")
+
 
 def verified_images():
     lines = (ROOT / "docs/flag-ledger.tsv").read_text().splitlines()

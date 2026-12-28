@@ -391,3 +391,13 @@ plain `make` passed. No launcher integration or nonempty queue support.
 The checked `$C0:8B8D` RTL returns 16/16 to `$C0:813D` JML `$C0:B99A`.
 REP `$31` clears carry before `$C0:B99C` JSL `$EF:0B9E`; both entries
 retain DBR `$7E`, PBR changes from `$C0` to `$EF`. No return assumed.
+
+### Save startup contracts
+
+Both verified images use an 8 KiB save, with a little-endian marker at
+offset `$1FFE`: EBBR `$0530`, EBGSB `$0493`. `$EF:0B9E` compares it
+before the scan. On mismatch `$EF:0BCE` calls `$C0:8F15` (8/16,
+`$7E/$C0`) with X=`$2000`, A low=0. DEY/BMI iterates offsets `$1FFF`
+down to zero. REP `$30` restores 16/16, so both paths reach `$EF:0683`
+via `$EF:0BD2` with DBR/PBR `$7E/$EF`. `make -C port reset-check`,
+Thumb header syntax and plain `make` passed. No save writes performed.
