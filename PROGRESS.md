@@ -466,3 +466,12 @@ five slots still matched, including all three EBGSB slots. Invalid-marker
 loads/stores refused access without writing. Plain `make` passed. This
 does not verify GBA cartridge power cycles. Next: patch-specific record
 validation before wiring unformatted storage into gameplay.
+
+### Record validation contracts
+
+Both patches passed the source checks in `make -C port reset-thumb-check`,
+Thumb header syntax and `make`. From `$EF:0836`, `$EF:07C0` calls
+`$EF:0734` (byte sum) and `$EF:077B` (little-endian word XOR), all
+16/16, DBR/PBR `$7E/$EF`. The payload starts at +$20 and spans $530
+bytes for EBBR or $4E0 for EBGSB, not EBGSB's $493 marker. The comparison
+uses words +$1C and +$1E. No real saves were touched.

@@ -121,6 +121,27 @@ def verify(image, rows):
     expect(0x2f0825, bytes.fromhex("c2 31 0b 48 7b 69 ee ff 5b 68 a8 84 10 98 0a 85 02 20 c0 07"))
     expect(0x2f0843, bytes.fromhex("a6 02 e8 86 0e 8a 20 c0 07"))
     expect(0x2f086f, bytes.fromhex("a4 02 c8 84 10 98 20 c0 07"))
+    entry(0xef07c0, "eb_record_integrity")
+    expect(0x2f07c0, bytes.fromhex("c2 31 0b 48 7b 69 f0 ff 5b 68 aa 86 0e 8a 20 34 07"))
+    entry(0xef0734, "eb_record_sum")
+    # Both routines consume the payload following the 32-byte header.
+    # EBGSB's partition marker is NOT its payload length.
+    stride = image[0x2f063e:0x2f0640]
+    payload = int.from_bytes(stride, "little") - 32
+    for start in (0x2f0734, 0x2f077b):
+        expect(start, bytes.fromhex("c2 31 0b 48 7b 69 f0 ff 5b 68 a0") + stride +
+               bytes.fromhex("22 32 90 c0 85 06 64 08 18 a5 06 69 20 60 85 06 a5 08 "
+                             "69 30 00 85 08 a2 00 00 8a 85 0e 80"))
+    expect(0x2f075f, bytes.fromhex("13 a7 06 29 ff 00 85 02 8a 18 65 02 aa e6 06 a5 0e 1a 85 0e c9")
+           + payload.to_bytes(2, "little") + bytes.fromhex("90 e8 8a 2b 60"))
+    expect(0x2f07d1, bytes.fromhex("85 04 a6 0e 8a 20 7b 07"))
+    entry(0xef077b, "eb_record_xor")
+    expect(0x2f07a6, bytes.fromhex("11 a7 06 85 02 8a 45 02 aa e6 06 e6 06 a5 0e 1a 85 0e c9")
+           + (payload // 2).to_bytes(2, "little") + bytes.fromhex("90 ea 8a 2b 60"))
+    expect(0x2f07d9, bytes.fromhex("85 02 a0") + stride + bytes.fromhex("a6 0e 8a 22 32 90 c0"))
+    expect(0x2f07f4, bytes.fromhex("69 1c 60"))
+    expect(0x2f0803, bytes.fromhex("69 1e 60"))
+    expect(0x2f080f, bytes.fromhex("a7 06 c5 04 d0 06 a7 0a c5 02 f0 05 a9 ff ff 80 03 a9 00 00 2b 60"))
 
 
 def verified_images():
