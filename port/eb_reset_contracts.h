@@ -19,4 +19,10 @@ static const snes_flag_contract_t eb_reset_nested_call = {0xc088b1, 16, 16, 0x7e
 // SRC: $C0:8B8E | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 static const snes_flag_contract_t eb_reset_queues = {0xc08b8e, 16, 16, 0x7e, 0xc0};
 
+// SRC: $C0:B99A | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_reset_continue = {0xc0b99a, 16, 16, 0x7e, 0xc0};
+
+// SRC: $EF:0B9E | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_reset_bank_ef = {0xef0b9e, 16, 16, 0x7e, 0xef};
+
 #endif

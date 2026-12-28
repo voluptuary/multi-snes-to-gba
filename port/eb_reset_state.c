@@ -38,3 +38,23 @@ void eb_sprite_lists_reset(eb_sprite_lists_t *sprites, uint16_t mode)
     for (uint16_t i = 0; i < 128; ++i)
         sprites->lists[list][i].y = 0xe0;
 }
+
+// SRC: $C0:8B19 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+void eb_reset_prepare(eb_reset_state_t *state, eb_sprite_lists_t *sprites)
+{
+    eb_reset_seed(state);
+    eb_sprite_lists_reset(sprites, state->mode);
+
+    // SRC: $C0:8B8E | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+    /* Cold only: no queued bytes, special selector $FFFF. PHP/PLP
+     * brackets four empty loops. DBR != $FF, remaining == $80 so the
+     * caller skips the trap and shifts. $0007 selects list 0, byte 0. */
+    sprites->high[0][0] = sprites->remaining;
+    for (uint16_t i = 0; i < 8; ++i)
+        sprites->saved_scroll[i][0] = sprites->scroll[i];
+
+    /* ASL of mode-1 clears C. SEP #$20 limits EOR to the low byte;
+     * REP #$30 returns 16/16 with Z=N=0, V unchanged. */
+    sprites->published = (uint8_t)state->mode;
+    state->mode ^= 3;
+}

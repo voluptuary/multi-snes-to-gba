@@ -28,8 +28,14 @@ typedef struct {
     uint16_t low_cursor, high_cursor, high_base; /* $03, $05, $07 */
     uint8_t remaining; /* $0A */
     eb_sprite_t lists[2][128];
+    uint8_t high[2][32]; /* packed size and high X bits */
+    uint8_t published; /* $002C */
+    uint16_t scroll[8]; /* $0031..$0040 */
+    uint16_t saved_scroll[8][2]; /* $0041..$0060, interleaved */
 } eb_sprite_lists_t;
 
 void eb_sprite_lists_reset(eb_sprite_lists_t *sprites, uint16_t mode);
+/* Cold-start specialization. Caller supplies cleared game storage. */
+void eb_reset_prepare(eb_reset_state_t *state, eb_sprite_lists_t *sprites);
 
 #endif

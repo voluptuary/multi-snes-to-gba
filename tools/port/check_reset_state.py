@@ -12,7 +12,28 @@ class State(Structure):
 
 class SpriteLists(Structure):
     _fields_ = [("queues", c_uint16 * 4), ("cursors", c_uint16 * 3),
-                ("remaining", c_uint8), ("lists", (c_uint8 * 512) * 2)]
+                ("remaining", c_uint8), ("lists", (c_uint8 * 512) * 2),
+                ("high", (c_uint8 * 32) * 2), ("published", c_uint8),
+                ("scroll", c_uint16 * 8), ("saved", (c_uint16 * 2) * 8)]
+
+
+def check_publish(lib, image):
+    prepare = lib.eb_reset_prepare
+    prepare.argtypes = [POINTER(State), POINTER(SpriteLists)]
+    prepare.restype = None
+    state, sprites = State(), SpriteLists()
+    # Distinct source values and sentinels expose wrong strides/list writes.
+    for i in range(8):
+        sprites.scroll[i] = 0x8000 + i
+        sprites.saved[i][1] = 0xffff
+    prepare(state, sprites)
+    if sprites.published != 1 or state.mode != (1 ^ image[0x8b87]):
+        raise ValueError("wrong published or next mode")
+    if bytes(sprites.high) != b"\x80" + bytes(63):
+        raise ValueError("wrong high table write")
+    for i in range(8):
+        if list(sprites.saved[i]) != [0x8000 + i, 0xffff]:
+            raise ValueError("wrong interleaved scroll copy")
 
 
 def check_sprites(lib, image, mode):
@@ -56,4 +77,5 @@ if __name__ == "__main__":
                 raise ValueError(f"{game}: {name} should be {expected:#x}")
         for mode in (state.mode, 0, 2, 0x101, 0xffff):
             check_sprites(lib, image, mode)
-        print(f"{game}: native reset fields and both sprite lists match")
+        check_publish(lib, image)
+        print(f"{game}: reset fields, sprite lists and cold publication match")

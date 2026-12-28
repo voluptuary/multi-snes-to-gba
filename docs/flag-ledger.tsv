@@ -5,8 +5,10 @@ $C0:8000	eb_reset_init	8	8	$00	$C0	verified
 $C0:8B19	eb_reset_first_call	16	16	$7E	$C0	verified
 $C0:88B1	eb_reset_nested_call	16	16	$7E	$C0	lifted
 $C0:8B8E	eb_reset_queues	16	16	$7E	$C0	verified
+$C0:B99A	eb_reset_continue	16	16	$7E	$C0	verified
+$EF:0B9E	eb_reset_bank_ef	16	16	$7E	$EF	verified
 # eb_sprite_lists_reset: both list branches; caller evidence covers cold reset only.
-# eb_reset_seed projects data from $C0:8000 and $C0:8B19 only; neither routine is fully lifted.
+# eb_reset_prepare covers $C0:8B19 on cold reset only, not populated queues.
 # Keep unverified entry states out of data rows; hand off under "## Flag & Bank Ledger" in PROGRESS.md.
 # SPC build dependencies do not establish 65816 entry states.
 # make -C port contracts: use $BB:AAAA, decimal widths, $BB banks; only verified or lifted rows authorize SRC comments.

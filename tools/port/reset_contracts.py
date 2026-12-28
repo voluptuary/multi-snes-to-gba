@@ -73,6 +73,18 @@ def verify(image, rows):
         expect(pc+43, bytes((0xec, 4+2*i, 0x25+i, 0x90, 0xe0)))
     expect(0x8c51, bytes.fromhex("28 60"))
 
+    # DBR=$7E and capacity=$80 skip the trap and shift loop.
+    expect(0x8b2b, bytes.fromhex("e2 20 8b 68 c9 ff d0 02"))
+    expect(0x8b35, bytes.fromhex("ad 0a 00 c9 80 f0 04"))
+    expect(0x8b40, bytes.fromhex("ae 07 00 9d 00 00 c2 30 ad 2e 00 3a 0a aa"))
+    for i in range(8):
+        expect(0x8b4e + 6*i, bytes((0xad, 0x31+2*i, 0, 0x9d, 0x41+4*i, 0)))
+    expect(0x8b7e, bytes.fromhex("e2 20 ad 2e 00 8d 2c 00 49 03 8d 2e 00 c2 30 6b"))
+    expect(0x813d, bytes.fromhex("5c 9a b9 c0"))
+    entry(0xc0b99a, "eb_reset_continue")
+    expect(0xb99a, bytes.fromhex("c2 31 22 9e 0b ef"))
+    entry(0xef0b9e, "eb_reset_bank_ef")
+
 
 def verified_images():
     lines = (ROOT / "docs/flag-ledger.tsv").read_text().splitlines()

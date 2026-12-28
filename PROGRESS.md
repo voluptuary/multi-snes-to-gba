@@ -378,3 +378,16 @@ is `$FFFF` and all four queue byte counts are zero. Each BNE skips the
 special call, and CPX sets carry so no emitter runs. PLP/RTS at `$C0:8C51`
 restores status and leaves banks unchanged. Nonempty queues are not
 verified. Thumb header syntax and plain `make` passed.
+
+### Cold list publication and bank transition
+
+`eb_reset_prepare` specializes `$C0:8B19` for cleared game storage.
+It publishes list 1, copies eight words to the first interleaved column
+and changes mode to 2. Both patches passed `make -C port reset-check`
+including distinct test words and untouched second-column sentinels.
+The standalone ARM7TDMI Thumb link was 220 bytes without libraries;
+plain `make` passed. No launcher integration or nonempty queue support.
+
+The checked `$C0:8B8D` RTL returns 16/16 to `$C0:813D` JML `$C0:B99A`.
+REP `$31` clears carry before `$C0:B99C` JSL `$EF:0B9E`; both entries
+retain DBR `$7E`, PBR changes from `$C0` to `$EF`. No return assumed.
