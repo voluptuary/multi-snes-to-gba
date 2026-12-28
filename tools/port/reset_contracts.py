@@ -97,6 +97,14 @@ def verify(image, rows):
     flags &= ~0x30
     expect(0x2f0bd2, bytes.fromhex("20 83 06"))
     entry(0xef0683, "eb_reset_save_scan")
+    # Only the first iteration is proven until the validator's return
+    # contract is known. X=0, CPX #6 takes BCC, TXA forwards index 0.
+    expect(0x2f0683, bytes.fromhex("c2 31 0b 7b 69 f0 ff 5b a2 00 00 86 0e 80 09 8a 20 30 06"))
+    expect(0x2f069b, bytes.fromhex("e0 06 00 90 f2"))
+    entry(0xef0630, "eb_save_record_check")
+    expect(0x2f0630, bytes.fromhex("c2 31 0b 48 7b 69 e8 ff 5b 68 aa 86 16 a0"))
+    expect(0x2f0640, bytes.fromhex("8a 22 32 90 c0"))
+    entry(0xc09032, "eb_save_stride_product")
 
 
 def verified_images():
@@ -108,6 +116,10 @@ def verified_images():
         rebuilt = ROOT / "build/collection" / game / "rebuilt.sfc"
         if len(image) != 0x400000 or crc32(image) != crc or image != rebuilt.read_bytes():
             raise ValueError(f"{game}: wrong revision or rebuild mismatch")
+        marker, stride = {"ebbr": (0x0530, 0x0550), "ebgsb": (0x0493, 0x0500)}[game]
+        if (image[0x2f0ba7:0x2f0ba9] != marker.to_bytes(2, "little") or
+                image[0x2f063e:0x2f0640] != stride.to_bytes(2, "little")):
+            raise ValueError(f"{game}: unexpected save marker or stride")
         verify(image, rows)
         yield game, image
 

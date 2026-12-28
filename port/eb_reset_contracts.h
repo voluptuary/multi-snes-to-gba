@@ -31,4 +31,10 @@ static const snes_flag_contract_t eb_reset_save_fill = {0xc08f15, 8, 16, 0x7e, 0
 // SRC: $EF:0683 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
 static const snes_flag_contract_t eb_reset_save_scan = {0xef0683, 16, 16, 0x7e, 0xef};
 
+// SRC: $EF:0630 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_save_record_check = {0xef0630, 16, 16, 0x7e, 0xef};
+
+// SRC: $C0:9032 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_save_stride_product = {0xc09032, 16, 16, 0x7e, 0xc0};
+
 #endif

@@ -411,3 +411,12 @@ markers, reversed bytes, erased and zero markers, invalid selectors and
 untouched neighbors in synthetic 32 KiB buffers. Thumb disassembly showed
 LDRB/STRB for SRAM; plain `make` passed. No real save access, marker
 commit, launcher wiring or power-cycle verification. Next: `$EF:0683`.
+
+### First save record entry
+
+`$EF:0683` starts X at zero and branches on unsigned X < 6. The first
+`$EF:0693` JSR `$EF:0630` enters 16/16 with `$7E/$EF`. `$EF:0641`
+JSL `$C0:9032` enters 16/16 with `$7E/$C0`, A=0, Y=`$0550` (EBBR)
+or `$0500` (EBGSB). Both immediate strides and markers are checked by
+`make -C port reset-check`. Thumb header syntax and `make` passed.
+Later iterations still depend on the validator return contract.
