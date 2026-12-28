@@ -145,6 +145,7 @@ Least certain parts of that total: 2,492 bytes lie right after a table the game 
 | $4E | 0 | 0 | 28960 | 3808 | 0 | 0 | 100.0% |
 | $4F | 0 | 0 | 28540 | 4228 | 0 | 0 | 100.0% |
 
+</details>
 
 ## EUR
 
@@ -261,6 +262,7 @@ Least certain parts of that total: 2,668 bytes lie right after a table the game 
 | $4E | 0 | 0 | 28960 | 3808 | 0 | 0 | 100.0% |
 | $4F | 0 | 0 | 28540 | 4228 | 0 | 0 | 100.0% |
 
+</details>
 
 ## Flag & Bank Ledger
 Track entry widths in `docs/flag-ledger.tsv` and re-read before editing any lifted routine.
@@ -274,3 +276,10 @@ GBA-conditional C syntax checks and Python generator compilation. This does not
 verify ROMs, ARM linking or gameplay. `make all` and `make check` retain the
 two-ROM requirement. No routine was lifted or verified; no M/X, DBR or PBR
 values were inferred.
+
+### Handoff preservation
+
+`make progress` now preserves this manual section and replaces the report
+atomically. Two consecutive generations produced identical reports and the
+existing ledger notes matched HEAD. The ROM-free `make` passed. Routine
+lifting remains blocked: no verified M/X, DBR or PBR entry rows are recorded.

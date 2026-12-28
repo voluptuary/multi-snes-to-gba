@@ -160,8 +160,16 @@ def main():
                 "### Located data by kind", "", kinds_table(s), "",
                 "### By module", "", module_table(s, mods), "",
                 "<details><summary>By bank</summary>", "", bank_table(s), "", "</details>", ""]
-    with open(os.path.join(ROOT, "PROGRESS.md"), "w", encoding="utf-8") as fh:
+    # The ledger and handoffs are maintained by hand, not in progress/*.json.
+    report = os.path.join(ROOT, "PROGRESS.md")
+    if os.path.exists(report):
+        with open(report, encoding="utf-8") as fh:
+            _, marker, notes = fh.read().partition("\n## Flag & Bank Ledger\n")
+        if marker:
+            out.append(marker.lstrip("\n") + notes)
+    with open(report + ".tmp", "w", encoding="utf-8") as fh:
         fh.write("\n".join(out))
+    os.replace(report + ".tmp", report)
 
     readme = os.path.join(ROOT, "README.md")
     if os.path.exists(readme):

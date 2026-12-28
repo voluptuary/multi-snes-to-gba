@@ -1,2 +1,3 @@
 addr	sym	M	X	DBR	PBR	status
 # Baseline: no verified 65816 entry contracts. Require // SRC: evidence per port/flag_contracts.h.
+# Record unverified entry-state blockers under "## Flag & Bank Ledger" in PROGRESS.md.
