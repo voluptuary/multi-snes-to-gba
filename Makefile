@@ -42,16 +42,16 @@ $(ASAR):
 
 # What the sound CPU gets (docs/sound.md): the same in both versions.
 SOUND := $(patsubst src/spc/%.asm,build/spc/%.bin,$(wildcard src/spc/*.asm))
-SOUND_ROM = $(abspath $(firstword $(wildcard baserom_usa.sfc baserom_eur.sfc)))
-build/spc/%.bin: src/spc/%.asm | $(ASAR)
+SOUND_ROM := $(or $(firstword $(wildcard baserom_usa.sfc baserom_eur.sfc)),baserom_usa.sfc)
+build/spc/%.bin: src/spc/%.asm $(SOUND_ROM) | $(ASAR)
 	@mkdir -p build/spc
-	$(ASAR) --fix-checksum=off -Dbaserom=$(SOUND_ROM) $< $@
+	$(ASAR) --fix-checksum=off -Dbaserom=$(abspath $(SOUND_ROM)) $< $@
 
 define REGION_RULES
 $(1): build/smas_smw_$(1).sfc
 	@echo "$$(SHA1_$(1))  build/smas_smw_$(1).sfc" | sha1sum -c -
 
-build/smas_smw_$(1).sfc: $$(wildcard src/$(1)/*.asm) $$(SOUND) baserom_$(1).sfc | $(ASAR)
+build/smas_smw_$(1).sfc: baserom_$(1).sfc $$(wildcard src/$(1)/*.asm) $$(SOUND) | $(ASAR)
 	@mkdir -p build
 	$(ASAR) --fix-checksum=off -Dbaserom=$$(abspath baserom_$(1).sfc) src/$(1)/main.asm $$@
 

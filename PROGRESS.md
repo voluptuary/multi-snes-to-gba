@@ -283,3 +283,10 @@ values were inferred.
 atomically. Two consecutive generations produced identical reports and the
 existing ledger notes matched HEAD. The ROM-free `make` passed. Routine
 lifting remains blocked: no verified M/X, DBR or PBR entry rows are recorded.
+
+### Mario input prerequisites
+
+The shared SPC rule now depends on its selected base ROM. With neither
+image installed, `make usa`, `make eur` and `make build/spc/smas_boot.bin`
+reported missing inputs before invoking Asar. Plain `make` passed. No archive
+was extracted; regional assembly and checksum verification remain untested.
