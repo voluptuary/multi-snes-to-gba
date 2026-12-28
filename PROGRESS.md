@@ -401,3 +401,13 @@ before the scan. On mismatch `$EF:0BCE` calls `$C0:8F15` (8/16,
 down to zero. REP `$30` restores 16/16, so both paths reach `$EF:0683`
 via `$EF:0BD2` with DBR/PBR `$7E/$EF`. `make -C port reset-check`,
 Thumb header syntax and plain `make` passed. No save writes performed.
+
+### Native save partition HAL
+
+`eb_save_begin` implements `$EF:0B9E` up to the scan, including the
+`$C0:8F15` zero-fill specialization. Game 0 selects bytes 0..8191 and
+game 1 selects 8192..16383. `make -C port reset-check` checked both
+markers, reversed bytes, erased and zero markers, invalid selectors and
+untouched neighbors in synthetic 32 KiB buffers. Thumb disassembly showed
+LDRB/STRB for SRAM; plain `make` passed. No real save access, marker
+commit, launcher wiring or power-cycle verification. Next: `$EF:0683`.

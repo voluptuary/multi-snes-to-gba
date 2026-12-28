@@ -22,7 +22,7 @@ contracts:
 # Host evidence only; no legacy core or cartridge generation.
 reset-check: contracts
 	@mkdir -p ../build
-	$(CC) -std=c11 -Wall -Wextra -Werror -shared -fPIC eb_reset_state.c -o ../build/eb-reset-test.so
+	$(CC) -std=c11 -Wall -Wextra -Werror -shared -fPIC eb_reset_state.c eb_save.c -o ../build/eb-reset-test.so
 	cd .. && $(PYTHON) -m tools.port.check_reset_state
 
 $(OBJ)/%.o: $(GEN)/%.c core/cpu.h core/gen.h | $(OBJ)

@@ -1,5 +1,5 @@
 """Compare the native reset fields with both verified cold-start paths."""
-from ctypes import CDLL, POINTER, Structure, byref, c_uint8, c_uint16, memset, sizeof
+from ctypes import CDLL, POINTER, Structure, addressof, byref, c_uint8, c_uint16, c_uint32, c_void_p, memset, sizeof
 
 from tools.port.reset_contracts import ROOT, verified_images
 
@@ -60,6 +60,28 @@ def check_sprites(lib, image, mode):
         raise ValueError(f"mode {mode}: incorrect sprite writes")
 
 
+def check_save(lib, game, image):
+    begin = lib.eb_save_begin
+    begin.argtypes = [POINTER(c_uint8), c_uint32]
+    begin.restype = c_void_p
+    size = 1024 << image[0xffd8]
+    index = {"ebbr": 0, "ebgsb": 1}[game]
+    start = index * size
+    marker = image[0x2f0ba7:0x2f0ba9]
+    for stored in (marker, marker[::-1], b"\xff\xff", b"\0\0"):
+        memory = (c_uint8 * (size * 4))()
+        memset(memory, 0xa5, sizeof(memory))
+        memory[start+size-2:start+size] = stored
+        expected = bytearray(memory)
+        if stored != marker:
+            expected[start:start+size] = bytes(size)
+        if begin(memory, index) != addressof(memory) + start or bytes(memory) != expected:
+            raise ValueError(f"{game}: incorrect save selection or fill")
+        for invalid in (2, 256, 0xffffffff):
+            if begin(memory, invalid) or bytes(memory) != expected:
+                raise ValueError("invalid choice modified SRAM")
+
+
 if __name__ == "__main__":
     lib = CDLL(str(ROOT / "build/eb-reset-test.so"))
     seed = lib.eb_reset_seed
@@ -78,4 +100,5 @@ if __name__ == "__main__":
         for mode in (state.mode, 0, 2, 0x101, 0xffff):
             check_sprites(lib, image, mode)
         check_publish(lib, image)
-        print(f"{game}: reset fields, sprite lists and cold publication match")
+        check_save(lib, game, image)
+        print(f"{game}: reset fields, sprite lists, publication and save isolation match")
