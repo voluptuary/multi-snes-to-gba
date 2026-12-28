@@ -429,3 +429,12 @@ initialization or writing SRAM. `make -C port reset-check` checked all
 the two patches. Thumb compilation and `make` passed. This only maps
 the low product and pointer addition at `$EF:0641..0656`; validator
 semantics and save persistence are not tested.
+
+### Thumb execution gate
+
+With `build/usr/bin` on PATH, `make -C port reset-thumb-check` linked
+the freestanding reset and save HAL and ran it in host Unicorn. Both
+patches passed cold-state comparison, 8,192 descending byte writes only
+to the selected partition on marker mismatch, no writes on marker match,
+and six physical addresses per title. `make` passed. This is synthetic
+memory, not cartridge power-cycle evidence.
