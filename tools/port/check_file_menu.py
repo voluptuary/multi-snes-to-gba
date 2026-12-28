@@ -9,6 +9,41 @@ class Row(Structure):
     _fields_ = [("parameter", c_uint16), ("occupied", c_uint8), ("name", c_uint8 * 6)]
 
 
+def trace_actions(emu, stride):
+    """Select file 1, copy to 2, then confirm erase of file 1."""
+    emu.unwatch()
+    copy, erase, menu = 0xef0c15, 0xef0bfa, 0xc1ed5b
+    for pc in (copy, erase, menu):
+        emu.watch(pc)
+    # Copy fills the last empty row. With Copy hidden, one Right now
+    # selects Delete instead of two.
+    keys = {900: "a", 950: "right", 990: "a", 1040: "a", 1100: "a",
+            1140: "right", 1220: "a", 1260: "down", 1300: "a"}
+    expected = [copy, menu, erase, menu]
+    initial = bytes(emu.sram[:8192])
+    while emu.frame < 1400:
+        hit = emu.step(keys.get(emu.frame, 0))
+        if not hit:
+            continue
+        regs = emu.regs()
+        if (hit.pc != expected.pop(0) or regs["pbpc"] != hit.pc or regs["db"] != 0x7e
+                or regs["m8"] or regs["x8"] or regs["e"]):
+            raise ValueError(f"unexpected action state {hit} {regs}")
+        if hit.pc == copy and (regs["a"], regs["x"]) != (1, 0):
+            raise ValueError("unexpected copy direction")
+        if hit.pc == erase and regs["a"] != 0:
+            raise ValueError("unexpected erase target")
+        if hit.pc == menu:
+            pair = 2 * stride
+            blank = initial[:20].ljust(stride, b"\0") * 2
+            first = initial[:pair] if expected else blank
+            if bytes(emu.sram[:8192]) != first + initial[:pair] + initial[2*pair:]:
+                raise ValueError("unexpected save changes after menu action")
+            if not expected:
+                return
+    raise ValueError("file action trace incomplete")
+
+
 def check(game, image):
     row_fn = CDLL(str(ROOT / "build/eb-reset-test.so")).eb_file_row
     row_fn.argtypes = [POINTER(c_uint8), c_uint32, c_uint32, POINTER(Row)]
@@ -27,7 +62,7 @@ def check(game, image):
             expected.extend((load, check_byte, occupied if value else blank, ready))
         slot = -1
         for _ in range(1800):
-            hit = emu.step("start" if emu.frame % 30 < 4 else 0)
+            hit = emu.step("start" if emu.frame < 790 and emu.frame % 30 < 4 else 0)
             if not hit:
                 continue
             regs = emu.regs()
@@ -61,7 +96,8 @@ def check(game, image):
                         or row.parameter != emu.u16(regs["d"]+0x1c) or bytes(row.name) != name):
                     raise ValueError(f"{game}: native row {slot} differs from patch")
             if not expected:
-                print(f"{game}: menu and three primary-record branches verified")
+                trace_actions(emu, stride)
+                print(f"{game}: file rows, copy and confirmed erase verified")
                 return
         raise ValueError(f"{game}: did not reach ${expected[0]:06X}")
     finally:

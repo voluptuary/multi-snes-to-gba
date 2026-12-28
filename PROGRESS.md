@@ -543,3 +543,13 @@ including data after an embedded zero, and the parameter from +$1F8
 or `$0100` when blank. Synthetic SRAM had opposite backup occupancy and
 a nonzero byte after the blank flag. Thumb checks and plain `make` passed.
 This supplies menu data, not rendering or user selection.
+
+### Copy and erase call evidence
+
+`make -C port menu-check` drove both source menus from file 1 to Copy
+into file 2, then confirmed Delete on file 1. `$EF:0C15` entered with
+X=0/A=1, `$EF:0BFA` with A=0, both M/X=16/16 and DBR/PBR `$7E/$EF`.
+Full 8 KiB comparisons confirmed paired writes and preserved file 3.
+With all three files filled, one Right selected Delete (Copy absent).
+The first script used two Rights, selecting Setup; correcting the input
+made both traces pass. Plain `make` passed.

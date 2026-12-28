@@ -71,4 +71,10 @@ static const snes_flag_contract_t eb_file_menu = {0xc1ed5b, 16, 16, 0x7e, 0xc1};
 // SRC: $EF:0A68 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
 static const snes_flag_contract_t eb_load_slot = {0xef0a68, 16, 16, 0x7e, 0xef};
 
+// SRC: $EF:0C15 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_file_copy = {0xef0c15, 16, 16, 0x7e, 0xef};
+
+// SRC: $EF:0BFA | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_file_erase = {0xef0bfa, 16, 16, 0x7e, 0xef};
+
 #endif
