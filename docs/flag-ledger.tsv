@@ -23,7 +23,7 @@ $C0:8F22	eb_save_prefix_length	16	16	$7E	$C0	verified
 $C0:8EED	eb_save_copy_bytes	16	16	$7E	$C0	verified
 $EF:06A2	eb_save_copy_record	16	16	$7E	$EF	verified
 # eb_slot_payload_mask fuses both passes; successful CMPs set the corresponding copy bit.
-# eb_slot_load/store: paired storage tested across synthetic restarts; no validator/repair behavior inferred.
+# eb_slot_repair projects $EF:0630/$EF:0825 in RAM; changed-copy mask and pair-loss bit returned to caller.
 # eb_save_record projects only the low product for indices 0..5, not full $C0:9032 side effects.
 # make -C port reset-thumb-check exercises native reset/save projections, not unverified return states.
 # eb_sprite_lists_reset: both list branches; caller evidence covers cold reset only.

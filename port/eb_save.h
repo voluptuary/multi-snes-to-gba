@@ -15,6 +15,13 @@ typedef struct {
  * Header identity and whether the slot is occupied are separate checks. */
 uint32_t eb_slot_payload_mask(const eb_slot_image_t *image, uint32_t game);
 
+/* RAM only. Pass the selected patch's 20-byte record prefix (not NUL).
+ * Low two bits identify replaced copies. Both failed payloads also set
+ * EB_PAIR_LOST. No caller should write back on EB_REPAIR_ERROR. */
+enum { EB_PREFIX_BYTES = 20, EB_PAIR_LOST = 4, EB_REPAIR_ERROR = 8 };
+uint32_t eb_slot_repair(eb_slot_image_t *image, uint32_t game,
+                        const uint8_t *prefix);
+
 /* Zero-based slot. Return 0 for invalid requests or unformatted SRAM.
  * Call only with a complete, patch-formatted pair in separate RAM.
  * Loading preserves damaged records for inspection; storing requires

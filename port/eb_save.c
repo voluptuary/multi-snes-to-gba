@@ -21,7 +21,7 @@ uint32_t eb_slot_payload_mask(const eb_slot_image_t *image, uint32_t game)
         uint16_t sum = 0, parity = 0;
         /* Fuse both passes over stable RAM. CLC before each ADC means
          * the byte sum wraps at 16 bits; EOR uses full little-endian words.
-         * CPX-independent loop bounds; no arithmetic flags escape to C. */
+         * CMP/BCC uses unsigned bounds; no arithmetic flags escape to C. */
         for (uint16_t i = 0x20; i < record_bytes(game); i += 2) {
             // SRC: $EF:0734 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
             sum = (uint16_t)(sum + record[i] + record[i+1]);
@@ -33,6 +33,55 @@ uint32_t eb_slot_payload_mask(const eb_slot_image_t *image, uint32_t game)
             mask |= 1u << copy;
     }
     return mask;
+}
+
+// SRC: $EF:05A9 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static void blank_record(uint8_t *record, uint16_t size, const uint8_t *prefix)
+{
+    /* Zero fill followed by the verified 20-byte copy, fused in RAM. */
+    for (uint16_t i = 0; i < size; ++i)
+        record[i] = i < EB_PREFIX_BYTES ? prefix[i] : 0;
+}
+
+// SRC: $EF:0825 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+uint32_t eb_slot_repair(eb_slot_image_t *image, uint32_t game, const uint8_t *prefix)
+{
+    if (!image || !prefix || game > EB_GAME_EBGSB)
+        return EB_REPAIR_ERROR;
+    const uint16_t size = record_bytes(game);
+    uint32_t changed = 0;
+    /* $EF:0683 precedes the pair check. A header mismatch produces a
+     * blank (zero checksums), not a payload failure. */
+    for (uint16_t i = 0; i < EB_PREFIX_BYTES; ++i)
+        if (!prefix[i])
+            return EB_REPAIR_ERROR;
+    for (uint16_t c = 0; c < 2; ++c) {
+        // SRC: $C0:8F2F | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+        /* SEP limits CMP to bytes. Stop on first Z=0, REP restores 16/16. */
+        for (uint16_t i = 0; i < EB_PREFIX_BYTES; ++i) {
+            if (image->records[c][i] != prefix[i]) {
+                blank_record(image->records[c], size, prefix);
+                changed |= 1u << c;
+                break;
+            }
+        }
+    }
+    const uint32_t valid = eb_slot_payload_mask(image, game);
+    if (valid == 3)
+        return changed;
+    if (!valid) {
+        blank_record(image->records[0], size, prefix);
+        blank_record(image->records[1], size, prefix);
+        return EB_PAIR_LOST | 3;
+    }
+    // SRC: $EF:06A2 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+    const uint16_t from = valid == 1 ? 0 : 1;
+    const uint16_t to = from ^ 1;
+    // SRC: $C0:8EED | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+    /* DEY/BPL copies through byte zero. Final N=1, Z=0; C/V unchanged. */
+    for (uint16_t i = size; i != 0; --i)
+        image->records[to][i-1] = image->records[from][i-1];
+    return changed | (1u << to);
 }
 
 static uint32_t marker_matches(const volatile uint8_t *save, uint32_t game)

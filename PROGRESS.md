@@ -501,3 +501,12 @@ enter 16/16 with `$7E/$C0`. No prefix bytes added to source control.
 DBR/PBR `$7E/$EF`. A selects the damaged destination, X the surviving
 source. The copy spans exactly the patch stride, not the partition.
 Both patches passed `make -C port reset-thumb-check` and `make`.
+
+### RAM-only recovery
+
+`eb_slot_repair` first blanks mismatched 20-byte prefixes, then preserves
+both passing records, duplicates the surviving record on single damage,
+or blanks both and reports pair loss. `make -C port reset-thumb-check`
+passed both layouts, all four damage masks, last-prefix-byte mismatch,
+invalid prefix rejection and EBGSB padding preservation. `make` passed.
+Synthetic prefixes only; no SRAM write-back or occupancy inference here.

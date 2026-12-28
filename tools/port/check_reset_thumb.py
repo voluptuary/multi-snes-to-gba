@@ -22,6 +22,33 @@ def test_record(size, seed):
     return bytes([seed]) * 28 + pack("<HH", sum(payload) & 65535, parity) + payload
 
 
+def check_repair(cpu, call, game, size):
+    prefix = bytes(range(1, 21))
+    prefix_addr = RAM + 0xc00
+    cpu.mem_write(prefix_addr, prefix)
+    records = [(prefix + test_record(size, seed)[20:]).ljust(0x550, b"\xcc")
+               for seed in (13, 27)]
+    blank = (prefix + bytes(size-20)).ljust(0x550, b"\xcc")
+    for bad in range(4):
+        pair = bytearray(b"".join(records))
+        for copy in range(2):
+            if bad & (1 << copy):
+                pair[copy*0x550 + size-1] ^= 1
+        cpu.mem_write(RAM, bytes(pair))
+        result = call("eb_slot_repair", RAM, game, prefix_addr)
+        expected = [records, [records[1]]*2, [records[0]]*2, [blank]*2][bad]
+        if result != (7 if bad == 3 else bad) or cpu.mem_read(RAM, len(pair)) != b"".join(expected):
+            raise ValueError(f"{game}: incorrect recovery for damage mask {bad}")
+    pair = bytearray(b"".join(records))
+    pair[19] = 0
+    cpu.mem_write(RAM, bytes(pair))
+    if call("eb_slot_repair", RAM, game, prefix_addr) != 1 or cpu.mem_read(RAM, len(pair)) != blank + records[1]:
+        raise ValueError("header mismatch was not blanked independently")
+    cpu.mem_write(prefix_addr, bytes(20))
+    if call("eb_slot_repair", RAM, game, prefix_addr) != 8:
+        raise ValueError("invalid prefix accepted")
+
+
 def main():
     build = ROOT / "build"
     nm = check_output(["arm-none-eabi-nm", build / "eb-reset.elf"], text=True)
@@ -76,6 +103,7 @@ def main():
         call("eb_save_begin", SAVE, choice)
         stride = int.from_bytes(image[0x2f063e:0x2f0640], "little")
         sizes.append(stride)
+        check_repair(cpu, call, choice, stride)
         expected[base-SAVE+8190:base-SAVE+8192] = image[0x2f0ba7:0x2f0ba9]
         for i in range(6):
             if call("eb_save_record", SAVE, choice, i) != base + i * stride:
