@@ -67,7 +67,9 @@ extern int apu_pal;
 extern u8 apu_ram[0x10000];
 
 /* Sound chip, dsp.c */
+#ifndef DSP_BUFFER
 #define DSP_BUFFER 4096                  /* samples kept if nobody takes them */
+#endif
 extern u8 dsp_regs[128];
 void dsp_reset(void);
 void dsp_tick(void);                     /* one of the 32 cycles of a sample */

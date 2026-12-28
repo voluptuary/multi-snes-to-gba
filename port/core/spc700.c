@@ -12,6 +12,9 @@
 #define CPU_HZ (apu_pal ? 21281370 : 21477272)
 
 int apu_pal;
+#ifdef PORT_GBA
+__attribute__((section(".ewram")))
+#endif
 u8 apu_ram[0x10000];
 static u8 in[4], out[4], dsp_addr, control;
 static u8 tm_target[3], tm_count[3], tm_out[3];
@@ -31,6 +34,36 @@ enum { CLEAR, READY0, READY1, WAIT_CC, GET_DEST, GET_COMMAND, ACK_COMMAND, WAIT_
        GET_DATA, ACK_DATA, CHECK_END };
 static const u8 boot_lead[] = {0, 0, 0, 0, 0, 0, 3, 2, 2, 2, 3, 2};
 static struct { int on, state; } boot;
+
+#if defined(PORT_GBA) && defined(PORT_NO_DSP)
+/* During a single upload block the IPL is the only program executing.
+ * Batch the byte acknowledgements while keeping the final IPL state. */
+int apu_upload(const u8 *src, u32 size)
+{
+    if (!size || size > 65535) return 0;
+    /* EarthBound's resident sound driver has a second upload loop. It
+     * stores the destination at $14 and waits for the first index at $EF4.
+     * Only batch transfers while stopped at its initial acknowledgement. */
+    if (boot.on) {
+        if (boot.state != WAIT_0) return 0;
+    } else if ((pc!=0x0f25 && pc!=0x0ef4 && pc!=0x0ef7) ||
+               apu_ram[0xef9]!=0x5e || apu_ram[0xf04]!=0xd7 || apu_ram[0xf05]!=0x14) {
+        return 0;
+    }
+    unsigned ptr=boot.on ? 0 : 0x14;
+    unsigned dst = apu_ram[ptr] | apu_ram[ptr+1] << 8;
+    if (dst < 0x100 || dst+size > (boot.on ? 0x8000 : 0x10000)) return 0;
+    if (!boot.on && dst<0xf2e && dst+size>0xee1) return 0;
+    for (unsigned i=0; i<size; i++) apu_ram[dst+i]=src[i];
+    apu_ram[ptr+1] += size >> 8;
+    a = in[1] = src[size-1];
+    y = size;
+    out[0] = in[0] = size-1;
+    if (boot.on) boot.state = WAIT_INDEX;
+    else pc=0xef9;
+    return 1;
+}
+#endif
 
 static void boot_start(void)
 {

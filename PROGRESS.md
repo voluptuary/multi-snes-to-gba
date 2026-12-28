@@ -609,4 +609,11 @@ Recorded `$EF:086C`/`$EF:0888` as a verified-state ledger comment (16/16,
 `$7E/$EF`, both patches per PROGRESS/menu-check evidence) without
 assigning guessed symbol names. `make -C port contracts` and `make` passed.
 
+### Baseline recovery
+
+Plain `make` passed on entry without edits. The host link, conditional C
+syntax checks and generator compilation passed; `make -C port contracts`
+also passed. No ARM link, cartridge or runtime behavior was tested.
+Collection targets and menu probe work remain outside this checkpoint.
+
 

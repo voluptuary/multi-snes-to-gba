@@ -33,6 +33,7 @@ void cart_speed(void)
 #endif
 }
 
+#ifndef COLLECTION_CART
 /* The game works on a copy in work RAM, because the chip can only be read and written byte by byte.  What the game has just
  * written goes to the chip first, so that a file is safe within a few frames: up to 256 bytes per frame.  And one after
  * another all other pieces are compared, too; one round takes about two seconds. */
@@ -60,3 +61,4 @@ COLD void save_step(void)
         }
     if (left) save_piece(at++ % PIECES);
 }
+#endif

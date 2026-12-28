@@ -283,6 +283,8 @@ def address_dp(o):
 
 
 def snes(i):
+    if hasattr(i, "hirom_addr"):
+        return i.hirom_addr
     return i.k << 16 | 0x8000 | i.pc & 0x7FFF
 
 

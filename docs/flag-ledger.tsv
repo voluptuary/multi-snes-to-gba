@@ -43,4 +43,5 @@ $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # eb_reset_prepare covers $C0:8B19 on cold reset only, not populated queues.
 # Keep unverified entry states out of data rows; hand off under "## Flag & Bank Ledger" in PROGRESS.md.
 # SPC build dependencies do not establish 65816 entry states.
+# Baseline recovery: HiROM address selection supplies no M/X or DBR/PBR evidence.
 # make -C port contracts: use $BB:AAAA, decimal widths, $BB banks; only verified or lifted rows authorize SRC comments.
