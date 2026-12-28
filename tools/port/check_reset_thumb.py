@@ -18,11 +18,19 @@ def main():
     nm = check_output(["arm-none-eabi-nm", build / "eb-reset.elf"], text=True)
     funcs = {name: int(addr, 16) for addr, kind, name in
              (line.split() for line in nm.splitlines()) if kind == "T"}
-    cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
-    cpu.mem_map(ROM, 4096)
-    cpu.mem_write(ROM, (build / "eb-reset.bin").read_bytes())
-    cpu.mem_map(RAM, 8192)
-    cpu.mem_map(SAVE, 32768)
+    writes = []
+
+    def boot():
+        machine = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        machine.mem_map(ROM, 4096)
+        machine.mem_write(ROM, (build / "eb-reset.bin").read_bytes())
+        machine.mem_map(RAM, 8192)
+        machine.mem_map(SAVE, 32768)
+        machine.hook_add(UC_HOOK_MEM_WRITE, lambda uc, access, addr, size, value, data:
+                         writes.append((addr, size, value)), begin=SAVE, end=SAVE+32767)
+        return machine
+
+    cpu = boot()
 
     def call(name, *args):
         for reg, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), args):
@@ -44,9 +52,6 @@ def main():
             cpu.mem_read(RAM + 64, sizeof(sprites)) != bytes(sprites)):
         raise ValueError("Thumb and host cold states differ")
 
-    writes = []
-    cpu.hook_add(UC_HOOK_MEM_WRITE, lambda uc, access, addr, size, value, data:
-                 writes.append((addr, size, value)), begin=SAVE, end=SAVE+32767)
     expected = bytearray(b"\xa5" * 32768)
     sizes = []
     for game, image in verified_images():
@@ -92,13 +97,32 @@ def main():
     for game, slot in ((2, 0), (0, 3), (1, 0xffffffff)):
         if call("eb_slot_store", SAVE, game, slot, RAM):
             raise ValueError("invalid slot accepted")
-    for (game, slot), pair in slots.items():
-        cpu.mem_write(RAM, b"\xff" * len(pair))
-        if not call("eb_slot_load", SAVE, game, slot, RAM) or cpu.mem_read(RAM, len(pair)) != pair:
-            raise ValueError(f"slot round trip failed: {game}/{slot}")
+    # Restart with only SRAM retained, then change a populated slot and
+    # restart again. Never re-seed expected bytes into the new machine.
+    for cycle in range(2):
+        retained = bytes(cpu.mem_read(SAVE, 32768))
+        cpu = boot()
+        cpu.mem_write(SAVE, retained)
+        for game in range(2):
+            call("eb_save_begin", SAVE, game)
+        for (game, slot), pair in slots.items():
+            cpu.mem_write(RAM, b"\xff" * len(pair))
+            if not call("eb_slot_load", SAVE, game, slot, RAM) or cpu.mem_read(RAM, len(pair)) != pair:
+                raise ValueError(f"slot round trip failed: {game}/{slot}")
+        if writes:
+            raise ValueError("invalid store, restart or slot load wrote to SRAM")
+        if cycle == 0:
+            slots[0, 1] = b"\x37" * (2 * sizes[0])
+            cpu.mem_write(RAM, slots[0, 1])
+            if not call("eb_slot_store", SAVE, 0, 1, RAM):
+                raise ValueError("overwrite rejected")
+            writes.clear()
+    cpu.mem_write(SAVE+8190, b"\0\0")
+    if call("eb_slot_store", SAVE, 0, 0, RAM) or call("eb_slot_load", SAVE, 0, 0, RAM):
+        raise ValueError("unformatted slot accepted")
     if writes:
-        raise ValueError("invalid store or slot load wrote to SRAM")
-    print("Thumb: three independent record pairs per title passed")
+        raise ValueError("unformatted slot access modified SRAM")
+    print("Thumb: six slot pairs survived two synthetic restarts and one overwrite")
 
 
 if __name__ == "__main__":

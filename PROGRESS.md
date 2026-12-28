@@ -457,3 +457,12 @@ pairs, checked all 32 KiB and write boundaries after each store, rejected
 invalid selectors and read back all twelve records. `make` passed. These
 are synthetic records, not game-generated saves. Formatting, validation,
 repair and the in-game file menu remain separate work.
+
+### Slot restart regression
+
+`make -C port reset-thumb-check` passed two fresh Unicorn instances
+retaining only synthetic SRAM. After overwriting EBBR slot 2, the other
+five slots still matched, including all three EBGSB slots. Invalid-marker
+loads/stores refused access without writing. Plain `make` passed. This
+does not verify GBA cartridge power cycles. Next: patch-specific record
+validation before wiring unformatted storage into gameplay.
