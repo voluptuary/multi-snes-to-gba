@@ -22,6 +22,9 @@ $EF:05A9	eb_save_blank_record	16	16	$7E	$EF	verified
 $C0:8F22	eb_save_prefix_length	16	16	$7E	$C0	verified
 $C0:8EED	eb_save_copy_bytes	16	16	$7E	$C0	verified
 $EF:06A2	eb_save_copy_record	16	16	$7E	$EF	verified
+# File menu trace, both patches; see make -C port menu-check.
+$C1:ED5B	eb_file_menu	16	16	$7E	$C1	verified
+$EF:0A68	eb_load_slot	16	16	$7E	$EF	verified
 # eb_slot_payload_mask fuses both passes; successful CMPs set the corresponding copy bit.
 # eb_save_startup uses eb_slot_repair for $EF:0630/$EF:0825; pair-loss bits follow $EF:05A6.
 # eb_save_record projects only the low product for indices 0..5, not full $C0:9032 side effects.

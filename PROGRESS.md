@@ -522,3 +522,14 @@ including comparison of all 32 KiB. No real SRAM was accessed. Next:
 verify slot occupancy and menu data from the patch callers; do not equate
 valid checksums with an occupied slot. The opening is still not wired to
 the save HAL, and hardware persistence remains untested.
+
+### File menu occupancy trace
+
+`make -C port menu-check` ran both verified rebuilds on the host with
+Start pulses. `$C1:ED5B` and all three `$EF:0A68` calls entered native
+16/16 with DBR `$7E` and PBR `$C1`/`$EF` respectively. After startup
+validation, synthetic primary bytes 1, 0, 255 and opposite backup bytes
+selected `$C1:ED82`, `$C1:EDE1`, `$C1:ED82`. `$C1:ED7A` tests the low
+byte at `$981F` (EBBR) or `$9826` (EBGSB), corresponding to primary
+record offsets `$4A` and `$51`. No SRAM file used. ARM header syntax
+and plain `make` passed.

@@ -15,9 +15,13 @@ OBJS   := $(patsubst $(GEN)/%.c,$(OBJ)/%.o,$(SRC)) $(patsubst core/%.c,$(OBJ)/co
 $(GEN)/libsmas.so: $(OBJS)
 	$(CC) -shared -o $@ $^
 
-.PHONY: contracts reset-check reset-thumb-check
+.PHONY: contracts reset-check reset-thumb-check menu-check
 contracts:
 	$(PYTHON) ../tools/port/contracts.py
+
+# Host reference trace only. No SRAM file is loaded or saved.
+menu-check: contracts
+	cd .. && $(PYTHON) -m tools.port.check_file_menu
 
 # Host evidence only; no legacy core or cartridge generation.
 reset-check: contracts

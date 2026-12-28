@@ -64,4 +64,11 @@ static const snes_flag_contract_t eb_save_copy_bytes = {0xc08eed, 16, 16, 0x7e, 
 // SRC: $EF:06A2 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
 static const snes_flag_contract_t eb_save_copy_record = {0xef06a2, 16, 16, 0x7e, 0xef};
 
+/* File selection after the title screen, not part of the reset call chain. */
+// SRC: $C1:ED5B | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_file_menu = {0xc1ed5b, 16, 16, 0x7e, 0xc1};
+
+// SRC: $EF:0A68 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_load_slot = {0xef0a68, 16, 16, 0x7e, 0xef};
+
 #endif
