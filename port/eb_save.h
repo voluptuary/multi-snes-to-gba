@@ -4,6 +4,20 @@
 #include <stdint.h>
 
 enum { EB_SAVE_BYTES = 8192, EB_GAME_EBBR = 0, EB_GAME_EBGSB = 1 };
+enum { EB_SAVE_SLOTS = 3, EB_RECORD_MAX = 0x550 };
+
+/* Opaque primary/backup records, not a serialized C game state. */
+typedef struct {
+    uint8_t records[2][EB_RECORD_MAX];
+} eb_slot_image_t;
+
+/* Zero-based slot. Return 0 for invalid requests or unformatted SRAM.
+ * Call only with a complete, patch-formatted pair in separate RAM.
+ * These transfers never initialize a partition or change its marker. */
+uint32_t eb_slot_load(const volatile uint8_t *base, uint32_t game,
+                      uint32_t slot, eb_slot_image_t *out);
+uint32_t eb_slot_store(volatile uint8_t *base, uint32_t game,
+                       uint32_t slot, const eb_slot_image_t *in);
 
 /* Base must cover both game partitions. SRAM is byte-wide on GBA.
  * Returns the selected partition for scanning, or NULL on invalid choice.

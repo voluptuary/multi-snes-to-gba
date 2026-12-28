@@ -447,3 +447,13 @@ headers matching, `$C0:8F2F` returns 16/16 and the scan skips repairs.
 DBR/PBR `$7E/$EF`. ASL selects `2*slot`; the second record is `2*slot+1`
 on both paths. The two titles use different strides. `make` and
 `make -C port reset-thumb-check` passed. No claim of menu or repair support.
+
+### Six-slot native storage
+
+`eb_slot_load` and `eb_slot_store` transfer opaque record pairs in a
+formatted partition, using the verified stride for each title. They do
+not initialize SRAM. `make -C port reset-thumb-check` wrote six distinct
+pairs, checked all 32 KiB and write boundaries after each store, rejected
+invalid selectors and read back all twelve records. `make` passed. These
+are synthetic records, not game-generated saves. Formatting, validation,
+repair and the in-game file menu remain separate work.

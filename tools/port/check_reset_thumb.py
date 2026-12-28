@@ -3,7 +3,7 @@ from ctypes import CDLL, POINTER, sizeof
 from subprocess import check_output
 
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_MEM_WRITE
-from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
                                UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC)
 
 from tools.port.check_reset_state import State, SpriteLists
@@ -25,7 +25,7 @@ def main():
     cpu.mem_map(SAVE, 32768)
 
     def call(name, *args):
-        for reg, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2), args):
+        for reg, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), args):
             cpu.reg_write(reg, value)
         cpu.reg_write(UC_ARM_REG_SP, RAM + 8192)
         cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
@@ -47,6 +47,8 @@ def main():
     writes = []
     cpu.hook_add(UC_HOOK_MEM_WRITE, lambda uc, access, addr, size, value, data:
                  writes.append((addr, size, value)), begin=SAVE, end=SAVE+32767)
+    expected = bytearray(b"\xa5" * 32768)
+    sizes = []
     for game, image in verified_images():
         choice = {"ebbr": 0, "ebgsb": 1}[game]
         base = SAVE + choice * 8192
@@ -59,12 +61,44 @@ def main():
         writes.clear()
         call("eb_save_begin", SAVE, choice)
         stride = int.from_bytes(image[0x2f063e:0x2f0640], "little")
+        sizes.append(stride)
+        expected[base-SAVE+8190:base-SAVE+8192] = image[0x2f0ba7:0x2f0ba9]
         for i in range(6):
             if call("eb_save_record", SAVE, choice, i) != base + i * stride:
                 raise ValueError(f"{game}: incorrect Thumb record address")
         if writes:
             raise ValueError(f"{game}: valid partition modified")
         print(f"{game}: Thumb cold state, SRAM byte writes and record addresses passed")
+
+    # Six distinct logical slots, two distinct records apiece. Compare
+    # the entire SRAM after each write, including padding and both markers.
+    cpu.mem_write(SAVE, bytes(expected))
+    slots = {}
+    for game, size in enumerate(sizes):
+        for slot in range(3):
+            pair = [bytes([1 + game*6 + slot*2 + c]) * size for c in range(2)]
+            slots[game, slot] = b"".join(record.ljust(0x550, b"\0") for record in pair)
+            cpu.mem_write(RAM, slots[game, slot])
+            start = game * 8192 + 2 * slot * size
+            expected[start:start+2*size] = b"".join(pair)
+            writes.clear()
+            if not call("eb_slot_store", SAVE, game, slot, RAM):
+                raise ValueError("valid slot rejected")
+            if cpu.mem_read(SAVE, 32768) != expected or any(
+                    width != 1 or not SAVE+start <= addr < SAVE+start+2*size
+                    for addr, width, _ in writes):
+                raise ValueError(f"slot isolation failed: {game}/{slot}")
+    writes.clear()
+    for game, slot in ((2, 0), (0, 3), (1, 0xffffffff)):
+        if call("eb_slot_store", SAVE, game, slot, RAM):
+            raise ValueError("invalid slot accepted")
+    for (game, slot), pair in slots.items():
+        cpu.mem_write(RAM, b"\xff" * len(pair))
+        if not call("eb_slot_load", SAVE, game, slot, RAM) or cpu.mem_read(RAM, len(pair)) != pair:
+            raise ValueError(f"slot round trip failed: {game}/{slot}")
+    if writes:
+        raise ValueError("invalid store or slot load wrote to SRAM")
+    print("Thumb: three independent record pairs per title passed")
 
 
 if __name__ == "__main__":
