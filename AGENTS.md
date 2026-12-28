@@ -53,4 +53,5 @@ Follow the role matching your active agent/model identity (or `[ROLE: ...]` prom
 ## Session & escalation discipline (2-strike rule)
 
 - Keep sessions focused on 1–3 routines or a single bug (`/new` between tasks) to prevent context bloat.
-- If a build or runtime verification fails twice in one session, stop editing, revert broken partial changes (`git checkout -- <file>`), and output a brief handoff block (`Source address & symbol`, `Files touched`, `Exact compiler/test error`, `Suspected root cause`) for the next model tier[cite: 1].
+- In a shared checkout, record `git status --short`, `git diff --stat` and the `make` baseline before editing. Preserve inherited changes, including staged work and deleted archives.
+- After two failures caused by your edit, stop and undo only your own broken hunks. Never restore a whole inherited dirty file. Record `Source address & symbol`, `Files touched`, `Exact compiler/test error` and `Suspected root cause` under `## Flag & Bank Ledger` in `PROGRESS.md`. Route cross-file or hardware blockers to Astra.

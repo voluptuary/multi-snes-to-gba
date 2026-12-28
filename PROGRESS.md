@@ -290,3 +290,11 @@ The shared SPC rule now depends on its selected base ROM. With neither
 image installed, `make usa`, `make eur` and `make build/spc/smas_boot.bin`
 reported missing inputs before invoking Asar. Plain `make` passed. No archive
 was extracted; regional assembly and checksum verification remain untested.
+
+### Shared checkout recovery
+
+Astra updated `AGENTS.md` to require baseline checks, replace whole-file
+rollback with own-hunk recovery, and route cross-file and hardware failures
+to Astra. ROM-free `make` passed before and after the change. No verified
+entry state is available for the collection controller path; do not lift it
+from the prototype's input description.
