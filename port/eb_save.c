@@ -145,6 +145,26 @@ static uint32_t slot_ready(const volatile uint8_t *base, uint32_t game, uint32_t
            marker_matches(base + game * EB_SAVE_BYTES, game);
 }
 
+// SRC: $C1:ED5B | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+uint32_t eb_file_row(const volatile uint8_t *base, uint32_t game,
+                     uint32_t slot, eb_file_row_t *out)
+{
+    if (!out || !slot_ready(base, game, slot))
+        return 0;
+    // SRC: $EF:0A68 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+    /* Project only the primary fields used by the menu. $ED7A AND
+     * #$00FF sets Z for a blank row; the neighboring byte is ignored.
+     * SEP/REP switches A for byte copies, while X stays 16-bit. */
+    const volatile uint8_t *record = eb_save_record(base, game, 2 * slot);
+    const uint16_t name = game == EB_GAME_EBBR ? 0x533 : 0x4e3;
+    out->occupied = record[game == EB_GAME_EBBR ? 0x4a : 0x51] != 0;
+    /* $EDB4..EDCA advances X even for an embedded zero. */
+    for (uint16_t i = 0; i < 6; ++i)
+        out->name[i] = out->occupied ? record[name+i] : 0;
+    out->row_parameter = out->occupied ? (uint16_t)(record[0x1f8] << 8) : 0x0100;
+    return 1;
+}
+
 uint32_t eb_slot_load(const volatile uint8_t *base, uint32_t game,
                       uint32_t slot, eb_slot_image_t *out)
 {

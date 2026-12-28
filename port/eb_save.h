@@ -11,6 +11,16 @@ typedef struct {
     uint8_t records[2][EB_RECORD_MAX];
 } eb_slot_image_t;
 
+typedef struct {
+    uint16_t row_parameter;
+    uint8_t occupied;
+    uint8_t name[6]; /* Fixed-width patch encoding, not a C string. */
+} eb_file_row_t;
+
+/* Read after startup repair. Returns zero for bad selectors or markers. */
+uint32_t eb_file_row(const volatile uint8_t *base, uint32_t game,
+                     uint32_t slot, eb_file_row_t *out);
+
 /* Bits 0/1: payload checks pass for primary/backup respectively.
  * Header identity and whether the slot is occupied are separate checks. */
 uint32_t eb_slot_payload_mask(const eb_slot_image_t *image, uint32_t game);

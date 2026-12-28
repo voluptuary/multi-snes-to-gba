@@ -533,3 +533,13 @@ selected `$C1:ED82`, `$C1:EDE1`, `$C1:ED82`. `$C1:ED7A` tests the low
 byte at `$981F` (EBBR) or `$9826` (EBGSB), corresponding to primary
 record offsets `$4A` and `$51`. No SRAM file used. ARM header syntax
 and plain `make` passed.
+
+### Native file rows
+
+`eb_file_row` reads the primary after repair. `make -C port menu-check`
+compared six native rows against `$C1:EE28` in the two running patches:
+occupancy, six encoded bytes at record +$533 (EBBR) or +$4E3 (EBGSB)
+including data after an embedded zero, and the parameter from +$1F8
+or `$0100` when blank. Synthetic SRAM had opposite backup occupancy and
+a nonzero byte after the blank flag. Thumb checks and plain `make` passed.
+This supplies menu data, not rendering or user selection.

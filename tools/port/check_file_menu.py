@@ -1,18 +1,30 @@
 """Trace the two patches' file menu decisions with synthetic in-memory SRAM."""
+from ctypes import CDLL, POINTER, Structure, c_uint8, c_uint16, c_uint32
+
 from tools.emu.frontend import Emulator
 from tools.port.reset_contracts import ROOT, verified_images
 
 
+class Row(Structure):
+    _fields_ = [("parameter", c_uint16), ("occupied", c_uint8), ("name", c_uint8 * 6)]
+
+
 def check(game, image):
+    row_fn = CDLL(str(ROOT / "build/eb-reset-test.so")).eb_file_row
+    row_fn.argtypes = [POINTER(c_uint8), c_uint32, c_uint32, POINTER(Row)]
+    row_fn.restype = c_uint32
+    choice = {"ebbr": 0, "ebgsb": 1}[game]
+    cart = (c_uint8 * 16384)()
     emu = Emulator(str(ROOT / "build/collection" / game / "rebuilt.sfc"), render=False)
     try:
         menu, load, check_byte, occupied, blank = 0xc1ed5b, 0xef0a68, 0xc1ed7a, 0xc1ed82, 0xc1ede1
-        for pc in (menu, load, check_byte, occupied, blank):
+        ready = 0xc1ee28
+        for pc in (menu, load, check_byte, occupied, blank, ready):
             emu.watch(pc)
         expected = [menu]
         probes = (1, 0, 255)
         for value in probes:
-            expected.extend((load, check_byte, occupied if value else blank))
+            expected.extend((load, check_byte, occupied if value else blank, ready))
         slot = -1
         for _ in range(1800):
             hit = emu.step("start" if emu.frame % 30 < 4 else 0)
@@ -27,14 +39,27 @@ def check(game, image):
                 stride = int.from_bytes(image[0x2f063e:0x2f0640], "little")
                 offset = 0x4a if game == "ebbr" else 0x51
                 for i, value in enumerate(probes):
-                    emu.sram[2*i*stride + offset] = value
+                    start = 2*i*stride
+                    emu.sram[start + offset] = value
+                    emu.sram[start + offset+1] = 255
                     emu.sram[(2*i+1)*stride + offset] = int(not value)
+                    emu.sram[start+0x1f8] = i+3
+                    name = start + stride - 29
+                    emu.sram[name:name+6] = bytes((0x71+i, 0x72, 0, 0x74, 0x75, 0x76))
+                cart[choice*8192:(choice+1)*8192] = bytes(emu.sram[:8192])
             elif hit.pc == load:
                 slot += 1
                 if regs["a"] != slot:
                     raise ValueError(f"{game}: wrong source slot")
             elif hit.pc in (occupied, blank) and regs["a"] != probes[slot]:
                 raise ValueError(f"{game}: wrong occupancy byte")
+            elif hit.pc == ready:
+                row = Row()
+                flag = emu.u8(0x7eb49e+slot)
+                name = emu.read(0x7e9ca2, 6) if flag else bytes(6)
+                if (not row_fn(cart, choice, slot, row) or row.occupied != flag
+                        or row.parameter != emu.u16(regs["d"]+0x1c) or bytes(row.name) != name):
+                    raise ValueError(f"{game}: native row {slot} differs from patch")
             if not expected:
                 print(f"{game}: menu and three primary-record branches verified")
                 return

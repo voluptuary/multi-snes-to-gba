@@ -20,7 +20,7 @@ contracts:
 	$(PYTHON) ../tools/port/contracts.py
 
 # Host reference trace only. No SRAM file is loaded or saved.
-menu-check: contracts
+menu-check: reset-check
 	cd .. && $(PYTHON) -m tools.port.check_file_menu
 
 # Host evidence only; no legacy core or cartridge generation.
