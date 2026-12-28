@@ -38,6 +38,11 @@ def verify(image, rows):
     if pc != 0x8139 or image[pc:pc+4] != bytes.fromhex("22 19 8b c0"):
         raise ValueError("unexpected first JSL")
     entry(0xc08b19, "eb_reset_first_call")
+    # SEP #$20; LDA #0; STA $0009; REP #$20; JSL $C088B1.
+    # Only M changes, then returns to 16-bit. No DBR or index changes.
+    if image[0x8b19:0x8b26] != bytes.fromhex("e2 20 a9 00 8d 09 00 c2 20 22 b1 88 c0"):
+        raise ValueError("unexpected reset path to $C0:88B1")
+    entry(0xc088b1, "eb_reset_nested_call")
 
 
 if __name__ == "__main__":
@@ -50,4 +55,4 @@ if __name__ == "__main__":
         if len(image) != 0x400000 or crc32(image) != crc or image != rebuilt.read_bytes():
             raise ValueError(f"{game}: wrong revision or rebuild mismatch")
         verify(image, rows)
-        print(f"{game}: byte-identical rebuild and three reset contracts verified")
+        print(f"{game}: byte-identical rebuild and four reset contracts verified")

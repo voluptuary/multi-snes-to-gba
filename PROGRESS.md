@@ -331,3 +331,12 @@ All 67,352 bytes matched the engine and opening cartridge at offset `$C00000`.
 `python3 collection/test_native.py` passed the symbol checks and both mGBA
 choices, distinct credits and Start return. This tests the existing opening,
 not a new gameplay build. Gameplay, saves, audio and hardware remain unverified.
+
+### Cold reset nested call
+
+Both rebuilds passed `python3 -m tools.port.reset_contracts` through
+`$C0:8B22` JSL `$C0:88B1`. On this path `$C0:8B19` narrows A, writes
+one zero byte to DBR-relative `$0009`, then restores M=16. X stays 16,
+DBR/PBR stay `$7E/$C0`; A=`$8500` (high byte retained from `$C0:8133`),
+Z=1, N=0, C and V unchanged by the prefix. No return state inferred.
+`make -C port contracts`, ARM7TDMI Thumb header syntax and `make` passed.

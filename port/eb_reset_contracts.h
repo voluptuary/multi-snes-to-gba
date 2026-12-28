@@ -13,4 +13,7 @@ static const snes_flag_contract_t eb_reset_init = {0xc08000, 8, 8, 0, 0xc0};
 // SRC: $C0:8B19 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 static const snes_flag_contract_t eb_reset_first_call = {0xc08b19, 16, 16, 0x7e, 0xc0};
 
+// SRC: $C0:88B1 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_reset_nested_call = {0xc088b1, 16, 16, 0x7e, 0xc0};
+
 #endif
