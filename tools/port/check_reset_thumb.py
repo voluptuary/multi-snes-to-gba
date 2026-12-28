@@ -1,5 +1,8 @@
 """Execute the freestanding Thumb reset HAL on the host, never on real saves."""
 from ctypes import CDLL, POINTER, sizeof
+from functools import reduce
+from operator import xor
+from struct import iter_unpack, pack
 from subprocess import check_output
 
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_MEM_WRITE
@@ -11,6 +14,12 @@ from tools.port.reset_contracts import ROOT, verified_images
 
 ROM, RAM, SAVE = 0x08000000, 0x02000000, 0x0e000000
 STOP = ROM + 0xff0
+
+
+def test_record(size, seed):
+    payload = bytes((i * 37 + seed) & 255 for i in range(size - 32))
+    parity = reduce(xor, (w for w, in iter_unpack("<H", payload)))
+    return bytes([seed]) * 28 + pack("<HH", sum(payload) & 65535, parity) + payload
 
 
 def main():
@@ -81,7 +90,7 @@ def main():
     slots = {}
     for game, size in enumerate(sizes):
         for slot in range(3):
-            pair = [bytes([1 + game*6 + slot*2 + c]) * size for c in range(2)]
+            pair = [test_record(size, 1 + game*6 + slot*2 + c) for c in range(2)]
             slots[game, slot] = b"".join(record.ljust(0x550, b"\0") for record in pair)
             cpu.mem_write(RAM, slots[game, slot])
             start = game * 8192 + 2 * slot * size
@@ -94,6 +103,17 @@ def main():
                     for addr, width, _ in writes):
                 raise ValueError(f"slot isolation failed: {game}/{slot}")
     writes.clear()
+    for (game, slot), pair in slots.items():
+        for copy in range(2):
+            for offset in (0x1c, 0x1f, 0x20, sizes[game]-1):
+                damaged = bytearray(pair)
+                damaged[copy*0x550 + offset] ^= 1
+                cpu.mem_write(RAM, bytes(damaged))
+                if call("eb_slot_payload_mask", RAM, game) != (3 ^ (1 << copy)):
+                    raise ValueError("wrong damaged copy identified")
+                if call("eb_slot_store", SAVE, game, slot, RAM):
+                    raise ValueError("damaged payload accepted")
+    cpu.mem_write(RAM, slots[0, 0])
     for game, slot in ((2, 0), (0, 3), (1, 0xffffffff)):
         if call("eb_slot_store", SAVE, game, slot, RAM):
             raise ValueError("invalid slot accepted")
@@ -112,7 +132,7 @@ def main():
         if writes:
             raise ValueError("invalid store, restart or slot load wrote to SRAM")
         if cycle == 0:
-            slots[0, 1] = b"\x37" * (2 * sizes[0])
+            slots[0, 1] = test_record(sizes[0], 0x37) * 2
             cpu.mem_write(RAM, slots[0, 1])
             if not call("eb_slot_store", SAVE, 0, 1, RAM):
                 raise ValueError("overwrite rejected")

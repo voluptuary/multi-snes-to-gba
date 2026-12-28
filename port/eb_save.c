@@ -5,6 +5,36 @@ static uint16_t record_bytes(uint32_t game)
     return game == EB_GAME_EBBR ? 0x0550 : 0x0500;
 }
 
+static uint16_t word_at(const uint8_t *p)
+{
+    return (uint16_t)(p[0] | (p[1] << 8));
+}
+
+// SRC: $EF:07C0 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+uint32_t eb_slot_payload_mask(const eb_slot_image_t *image, uint32_t game)
+{
+    if (!image || game > EB_GAME_EBGSB)
+        return 0;
+    uint32_t mask = 0;
+    for (uint16_t copy = 0; copy < 2; ++copy) {
+        const uint8_t *record = image->records[copy];
+        uint16_t sum = 0, parity = 0;
+        /* Fuse both passes over stable RAM. CLC before each ADC means
+         * the byte sum wraps at 16 bits; EOR uses full little-endian words.
+         * CPX-independent loop bounds; no arithmetic flags escape to C. */
+        for (uint16_t i = 0x20; i < record_bytes(game); i += 2) {
+            // SRC: $EF:0734 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+            sum = (uint16_t)(sum + record[i] + record[i+1]);
+            // SRC: $EF:077B | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+            parity ^= word_at(record + i);
+        }
+        /* Both CMPs must produce Z=1 for the source's success return. */
+        if (sum == word_at(record + 0x1c) && parity == word_at(record + 0x1e))
+            mask |= 1u << copy;
+    }
+    return mask;
+}
+
 static uint32_t marker_matches(const volatile uint8_t *save, uint32_t game)
 {
     const uint16_t marker = game == EB_GAME_EBBR ? 0x0530 : 0x0493;
@@ -71,7 +101,7 @@ uint32_t eb_slot_load(const volatile uint8_t *base, uint32_t game,
 uint32_t eb_slot_store(volatile uint8_t *base, uint32_t game,
                        uint32_t slot, const eb_slot_image_t *in)
 {
-    if (!in || !slot_ready(base, game, slot))
+    if (!slot_ready(base, game, slot) || eb_slot_payload_mask(in, game) != 3)
         return 0;
     const uint16_t size = record_bytes(game);
     volatile uint8_t *dst = base + game * EB_SAVE_BYTES + 2 * slot * size;

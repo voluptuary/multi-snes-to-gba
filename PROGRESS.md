@@ -475,3 +475,13 @@ Thumb header syntax and `make`. From `$EF:0836`, `$EF:07C0` calls
 16/16, DBR/PBR `$7E/$EF`. The payload starts at +$20 and spans $530
 bytes for EBBR or $4E0 for EBGSB, not EBGSB's $493 marker. The comparison
 uses words +$1C and +$1E. No real saves were touched.
+
+### Payload validation
+
+`eb_slot_payload_mask` checks both records in RAM. `eb_slot_store` now
+refuses the entire pair before writing if either copy fails. `make` and
+`make -C port reset-thumb-check` passed six synthetic pairs with overflowing
+byte sums, two restarts and 48 corruption cases (stored sum, stored XOR,
+first and last payload bytes across 12 records). Invalid writes left SRAM
+untouched. Header identity, repair and occupancy are separate from these
+checks; a zero payload with zero checksums alone is not proof of a save.

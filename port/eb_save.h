@@ -11,9 +11,14 @@ typedef struct {
     uint8_t records[2][EB_RECORD_MAX];
 } eb_slot_image_t;
 
+/* Bits 0/1: payload checks pass for primary/backup respectively.
+ * Header identity and whether the slot is occupied are separate checks. */
+uint32_t eb_slot_payload_mask(const eb_slot_image_t *image, uint32_t game);
+
 /* Zero-based slot. Return 0 for invalid requests or unformatted SRAM.
  * Call only with a complete, patch-formatted pair in separate RAM.
- * These transfers never initialize a partition or change its marker. */
+ * Loading preserves damaged records for inspection; storing requires
+ * both payload checks to pass. Neither operation changes the marker. */
 uint32_t eb_slot_load(const volatile uint8_t *base, uint32_t game,
                       uint32_t slot, eb_slot_image_t *out);
 uint32_t eb_slot_store(volatile uint8_t *base, uint32_t game,
