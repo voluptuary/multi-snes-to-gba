@@ -22,6 +22,12 @@ enum { EB_PREFIX_BYTES = 20, EB_PAIR_LOST = 4, EB_REPAIR_ERROR = 8 };
 uint32_t eb_slot_repair(eb_slot_image_t *image, uint32_t game,
                         const uint8_t *prefix);
 
+/* Startup only. Supply separate scratch RAM and the verified patch prefix.
+ * Returns lost-slot bits 0..2 or EB_REPAIR_ERROR. Marker mismatch formats
+ * the selected title, never its neighbor. */
+uint32_t eb_save_startup(volatile uint8_t *base, uint32_t game,
+                         const uint8_t *prefix, eb_slot_image_t *scratch);
+
 /* Zero-based slot. Return 0 for invalid requests or unformatted SRAM.
  * Call only with a complete, patch-formatted pair in separate RAM.
  * Loading preserves damaged records for inspection; storing requires

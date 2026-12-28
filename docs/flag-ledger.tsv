@@ -8,7 +8,7 @@ $C0:8B8E	eb_reset_queues	16	16	$7E	$C0	verified
 $C0:B99A	eb_reset_continue	16	16	$7E	$C0	verified
 $EF:0B9E	eb_reset_bank_ef	16	16	$7E	$EF	verified
 $C0:8F15	eb_reset_save_fill	8	16	$7E	$C0	verified
-# eb_save_begin specializes $C0:8F15 only for X=$2000 and A low=0; no general fill or marker commit.
+# eb_save_begin specializes $C0:8F15 only for X=$2000 and A low=0; eb_save_startup commits the marker last.
 $EF:0683	eb_reset_save_scan	16	16	$7E	$EF	verified
 # Matching headers path; Y=$0550 for EBBR or $0500 for EBGSB at the product call.
 $EF:0630	eb_save_record_check	16	16	$7E	$EF	verified
@@ -23,7 +23,7 @@ $C0:8F22	eb_save_prefix_length	16	16	$7E	$C0	verified
 $C0:8EED	eb_save_copy_bytes	16	16	$7E	$C0	verified
 $EF:06A2	eb_save_copy_record	16	16	$7E	$EF	verified
 # eb_slot_payload_mask fuses both passes; successful CMPs set the corresponding copy bit.
-# eb_slot_repair projects $EF:0630/$EF:0825 in RAM; changed-copy mask and pair-loss bit returned to caller.
+# eb_save_startup uses eb_slot_repair for $EF:0630/$EF:0825; pair-loss bits follow $EF:05A6.
 # eb_save_record projects only the low product for indices 0..5, not full $C0:9032 side effects.
 # make -C port reset-thumb-check exercises native reset/save projections, not unverified return states.
 # eb_sprite_lists_reset: both list branches; caller evidence covers cold reset only.

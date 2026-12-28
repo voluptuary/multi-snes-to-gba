@@ -168,6 +168,9 @@ def verify(image, rows):
            + stride + bytes.fromhex("a5 1e 22 32 90 c0"))
     expect(0x2f06e2, b"\xa0" + stride + bytes.fromhex("8a 22 32 90 c0"))
     expect(0x2f072b, b"\xa9" + stride + bytes.fromhex("22 ed 8e c0 2b 60"))
+    expect(0x2f05a6, bytes((1, 2, 4)))
+    expect(0x2f0857, bytes.fromhex("a4 10 bb e2 20 bf a6 05 ef 0d 79 9f 8d 79 9f 80 23"))
+    expect(0x2f0bf1, bytes.fromhex("c2 20 ad 77 9f 87 06 2b 6b"))
 
 
 def verified_images():

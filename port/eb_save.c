@@ -43,18 +43,25 @@ static void blank_record(uint8_t *record, uint16_t size, const uint8_t *prefix)
         record[i] = i < EB_PREFIX_BYTES ? prefix[i] : 0;
 }
 
+static uint32_t prefix_valid(const uint8_t *prefix)
+{
+    if (!prefix)
+        return 0;
+    for (uint16_t i = 0; i < EB_PREFIX_BYTES; ++i)
+        if (!prefix[i])
+            return 0;
+    return 1;
+}
+
 // SRC: $EF:0825 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
 uint32_t eb_slot_repair(eb_slot_image_t *image, uint32_t game, const uint8_t *prefix)
 {
-    if (!image || !prefix || game > EB_GAME_EBGSB)
+    if (!image || game > EB_GAME_EBGSB || !prefix_valid(prefix))
         return EB_REPAIR_ERROR;
     const uint16_t size = record_bytes(game);
     uint32_t changed = 0;
     /* $EF:0683 precedes the pair check. A header mismatch produces a
      * blank (zero checksums), not a payload failure. */
-    for (uint16_t i = 0; i < EB_PREFIX_BYTES; ++i)
-        if (!prefix[i])
-            return EB_REPAIR_ERROR;
     for (uint16_t c = 0; c < 2; ++c) {
         // SRC: $C0:8F2F | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
         /* SEP limits CMP to bytes. Stop on first Z=0, REP restores 16/16. */
@@ -84,12 +91,16 @@ uint32_t eb_slot_repair(eb_slot_image_t *image, uint32_t game, const uint8_t *pr
     return changed | (1u << to);
 }
 
+static uint16_t save_marker(uint32_t game)
+{
+    return game == EB_GAME_EBBR ? 0x0530 : 0x0493;
+}
+
 static uint32_t marker_matches(const volatile uint8_t *save, uint32_t game)
 {
-    const uint16_t marker = game == EB_GAME_EBBR ? 0x0530 : 0x0493;
     const uint16_t low = save[EB_SAVE_BYTES - 2];
     const uint16_t high = save[EB_SAVE_BYTES - 1];
-    return (low | (high << 8)) == marker;
+    return (low | (high << 8)) == save_marker(game);
 }
 
 // SRC: $EF:0B9E | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
@@ -158,4 +169,42 @@ uint32_t eb_slot_store(volatile uint8_t *base, uint32_t game,
         for (uint16_t i = 0; i < size; ++i)
             *dst++ = in->records[copy][i];
     return 1;
+}
+
+// SRC: $EF:0B9E | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+uint32_t eb_save_startup(volatile uint8_t *base, uint32_t game,
+                         const uint8_t *prefix, eb_slot_image_t *scratch)
+{
+    if (!scratch || !prefix_valid(prefix))
+        return EB_REPAIR_ERROR;
+    volatile uint8_t *save = eb_save_begin(base, game);
+    if (!save)
+        return EB_REPAIR_ERROR;
+    uint32_t lost = 0;
+    const uint16_t size = record_bytes(game);
+    // SRC: $EF:0683 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+    /* Fuse the six-record scan and three independent pair checks.
+     * CPX/BCC uses unsigned counts. Only changed records need writing. */
+    for (uint16_t slot = 0; slot < EB_SAVE_SLOTS; ++slot) {
+        volatile uint8_t *pair = save + 2 * slot * size;
+        for (uint16_t c = 0; c < 2; ++c)
+            for (uint16_t i = 0; i < size; ++i)
+                scratch->records[c][i] = pair[c * size + i];
+        const uint32_t result = eb_slot_repair(scratch, game, prefix);
+        if (result == EB_REPAIR_ERROR)
+            return EB_REPAIR_ERROR;
+        if (result & EB_PAIR_LOST)
+            lost |= 1u << slot;
+        for (uint16_t c = 0; c < 2; ++c)
+            if (result & (1u << c))
+                for (uint16_t i = size; i != 0; --i)
+                    pair[c * size + i-1] = scratch->records[c][i-1];
+    }
+    /* $EF:0BF6 is last. Skip an identical marker on a clean start. */
+    if (!marker_matches(save, game)) {
+        const uint16_t marker = save_marker(game);
+        save[EB_SAVE_BYTES-2] = (uint8_t)marker;
+        save[EB_SAVE_BYTES-1] = (uint8_t)(marker >> 8);
+    }
+    return lost;
 }

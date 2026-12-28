@@ -73,7 +73,7 @@ def main():
             cpu.reg_write(reg, value)
         cpu.reg_write(UC_ARM_REG_SP, RAM + 8192)
         cpu.reg_write(UC_ARM_REG_LR, STOP | 1)
-        cpu.emu_start(funcs[name] | 1, STOP, count=150000)
+        cpu.emu_start(funcs[name] | 1, STOP, count=1000000)
         if cpu.reg_read(UC_ARM_REG_PC) != STOP:
             raise RuntimeError(f"{name} did not return")
         return cpu.reg_read(UC_ARM_REG_R0)
@@ -171,6 +171,33 @@ def main():
     if writes:
         raise ValueError("unformatted slot access modified SRAM")
     print("Thumb: six slot pairs survived two synthetic restarts and one overwrite")
+
+    prefix = bytes(range(1, 21))
+    cpu.mem_write(RAM+0xc00, prefix)
+    for game, size in enumerate(sizes):
+        start = game * 8192
+        fixture = bytearray(b"\xff" * 32768)
+        cpu.mem_write(SAVE, bytes(fixture))
+        writes.clear()
+        if call("eb_save_startup", SAVE, game, RAM+0xc00, RAM):
+            raise ValueError("blank startup reported losses")
+        blank = prefix + bytes(size-20)
+        fixture[start:start+8192] = (blank*6).ljust(8190, b"\0") + expected[start+8190:start+8192]
+        if cpu.mem_read(SAVE, 32768) != fixture or [w[0] for w in writes[-2:]] != [
+                SAVE+start+8190, SAVE+start+8191]:
+            raise ValueError("partition format or marker order failed")
+        writes.clear()
+        if call("eb_save_startup", SAVE, game, RAM+0xc00, RAM) or writes:
+            raise ValueError("clean startup rewrote SRAM")
+        good = prefix + test_record(size, 42)[20:]
+        bad = good[:-1] + bytes([good[-1] ^ 1])
+        cpu.mem_write(SAVE+start, bad + good + bad + bad + good + bad)
+        if call("eb_save_startup", SAVE, game, RAM+0xc00, RAM) != 2:
+            raise ValueError("wrong lost-slot bitmap")
+        fixture[start:start+6*size] = good*2 + blank*2 + good*2
+        if cpu.mem_read(SAVE, 32768) != fixture:
+            raise ValueError("startup recovery crossed a slot or partition boundary")
+    print("Thumb: both formats, clean restarts and mixed three-slot recovery passed")
 
 
 if __name__ == "__main__":

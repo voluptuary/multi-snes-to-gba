@@ -510,3 +510,15 @@ or blanks both and reports pair loss. `make -C port reset-thumb-check`
 passed both layouts, all four damage masks, last-prefix-byte mismatch,
 invalid prefix rejection and EBGSB padding preservation. `make` passed.
 Synthetic prefixes only; no SRAM write-back or occupancy inference here.
+
+### Startup format and repair write-back
+
+`eb_save_startup` now processes the three pairs using caller-supplied
+scratch and prefix. `$EF:05A6` masks identify lost slots; the marker is
+committed last per `$EF:0BF6`. Clean starts skip redundant writes. Plain
+`make` and `make -C port reset-thumb-check` passed both synthetic formats,
+clean restarts, simultaneous primary/backup repairs and slot 2 loss,
+including comparison of all 32 KiB. No real SRAM was accessed. Next:
+verify slot occupancy and menu data from the patch callers; do not equate
+valid checksums with an occupied slot. The opening is still not wired to
+the save HAL, and hardware persistence remains untested.
