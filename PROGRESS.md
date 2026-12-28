@@ -569,3 +569,11 @@ empty-source and out-of-range copies without writes. For each title it
 copied file 3 to 2, erased 3, compared all SRAM, then restarted with
 only the synthetic SRAM retained. Both reported occupied/occupied/blank
 without repairs. `make` passed. Not physical cartridge verification.
+
+### Action-menu widths
+
+`make -C port menu-check` verified `$C1:F805` starts M=8 X=16, not
+16/16. REP `$31` widens A and clears C. `$C1:F07E` (actions), `$C1:F14F`
+(targets) and `$C1:F2A8` (confirmation) entered 16/16; all four used
+DBR/PBR `$7E/$C1`. Both patches reached `$C1:F0DF` only before the
+last empty slot was filled. Thumb header and `make` passed.

@@ -13,13 +13,14 @@ def trace_actions(emu, stride, lib, cart, choice):
     """Select file 1, copy to 2, then confirm erase of file 1."""
     emu.unwatch()
     copy, erase, menu = 0xef0c15, 0xef0bfa, 0xc1ed5b
-    for pc in (copy, erase, menu):
+    actions, offer_copy, targets, confirm = 0xc1f07e, 0xc1f0df, 0xc1f14f, 0xc1f2a8
+    for pc in (copy, erase, menu, actions, offer_copy, targets, confirm):
         emu.watch(pc)
     # Copy fills the last empty row. With Copy hidden, one Right now
     # selects Delete instead of two.
     keys = {900: "a", 950: "right", 990: "a", 1040: "a", 1100: "a",
             1140: "right", 1220: "a", 1260: "down", 1300: "a"}
-    expected = [copy, menu, erase, menu]
+    expected = [actions, offer_copy, targets, copy, menu, actions, confirm, erase, menu]
     initial = bytes(emu.sram[:8192])
     prefix = (c_uint8 * 20).from_buffer_copy(initial[:20])
     lib.eb_slot_copy.argtypes = [POINTER(c_uint8), c_uint32, c_uint32, c_uint32]
@@ -66,9 +67,10 @@ def check(game, image):
     try:
         menu, load, check_byte, occupied, blank = 0xc1ed5b, 0xef0a68, 0xc1ed7a, 0xc1ed82, 0xc1ede1
         ready = 0xc1ee28
-        for pc in (menu, load, check_byte, occupied, blank, ready):
+        loop = 0xc1f805
+        for pc in (loop, menu, load, check_byte, occupied, blank, ready):
             emu.watch(pc)
-        expected = [menu]
+        expected = [loop, menu]
         probes = (1, 0, 255)
         for value in probes:
             expected.extend((load, check_byte, occupied if value else blank, ready))
@@ -79,7 +81,7 @@ def check(game, image):
                 continue
             regs = emu.regs()
             if (hit.pc != expected.pop(0) or regs["pbpc"] != hit.pc or regs["db"] != 0x7e
-                    or regs["m8"] or regs["x8"] or regs["e"]):
+                    or regs["m8"] != (hit.pc == loop) or regs["x8"] or regs["e"]):
                 raise ValueError(f"{game}: unexpected file menu state {hit} {regs}")
             if hit.pc == menu:
                 # After validation: isolate the branch from checksum handling.

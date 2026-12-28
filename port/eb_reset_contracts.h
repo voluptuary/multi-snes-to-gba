@@ -77,4 +77,16 @@ static const snes_flag_contract_t eb_file_copy = {0xef0c15, 16, 16, 0x7e, 0xef};
 // SRC: $EF:0BFA | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
 static const snes_flag_contract_t eb_file_erase = {0xef0bfa, 16, 16, 0x7e, 0xef};
 
+// SRC: $C1:F07E | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_file_actions = {0xc1f07e, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:F14F | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_file_targets = {0xc1f14f, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:F2A8 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_file_confirm = {0xc1f2a8, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:F805 | ENTRY M=8 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_file_loop = {0xc1f805, 8, 16, 0x7e, 0xc1};
+
 #endif
