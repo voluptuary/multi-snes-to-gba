@@ -145,7 +145,6 @@ Least certain parts of that total: 2,492 bytes lie right after a table the game 
 | $4E | 0 | 0 | 28960 | 3808 | 0 | 0 | 100.0% |
 | $4F | 0 | 0 | 28540 | 4228 | 0 | 0 | 100.0% |
 
-</details>
 
 ## EUR
 
@@ -262,4 +261,6 @@ Least certain parts of that total: 2,668 bytes lie right after a table the game 
 | $4E | 0 | 0 | 28960 | 3808 | 0 | 0 | 100.0% |
 | $4F | 0 | 0 | 28540 | 4228 | 0 | 0 | 100.0% |
 
-</details>
+
+## Flag & Bank Ledger
+Track entry widths in `docs/flag-ledger.tsv` and re-read before editing any lifted routine.
