@@ -420,3 +420,12 @@ JSL `$C0:9032` enters 16/16 with `$7E/$C0`, A=0, Y=`$0550` (EBBR)
 or `$0500` (EBGSB). Both immediate strides and markers are checked by
 `make -C port reset-check`. Thumb header syntax and `make` passed.
 Later iterations still depend on the validator return contract.
+
+### Save record address HAL
+
+`eb_save_record` maps six physical records per partition without invoking
+initialization or writing SRAM. `make -C port reset-check` checked all
+12 addresses, marker clearance and invalid game/index rejection against
+the two patches. Thumb compilation and `make` passed. This only maps
+the low product and pointer addition at `$EF:0641..0656`; validator
+semantics and save persistence are not tested.

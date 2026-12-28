@@ -13,6 +13,7 @@ $EF:0683	eb_reset_save_scan	16	16	$7E	$EF	verified
 # First scan iteration only; Y=$0550 for EBBR or $0500 for EBGSB at the product call.
 $EF:0630	eb_save_record_check	16	16	$7E	$EF	verified
 $C0:9032	eb_save_stride_product	16	16	$7E	$C0	verified
+# eb_save_record projects only the low product for indices 0..5, not full $C0:9032 side effects.
 # eb_sprite_lists_reset: both list branches; caller evidence covers cold reset only.
 # eb_reset_prepare covers $C0:8B19 on cold reset only, not populated queues.
 # Keep unverified entry states out of data rows; hand off under "## Flag & Bank Ledger" in PROGRESS.md.

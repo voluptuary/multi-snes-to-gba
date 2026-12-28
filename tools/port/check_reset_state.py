@@ -68,8 +68,21 @@ def check_save(lib, game, image):
     index = {"ebbr": 0, "ebgsb": 1}[game]
     start = index * size
     marker = image[0x2f0ba7:0x2f0ba9]
+    record = lib.eb_save_record
+    record.argtypes = [POINTER(c_uint8), c_uint32, c_uint32]
+    record.restype = c_void_p
+    stride = int.from_bytes(image[0x2f063e:0x2f0640], "little")
+    count = int.from_bytes(image[0x2f069c:0x2f069e], "little")
+    if count * stride > size - 2:
+        raise ValueError("save records overlap marker")
+    memory = (c_uint8 * (size * 4))()
+    for i in range(count):
+        if record(memory, index, i) != addressof(memory) + start + i * stride:
+            raise ValueError(f"{game}: record {i} mapped to wrong address")
+    for g, i in ((2, 0), (index, count), (index, 0xffffffff)):
+        if record(memory, g, i):
+            raise ValueError("accepted invalid save record")
     for stored in (marker, marker[::-1], b"\xff\xff", b"\0\0"):
-        memory = (c_uint8 * (size * 4))()
         memset(memory, 0xa5, sizeof(memory))
         memory[start+size-2:start+size] = stored
         expected = bytearray(memory)

@@ -20,3 +20,18 @@ volatile uint8_t *eb_save_begin(volatile uint8_t *base, uint32_t game)
     }
     return save;
 }
+
+// SRC: $EF:0630 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+const volatile uint8_t *eb_save_record(const volatile uint8_t *base,
+                                       uint32_t game, uint32_t index)
+{
+    if (!base || game > EB_GAME_EBGSB || index >= 6)
+        return 0;
+    const uint16_t stride = game == EB_GAME_EBBR ? 0x0550 : 0x0500;
+    // SRC: $C0:9032 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+    /* The caller consumes only the low product, clears carry and adds
+     * the partition start. Six records fit before the final marker.
+     * This is not a general substitute for the multiply scratch state. */
+    const uint16_t offset = (uint16_t)(index * stride);
+    return base + game * EB_SAVE_BYTES + offset;
+}

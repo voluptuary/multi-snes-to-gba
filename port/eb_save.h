@@ -10,4 +10,9 @@ enum { EB_SAVE_BYTES = 8192, EB_GAME_EBBR = 0, EB_GAME_EBGSB = 1 };
  * A bad marker clears only that partition; no marker is committed here. */
 volatile uint8_t *eb_save_begin(volatile uint8_t *base, uint32_t game);
 
+/* As above, base is the full cartridge SRAM, not the selected partition.
+ * Physical records are not user-facing save slots. No clearing or writes. */
+const volatile uint8_t *eb_save_record(const volatile uint8_t *base,
+                                       uint32_t game, uint32_t index);
+
 #endif
