@@ -15,9 +15,15 @@ OBJS   := $(patsubst $(GEN)/%.c,$(OBJ)/%.o,$(SRC)) $(patsubst core/%.c,$(OBJ)/co
 $(GEN)/libsmas.so: $(OBJS)
 	$(CC) -shared -o $@ $^
 
-.PHONY: contracts
+.PHONY: contracts reset-check
 contracts:
 	$(PYTHON) ../tools/port/contracts.py
+
+# Host evidence only; no legacy core or cartridge generation.
+reset-check: contracts
+	@mkdir -p ../build
+	$(CC) -std=c11 -Wall -Wextra -Werror -shared -fPIC eb_reset_state.c -o ../build/eb-reset-test.so
+	cd .. && $(PYTHON) -m tools.port.check_reset_state
 
 $(OBJ)/%.o: $(GEN)/%.c core/cpu.h core/gen.h | $(OBJ)
 	$(CC) $(CFLAGS) -std=gnu11 -fPIC -w -Icore -c -o $@ $<

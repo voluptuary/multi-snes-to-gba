@@ -45,7 +45,7 @@ def verify(image, rows):
     entry(0xc088b1, "eb_reset_nested_call")
 
 
-if __name__ == "__main__":
+def verified_images():
     lines = (ROOT / "docs/flag-ledger.tsv").read_text().splitlines()
     rows = {line.rsplit("\t", 1)[0] for line in lines if line.endswith(("\tverified", "\tlifted"))}
     for game, filename, crc in (("ebbr", "01 EBBR.sfc", 0x51bc901b),
@@ -55,4 +55,9 @@ if __name__ == "__main__":
         if len(image) != 0x400000 or crc32(image) != crc or image != rebuilt.read_bytes():
             raise ValueError(f"{game}: wrong revision or rebuild mismatch")
         verify(image, rows)
+        yield game, image
+
+
+if __name__ == "__main__":
+    for game, image in verified_images():
         print(f"{game}: byte-identical rebuild and four reset contracts verified")

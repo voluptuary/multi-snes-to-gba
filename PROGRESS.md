@@ -340,3 +340,15 @@ one zero byte to DBR-relative `$0009`, then restores M=16. X stays 16,
 DBR/PBR stay `$7E/$C0`; A=`$8500` (high byte retained from `$C0:8133`),
 Z=1, N=0, C and V unchanged by the prefix. No return state inferred.
 `make -C port contracts`, ARM7TDMI Thumb header syntax and `make` passed.
+
+### Native reset fields
+
+`port/eb_reset_state.h` maps nine cold-start fields to 16 bytes of native
+state. `eb_reset_seed` covers the data writes at `$C0:801D`, `$C0:8115`
+through `$C0:8136` and `$C0:8B1D`, not the entire reset or any return.
+`make -C port reset-check` compared all nine fields from poisoned storage
+with both verified images' immediate operands. Plain `make` passed; strict
+freestanding ARM7TDMI Thumb compilation produced 52 bytes of text and no
+undefined symbols. Not linked into the opening. Next: use `mode` at
+`$C0:88C4` when lifting the verified cold path from `$C0:88B1`; other
+callers and the return contract are still unverified.
