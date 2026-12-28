@@ -23,6 +23,8 @@ uint32_t eb_menu_open(eb_file_menu_t *menu, volatile uint8_t *cart,
     menu->prefix = prefix;
     menu->game = (uint8_t)game;
     menu->selected = 0;
+    menu->cursor = 1;
+    menu->held = 0;
     return refresh(menu);
 }
 
@@ -77,5 +79,53 @@ uint32_t eb_menu_choose(eb_file_menu_t *menu, uint32_t option)
         return EB_MENU_ERROR;
     }
     menu->screen = EB_ACTIONS;
+    return EB_MENU_STAY;
+}
+
+/* Native navigation adapter, not a lift of the console input scanner.
+ * Hidden options retain their IDs but never receive the cursor. */
+static uint8_t options(const eb_file_menu_t *menu)
+{
+    switch (menu->screen) {
+    case EB_FILES: return 0x0e; /* 1..3 */
+    case EB_ACTIONS: return menu->empty_mask ? 0x1e : 0x1a; /* omit 2 if full */
+    case EB_COPY_TO: return (uint8_t)(menu->empty_mask << 1);
+    case EB_CONFIRM_ERASE: return 3; /* No first, then Yes */
+    default: return 0;
+    }
+}
+
+uint32_t eb_menu_keys(eb_file_menu_t *menu, uint16_t keys)
+{
+    enum { A = 1, B = 2, RIGHT = 16, LEFT = 32, UP = 64, DOWN = 128 };
+    if (!menu || !options(menu))
+        return EB_MENU_ERROR;
+    const uint16_t pressed = keys & ~menu->held;
+    menu->held = keys;
+    if (pressed & (A | B)) {
+        if ((pressed & B) && menu->screen == EB_FILES)
+            return EB_MENU_STAY;
+        const uint8_t before = menu->screen;
+        uint32_t result = eb_menu_choose(menu, (pressed & B) ? EB_CANCEL : menu->cursor);
+        if (menu->screen != before) {
+            const uint8_t mask = options(menu);
+            menu->cursor = 0;
+            while (menu->cursor < EB_SETUP && !(mask & (1u << menu->cursor)))
+                ++menu->cursor;
+        }
+        return result;
+    }
+    const uint8_t horizontal = menu->screen == EB_ACTIONS;
+    const uint16_t previous = pressed & (horizontal ? LEFT : UP);
+    const uint16_t next = pressed & (horizontal ? RIGHT : DOWN);
+    if (!!previous != !!next) {
+        const uint8_t mask = options(menu);
+        int16_t i = menu->cursor;
+        do {
+            i += next ? 1 : -1;
+        } while (i >= 0 && i <= EB_SETUP && !(mask & (1u << i)));
+        if (i >= 0 && i <= EB_SETUP)
+            menu->cursor = (uint8_t)i;
+    }
     return EB_MENU_STAY;
 }

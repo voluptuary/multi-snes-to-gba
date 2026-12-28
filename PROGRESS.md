@@ -587,3 +587,12 @@ freestanding. `make -C port menu-check reset-thumb-check` and `make`
 passed for both titles, including cancellation without writes, invalid
 targets, full storage and New/Continue/Setup return values. These are
 handoffs only. No input polling, rendered menu or gameplay transition yet.
+
+### GBA key adapter
+
+`eb_menu_keys` accepts one active-high GBA key sample per frame. It
+skips unavailable choices, defaults delete confirmation to No and
+requires a new button edge across transitions. Both layouts passed
+three-frame holds, Copy into the final empty slot, B to cancel Yes,
+then confirmed deletion in `make -C port reset-thumb-check`. The source
+`menu-check` and plain `make` passed. No claim of source repeat timing.

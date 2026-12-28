@@ -12,6 +12,8 @@ typedef struct {
     const uint8_t *prefix;
     eb_file_row_t rows[EB_SAVE_SLOTS];
     uint8_t game, screen, selected, empty_mask;
+    uint8_t cursor;
+    uint16_t held;
 } eb_file_menu_t;
 
 /* Caller retains the initialized cartridge and patch prefix. */
@@ -20,5 +22,9 @@ uint32_t eb_menu_open(eb_file_menu_t *menu, volatile uint8_t *cart,
 /* Source option IDs: files/targets 1..3, actions 1..4, confirmation
  * 0=no/1=yes. Zero cancels a submenu. NEW/LOAD/SETUP are handoffs. */
 uint32_t eb_menu_choose(eb_file_menu_t *menu, uint32_t option);
+
+/* GBA adapter: pass active-high KEYINPUT bits once per frame. Cursor
+ * contains the source option ID, not an index into a compressed list. */
+uint32_t eb_menu_keys(eb_file_menu_t *menu, uint16_t keys);
 
 #endif

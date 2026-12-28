@@ -260,6 +260,36 @@ def main():
         if cpu.mem_read(SAVE, 32768) != fixture:
             raise ValueError("menu erase failed")
         choose(1, 1)
+        # Replay the patch menu trace from occupancy 1,0,1. Holding
+        # each key across a screen change must not confirm twice.
+        fixture[start:start+6*size] = good*2 + blank*2 + good*2
+        cpu.mem_write(SAVE, bytes(fixture))
+        if call("eb_menu_open", menu, SAVE, game, RAM+0xc00):
+            raise ValueError("input test failed to open")
+
+        def press(key):
+            for held in (key, key, key, 0):
+                if call("eb_menu_keys", menu, held):
+                    raise ValueError("unexpected input handoff")
+
+        a, b, right, down = 1, 2, 16, 128
+        writes.clear()
+        for key in (a, right, a, a):
+            press(key)
+        fixture[start+2*size:start+4*size] = good*2
+        if cpu.mem_read(SAVE, 32768) != fixture:
+            raise ValueError("button-driven copy mismatch")
+        writes.clear()
+        for key in (a, right, a, down, b):
+            press(key)
+        if writes:
+            raise ValueError("back button confirmed erase")
+        for key in (right, a, down, a):
+            press(key)
+        fixture[start:start+2*size] = blank*2
+        if cpu.mem_read(SAVE, 32768) != fixture:
+            raise ValueError("button-driven delete mismatch")
+    print("Thumb: button-driven file actions and held-key suppression passed")
     print("Thumb: menu handoffs, cancellation, copy and confirmed erase passed")
     print("Thumb: guarded copy, erase and restarted menu occupancy passed")
     print("Thumb: both formats, clean restarts and mixed three-slot recovery passed")
