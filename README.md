@@ -32,6 +32,11 @@ must never be committed (`.gitignore` blocks `*.sfc` / `*.smc`).
 
 ## Building
 
+With neither Mario base ROM present, `make` runs `make baseline`. This compiles
+the host core to a relocatable object and checks the GBA and generator sources
+without game data. It requires a C compiler and Python, not Asar. It does not
+build or verify a cartridge. `make all` and `make check` still require both ROMs.
+
 Requirements: Python 3.9+, GNU make, and the [asar](https://github.com/RPGHacker/asar)
 assembler v1.91. `make` builds asar into `tools/bin/` automatically the first time
 (needs git, cmake and a C++ compiler); or point `ASAR=` at an existing asar 1.91 binary.

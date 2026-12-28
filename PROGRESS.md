@@ -264,3 +264,13 @@ Least certain parts of that total: 2,668 bytes lie right after a table the game 
 
 ## Flag & Bank Ledger
 Track entry widths in `docs/flag-ledger.tsv` and re-read before editing any lifted routine.
+
+### Astra baseline
+
+With both Mario base ROMs absent, Asar received an empty `-Dbaserom=` at
+`src/spc/smas_boot.asm:5161`. Plain `make` now passes the ROM-free baseline:
+host core compilation and relocatable link including `port/flag_contracts.h`,
+GBA-conditional C syntax checks and Python generator compilation. This does not
+verify ROMs, ARM linking or gameplay. `make all` and `make check` retain the
+two-ROM requirement. No routine was lifted or verified; no M/X, DBR or PBR
+values were inferred.

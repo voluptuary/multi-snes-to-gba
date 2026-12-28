@@ -1,6 +1,6 @@
 # Super Mario All-Stars + Super Mario World disassembly
 #
-#   make            build both regions and verify them against the base ROMs
+#   make            build both regions, or compile the baseline if no ROMs are present
 #   make usa / eur  build one region
 #   make disasm     regenerate src/ from the ROMs + config/ annotations
 #                   (names are carried SMB1 -> Lost Levels and USA -> EUR)
@@ -20,9 +20,22 @@ REGIONS := usa eur
 SHA1_usa := d245e41a2b590f7d63666b0772cbddfb26f254a2
 SHA1_eur := be560f0a8de05e432b34be768198ef3defb13cb6
 
-.PHONY: all $(REGIONS) disasm progress clean check emu port app gba port-check assets
+.PHONY: all baseline $(REGIONS) disasm progress clean check emu port app gba port-check assets
+
+ifeq ($(wildcard baserom_usa.sfc baserom_eur.sfc),)
+.DEFAULT_GOAL := baseline
+endif
 
 all: $(REGIONS)
+
+# Game symbols are generated from user-supplied ROMs. Stop at a relocatable
+# object without them; explicit all/check still require both verified images.
+baseline:
+	@echo "ROM-free host baseline (no cartridge or ROM verification)"
+	@mkdir -p build
+	$(CC) -std=gnu11 -Wall -Wextra -include port/flag_contracts.h -r port/core/*.c -o build/baseline.o
+	$(CC) -std=gnu11 -DPORT_GBA -DPORT_NO_DSP -DCOLLECTION_CART -fsyntax-only port/core/spc700.c port/gba/cart.c
+	$(PYTHON) -m py_compile tools/port/gen.py
 
 $(ASAR):
 	sh tools/setup_asar.sh
@@ -67,7 +80,7 @@ emu:
 check: all
 
 clean:
-	rm -f build/smas_smw_usa.sfc build/smas_smw_eur.sfc
+	rm -f build/baseline.o build/smas_smw_usa.sfc build/smas_smw_eur.sfc
 
 # Native port (docs/ports.md): generate the C code from the trace and build it.
 PORT_REGION ?= usa
