@@ -577,3 +577,13 @@ without repairs. `make` passed. Not physical cartridge verification.
 (targets) and `$C1:F2A8` (confirmation) entered 16/16; all four used
 DBR/PBR `$7E/$C1`. Both patches reached `$C1:F0DF` only before the
 last empty slot was filled. Thumb header and `make` passed.
+
+### Native menu option dispatch
+
+`port/eb_file_menu.c` accepts source option IDs and refreshes all three
+rows after a copy or confirmed erase. The first standalone Thumb link
+needed `__gnu_thumb1_case_uqi`; `-fno-jump-tables` keeps this test ELF
+freestanding. `make -C port menu-check reset-thumb-check` and `make`
+passed for both titles, including cancellation without writes, invalid
+targets, full storage and New/Continue/Setup return values. These are
+handoffs only. No input polling, rendered menu or gameplay transition yet.

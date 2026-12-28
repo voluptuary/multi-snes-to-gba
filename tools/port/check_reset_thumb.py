@@ -227,6 +227,40 @@ def main():
                 raise ValueError("missing menu row after restart")
             if cpu.mem_read(RAM+2, 1)[0] != (slot != 2):
                 raise ValueError("wrong menu occupancy after restart")
+        menu = RAM + 0x1000
+        if call("eb_menu_open", menu, SAVE, game, RAM+0xc00):
+            raise ValueError("file menu failed to open")
+
+        def choose(option, result=0):
+            if call("eb_menu_choose", menu, option) != result:
+                raise ValueError(f"unexpected menu result for {option}")
+
+        # Empty slot 3, occupied slot 1, Continue and Setup handoffs.
+        choose(3, 1)
+        choose(1)
+        choose(1, 2)
+        choose(4, 3)
+        choose(3)
+        choose(0)  # No
+        choose(2)
+        choose(2, 4)  # slot 2 already occupied
+        choose(0)  # cancel target
+        if writes:
+            raise ValueError("cancelled menu action wrote to SRAM")
+        choose(2)
+        choose(3)
+        fixture[start+4*size:start+6*size] = good*2
+        if cpu.mem_read(SAVE, 32768) != fixture:
+            raise ValueError("menu copy failed")
+        choose(1)
+        choose(2, 4)  # no destinations
+        choose(3)
+        choose(1)  # Yes
+        fixture[start:start+2*size] = blank*2
+        if cpu.mem_read(SAVE, 32768) != fixture:
+            raise ValueError("menu erase failed")
+        choose(1, 1)
+    print("Thumb: menu handoffs, cancellation, copy and confirmed erase passed")
     print("Thumb: guarded copy, erase and restarted menu occupancy passed")
     print("Thumb: both formats, clean restarts and mixed three-slot recovery passed")
 

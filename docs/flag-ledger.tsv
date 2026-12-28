@@ -31,6 +31,7 @@ $C1:F07E	eb_file_actions	16	16	$7E	$C1	verified
 $C1:F14F	eb_file_targets	16	16	$7E	$C1	verified
 $C1:F2A8	eb_file_confirm	16	16	$7E	$C1	verified
 $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
+# eb_menu_choose consumes option IDs only; graphics, key handling and downstream gameplay are not lifted.
 # Thumb restart regression: copy 3 to 2, erase 3, verify occupied/occupied/blank for both titles.
 # eb_file_row projects only primary occupancy, name and row parameter; not the whole loader or menu.
 # eb_slot_payload_mask fuses both passes; successful CMPs set the corresponding copy bit.
