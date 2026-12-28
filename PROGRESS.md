@@ -485,3 +485,12 @@ byte sums, two restarts and 48 corruption cases (stored sum, stored XOR,
 first and last payload bytes across 12 records). Invalid writes left SRAM
 untouched. Header identity, repair and occupancy are separate from these
 checks; a zero payload with zero checksums alone is not proof of a save.
+
+### Blank record contracts
+
+Both images passed `make -C port reset-thumb-check`, Thumb header syntax
+and plain `make`. On header mismatch `$EF:0676` calls `$EF:05A9` with
+16/16, `$7E/$EF`. The stride-sized zero fill restores 16/16 before
+`$C0:8F22` counts the 20 bytes before the terminator at `$EF:0591`.
+`$C0:8EED` copies those bytes in descending order. Both long calls
+enter 16/16 with `$7E/$C0`. No prefix bytes added to source control.

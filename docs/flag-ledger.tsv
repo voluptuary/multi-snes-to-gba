@@ -18,6 +18,9 @@ $EF:0825	eb_save_slot_pair	16	16	$7E	$EF	verified
 $EF:07C0	eb_record_integrity	16	16	$7E	$EF	lifted
 $EF:0734	eb_record_sum	16	16	$7E	$EF	lifted
 $EF:077B	eb_record_xor	16	16	$7E	$EF	lifted
+$EF:05A9	eb_save_blank_record	16	16	$7E	$EF	verified
+$C0:8F22	eb_save_prefix_length	16	16	$7E	$C0	verified
+$C0:8EED	eb_save_copy_bytes	16	16	$7E	$C0	verified
 # eb_slot_payload_mask fuses both passes; successful CMPs set the corresponding copy bit.
 # eb_slot_load/store: paired storage tested across synthetic restarts; no validator/repair behavior inferred.
 # eb_save_record projects only the low product for indices 0..5, not full $C0:9032 side effects.

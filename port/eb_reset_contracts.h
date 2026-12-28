@@ -52,4 +52,13 @@ static const snes_flag_contract_t eb_record_sum = {0xef0734, 16, 16, 0x7e, 0xef}
 // SRC: $EF:077B | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
 static const snes_flag_contract_t eb_record_xor = {0xef077b, 16, 16, 0x7e, 0xef};
 
+// SRC: $EF:05A9 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_save_blank_record = {0xef05a9, 16, 16, 0x7e, 0xef};
+
+// SRC: $C0:8F22 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_save_prefix_length = {0xc08f22, 16, 16, 0x7e, 0xc0};
+
+// SRC: $C0:8EED | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_save_copy_bytes = {0xc08eed, 16, 16, 0x7e, 0xc0};
+
 #endif

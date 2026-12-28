@@ -142,6 +142,21 @@ def verify(image, rows):
     expect(0x2f07f4, bytes.fromhex("69 1c 60"))
     expect(0x2f0803, bytes.fromhex("69 1e 60"))
     expect(0x2f080f, bytes.fromhex("a7 06 c5 04 d0 06 a7 0a c5 02 f0 05 a9 ff ff 80 03 a9 00 00 2b 60"))
+    # Mismatched header or bad payload: clear one record and restore
+    # the 20-byte prefix. The terminator is not part of the comparison.
+    if image[0x2f0591:0x2f05a6].find(b"\0") != 20:
+        raise ValueError("unexpected record prefix length")
+    expect(0x2f0673, bytes.fromhex("a6 16 8a 20 a9 05"))
+    entry(0xef05a9, "eb_save_blank_record")
+    expect(0x2f05a9, bytes.fromhex("c2 31 0b 48 7b 69 e4 ff 5b 68 a0") + stride + bytes.fromhex("22 32 90 c0"))
+    expect(0x2f05dd, b"\xa2" + stride + bytes.fromhex("e2 20 a9 00 22 15 8f c0"))
+    expect(0x2f05e8, bytes.fromhex("a9 91 05 85 06 a9 ef 00 85 08"))
+    expect(0x2f0602, bytes.fromhex("22 22 8f c0"))
+    entry(0xc08f22, "eb_save_prefix_length")
+    expect(0x8f22, bytes.fromhex("e2 30 a0 ff c8 b7 0e d0 fb c2 30 98 6b"))
+    expect(0x2f0628, bytes.fromhex("a5 16 22 ed 8e c0 2b 60"))
+    entry(0xc08eed, "eb_save_copy_bytes")
+    expect(0x8eed, bytes.fromhex("a8 e2 20 80 04 b7 12 97 0e 88 10 f9 c2 30 6b"))
 
 
 def verified_images():
