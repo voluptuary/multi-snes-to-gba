@@ -596,3 +596,10 @@ requires a new button edge across transitions. Both layouts passed
 three-frame holds, Copy into the final empty slot, B to cancel Yes,
 then confirmed deletion in `make -C port reset-thumb-check`. The source
 `menu-check` and plain `make` passed. No claim of source repeat timing.
+
+### Menu adapter annotation
+
+Added an in-code note that `eb_menu_keys` is a native GBA key adapter,
+not a lifted SNES input scanner, matching the existing ledger comment.
+No entry states, control flow, or build rules changed; plain `make` passed.
+

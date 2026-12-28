@@ -95,6 +95,8 @@ static uint8_t options(const eb_file_menu_t *menu)
     }
 }
 
+/* Native GBA key adapter, not a lifted SNES input scanner.
+ * One active-high sample per frame; caller owns debounce/repeat policy. */
 uint32_t eb_menu_keys(eb_file_menu_t *menu, uint16_t keys)
 {
     enum { A = 1, B = 2, RIGHT = 16, LEFT = 32, UP = 64, DOWN = 128 };
