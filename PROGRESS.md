@@ -746,3 +746,9 @@ pipe to a new mGBA process. No CPU state or work RAM was restored.
 The launcher remembered the second title; both paths displayed the
 expected empty/saved/empty rows and left game records unchanged. `make`
 passed. This tests restart from retained bytes, not hardware retention.
+
+### Occupied-record recovery fixture
+
+`tools/port/hal_smoke.c` gained the occupied-record recovery fixture: both 8 KiB partitions are initialized with `eb_save_startup` and distinct nonzero prefixes, all three slots of each title are populated with identical primary/backup copies whose unique occupied byte (record offset $4A for EBBR, $51 for EBGSB) and matching checksum words pass `eb_slot_payload_mask`, startup stays idempotent, and a 16 KiB snapshot is restored before each case. Case 0 damages the primary payload byte at +$20, case 1 the backup, case 2 both. A single failure restores the snapshot and reports 0; a double failure returns exactly `1u << slot`, leaves the affected pair blank with the prefix intact and every other byte preserved. Occupancy is checked for all six pairs after each case.
+
+Entry evidence re-verified without contract or ledger changes: $EF:0B9E, $EF:0683, $EF:0825, $EF:07C0, $EF:0734 and $EF:077B all M=16 X=16 DBR=$7E PBR=$EF, and the record strides are $550 (EBBR) and $500 (EBGSB).

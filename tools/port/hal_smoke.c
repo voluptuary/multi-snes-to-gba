@@ -2,6 +2,38 @@
 #include <string.h>
 #include "eb_file_menu.h"
 
+/* Set one blank record's unique occupied byte and checksum words.
+ * EBBR places the byte at record offset $4A (an even payload offset,
+ * so the XOR word at +$1E equals the byte); EBGSB places it at $51
+ * (an odd payload offset, so the XOR word is the byte shifted by 8).
+ * The little-endian sum word at +$1C equals the byte for both. */
+static void mark_occupied_record(uint8_t *record, uint32_t game, uint32_t slot)
+{
+    const uint32_t offset = (game == EB_GAME_EBBR) ? 0x4Au : 0x51u;
+    const uint8_t value = (uint8_t)(slot + 1u);
+    record[offset] = value;
+    record[0x1c] = value;
+    record[0x1d] = 0;
+    if (game == EB_GAME_EBBR) {
+        record[0x1e] = value;
+        record[0x1f] = 0;
+    } else {
+        record[0x1e] = 0;
+        record[0x1f] = value;
+    }
+}
+
+/* Fill a slot's two physical records with blank records: the 20-byte
+ * patch prefix intact, everything else zero. */
+static void blank_records(uint8_t *pair, const uint8_t *prefix, uint32_t stride)
+{
+    for (uint32_t copy = 0; copy < 2; ++copy)
+        for (uint32_t i = 0; i < stride; ++i) {
+            uint8_t value = (i < EB_PREFIX_BYTES) ? prefix[i] : 0;
+            pair[copy * stride + i] = value;
+        }
+}
+
 /* Synthetic SRAM only: check the linked host HAL, not patch fidelity. */
 int main(void)
 {
@@ -137,6 +169,82 @@ int main(void)
         assert(!memcmp(slot0, before + (slot0 - cart), 2 * stride));
         assert(!memcmp(cart + (1 - game) * EB_SAVE_BYTES,
                        before + (1 - game) * EB_SAVE_BYTES, EB_SAVE_BYTES));
+    }
+    /* Occupied-record recovery fixture: initialize both 8 KiB
+     * partitions, fill all three slots of each title with identical
+     * primary/backup copies, then damage one or both copies of a slot
+     * against a full 16 KiB snapshot. */
+    memset(cart, 0, sizeof cart);
+    for (uint32_t game = 0; game < 2; ++game) {
+        memset(prefix, game + 1, sizeof prefix);
+        assert(eb_save_startup(cart, game, prefix, &scratch) == 0);
+    }
+    for (uint32_t game = 0; game < 2; ++game) {
+        const uint32_t stride = (game == EB_GAME_EBBR) ? 0x550u : 0x500u;
+        for (uint32_t slot = 0; slot < EB_SAVE_SLOTS; ++slot) {
+            uint8_t *first = cart + game * EB_SAVE_BYTES + 2 * slot * stride;
+            uint8_t *second = first + stride;
+            for (uint32_t copy = 0; copy < 2; ++copy) {
+                uint8_t *record = (copy == 0) ? first : second;
+                mark_occupied_record(record, game, slot);
+            }
+            assert(!memcmp(first, second, stride));
+        }
+    }
+    for (uint32_t game = 0; game < 2; ++game) {
+        for (uint32_t slot = 0; slot < EB_SAVE_SLOTS; ++slot) {
+            eb_slot_image_t image;
+            assert(eb_slot_load(cart, game, slot, &image));
+            assert(eb_slot_payload_mask(&image, game) == 3u);
+            eb_file_row_t row;
+            assert(eb_file_row(cart, game, slot, &row));
+            assert(row.occupied);
+        }
+    }
+    for (uint32_t game = 0; game < 2; ++game) {
+        memset(prefix, game + 1, sizeof prefix);
+        memcpy(before, cart, sizeof cart);
+        assert(eb_save_startup(cart, game, prefix, &scratch) == 0);
+        assert(!memcmp(cart, before, sizeof cart));
+    }
+    uint8_t snap[sizeof cart];
+    memcpy(snap, cart, sizeof cart);
+    for (uint32_t game = 0; game < 2; ++game) {
+        memset(prefix, game + 1, sizeof prefix);
+        const uint32_t stride = (game == EB_GAME_EBBR) ? 0x550u : 0x500u;
+        for (uint32_t slot = 0; slot < EB_SAVE_SLOTS; ++slot) {
+            uint8_t *pair = cart + game * EB_SAVE_BYTES + 2 * slot * stride;
+            for (uint32_t damage = 0; damage < 3; ++damage) {
+                memcpy(cart, snap, sizeof cart);
+                /* Case 0 damages the primary copy, case 1 the backup,
+                 * case 2 both. */
+                if (damage != 1)
+                    pair[0x20] ^= 1;
+                if (damage != 0)
+                    pair[stride + 0x20] ^= 1;
+                memset(&scratch, 0xa5, sizeof scratch);
+                const uint32_t result =
+                    eb_save_startup(cart, game, prefix, &scratch);
+                if (damage < 2) {
+                    assert(result == 0);
+                    assert(!memcmp(cart, snap, sizeof cart));
+                } else {
+                    assert(result == (1u << slot));
+                    uint8_t expected[sizeof cart];
+                    memcpy(expected, snap, sizeof cart);
+                    blank_records(expected + (size_t)(pair - cart), prefix, stride);
+                    assert(!memcmp(cart, expected, sizeof cart));
+                }
+                for (uint32_t g = 0; g < 2; ++g) {
+                    for (uint32_t s = 0; s < EB_SAVE_SLOTS; ++s) {
+                        eb_file_row_t row;
+                        assert(eb_file_row(cart, g, s, &row));
+                        assert(row.occupied ==
+                               (damage < 2 || g != game || s != slot));
+                    }
+                }
+            }
+        }
     }
     return 0;
 }
