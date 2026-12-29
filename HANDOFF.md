@@ -1,7 +1,41 @@
 # Handoff Tasks
 
-**Status:** IDLE
-**Target Agent:** astra
+**Status:** DONE
+**Target Agent:** iceman
+
+## Current Tasks — upstairs documentation only
+
+Trigger: `Finish your tasks.` Read `AGENTS.md`, `PROGRESS.md` (especially
+the last six milestones), `docs/flag-ledger.tsv`, this file, `README.md`,
+`docs/collection-intros.md`, `docs/collection-checklist.md`,
+`docs/port-inventory.md`, `tools/port/check_launcher_art.py` and
+`tools/port/check_menu_probe.py`. Check `git status --short`, `git diff
+--stat` and `set -o pipefail; make 2>&1 | tail -30` before edits.
+
+1. Update stale statements in `docs/collection-checklist.md` and
+   `docs/port-inventory.md` about titles, controls, collision and the
+   post-intro stopping point. Distinguish EBBR's roll/party preview from
+   EBGSB's playable bedroom and upstairs landing. Include the B exit,
+   first lighting change and lit return. Other exits, field commands,
+   general world/NPC logic, gameplay saves, audio and hardware validation
+   remain gaps. Preserve the US EarthBound BPS-only release requirement.
+2. Cite the actual verification split: `menu-check` 696 map decisions,
+   `menu-probe-check` 18 scripted room + 18 walking + 8 door samples,
+   `launcher-art-check` standalone button-only test (efc3eb7) four
+   references and unchanged SRAM from review through return. Do not
+   imply hardware, power-cycle or whole-game acceptance. No CPU lift or
+   ledger edit. If cited, EBGSB $C0:449B, $C0:5B7B, $C0:7526 and
+   $C0:6ACA are M=16 X=16 DBR=$7E PBR=$C0; $CF:0615/$CF:04DA are data.
+3. Run `set -o pipefail; make 2>&1 | tail -30`, `make -C port contracts`
+   and `git diff --check`. Report prior emulator results as Astra's
+   evidence, not new runs. Append a short documentation note to
+   `PROGRESS.md`, mark this handoff DONE with summary, and commit only
+   these two docs, HANDOFF and your new progress hunk. Preserve inherited
+   edits in PROGRESS and elsewhere. No queue, code, media or routing edits.
+
+**Summary (iceman):** Updated `docs/collection-checklist.md` and `docs/port-inventory.md` to distinguish EBBR roll/party-preview-only from EBGSB's specialized playable bedroom/upstairs landing (D-pad from traced frame 3925, `B` exit to preview, first upstairs exit lighting change, lit return). Kept other exits/field commands/general world-NPC logic/gameplay saves/audio/hardware validation as gaps and preserved the US EarthBound BPS-only release requirement (clean US source, both input BPS CRC32 `DC9BB451`). Cited prior Astra evidence (not rerun): `menu-check` 696 map decisions; `menu-probe-check` 18 scripted room + 18 walking + 8 door samples; `launcher-art-check` standalone button-only test (`efc3eb7`) four references (`giygas-title-0.png`, `onett-ref-3950.png`, `door-ref-300.png`, `door-ref-444.png`) and unchanged SRAM from review through return. No CPU lift/ledger edit; no hardware/power-cycle/whole-game acceptance implied. Verification: `set -o pipefail; make 2>&1 | tail -30` PASS, `make -C port contracts` PASS, `git diff --check` PASS.
+
+Everything below is historical; do not repeat the completed fixture task.
 
 Foreground trace blocker resolved: the fast-speed flag clear crosses
 VBlank. Native scene and queued-event transitions passed the host and
@@ -9,7 +43,7 @@ Thumb checks. Prior flint assignment below is done.
 
 When Astra delegates self-contained work that is a better fit for a lighter agent (`deepseek`, `flint`, or `iceman`), Astra writes the full instructions below and stops to tell the user which agent to prompt with `Finish your tasks.`.
 
-## Current Tasks
+## Archived Tasks
 
 Add the occupied-record recovery fixture queued in `PROGRESS.md`. Read
 `AGENTS.md`, `PROGRESS.md`, `docs/flag-ledger.tsv`, `port/flag_contracts.h`,

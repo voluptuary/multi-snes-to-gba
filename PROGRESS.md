@@ -1105,3 +1105,20 @@ injected save, hardware or power-cycle claim. `make`, diff checks and
 `reset-thumb-check` also passed 32 D-pad cases and both upstairs door
 probes, checking that transitions preserve position and unrelated world
 doors sharing a collision-ring index do not activate. `make` passed.
+
+### Upstairs docs/checklist reconciliation (documentation only)
+
+`docs/collection-checklist.md` and `docs/port-inventory.md` now distinguish
+EBBR's roll/party preview from EBGSB's specialized playable bedroom and
+upstairs landing: D-pad movement from the traced path (frame 3925), `B`
+exit to preview, first upstairs exit lighting change, and lit return.
+Other exits, field commands, general world/NPC logic, gameplay saves,
+audio, and hardware validation remain gaps; US EarthBound BPS-only
+release requirement (clean US source, both input BPS CRC32 `DC9BB451`)
+preserved. Verification split cited as prior Astra evidence (not rerun):
+`menu-check` 696 map decisions; `menu-probe-check` 18 scripted room +
+18 walking + 8 door samples; `launcher-art-check` standalone button-only
+test (`efc3eb7`) four references (`giygas-title-0.png`,
+`onett-ref-3950.png`, `door-ref-300.png`, `door-ref-444.png`) and
+unchanged SRAM from review through return. No CPU lift or ledger edit.
+No hardware, power-cycle, or whole-game acceptance implied.

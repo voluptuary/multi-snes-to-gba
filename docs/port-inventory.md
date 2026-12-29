@@ -181,15 +181,19 @@ Notes: native GBA Mode 0/Mode 4 display specialization. It renders the Beginning
 
 None (`// SRC:` comments are not present in this file).
 
-Notes: native development harness for the local opening/file-menu cartridge. It draws the Mode 4 menu, routes input through `eb_menu_keys`, calls native save/party/intro APIs, and invokes `eb_intro_video` for previews. It is not lifted SNES logic; it contains no ROM interpreter, no gameplay loop, and no real SRAM persistence beyond the checked synthetic/development flows.
+Notes: native development harness for the local opening/file-menu cartridge. It draws the Mode 4 menu, routes input through `eb_menu_keys`, calls native save/party/intro APIs, and invokes `eb_intro_video` for previews. The EBGSB dev path also includes specialized bedroom/upstairs door handling (D-pad movement from frame 3925 in the traced path, `B` exit to preview, first upstairs exit lighting change and lit return) but is not a general gameplay loop, ROM interpreter, or full world/NPC/script engine. No real SRAM persistence beyond the checked synthetic/development flows.
 
-## Remaining unported subsystems
+## Post-intro status and remaining unported subsystems
 
 | Subsystem | Status | Reference |
 |---|---|---|
-| Bedroom / post-intro world scripts | Unported | [docs/collection-intros.md](docs/collection-intros.md) (gaps) |
-| General gameplay loop / player controls | Unported | [docs/collection-intros.md](docs/collection-intros.md) |
-| Collision / NPC / world simulation | Unported | [docs/collection-intros.md](docs/collection-intros.md) |
-| Battle engine | Unported | [docs/collection-intros.md](docs/collection-intros.md) |
-| SPC700 audio / music/SFX playback | Unported | [docs/collection-intros.md](docs/collection-intros.md) |
-| Real-hardware power-cycle save verification | Not performed (mGBA development evidence only) | [docs/collection-intros.md](docs/collection-intros.md) |
+| EBBR post-intro path | Specialized dev preview only (roll/party preview; no playable world loop) | [docs/collection-intros.md](collection-intros.md), [docs/collection-checklist.md](collection-checklist.md) |
+| EBGSB playable bedroom + upstairs landing | Specialized dev milestone (D-pad movement, `B` exit to preview, first lighting change, lit return) | [docs/collection-intros.md](collection-intros.md), [docs/collection-checklist.md](collection-checklist.md) |
+| EBGSB upstairs door pair / first light change | Specialized only (not general door/script execution) | [docs/collection-intros.md](collection-intros.md) |
+| Other exits, field commands, general world/NPC logic | Unported | [docs/collection-intros.md](collection-intros.md) |
+| Gameplay saves / progression beyond preview | Unported | [docs/collection-intros.md](collection-intros.md) |
+| Battle engine | Unported | [docs/collection-intros.md](collection-intros.md) |
+| SPC700 audio / music/SFX playback | Unported | [docs/collection-intros.md](collection-intros.md) |
+| Real-hardware / power-cycle / whole-game acceptance | Not performed / not accepted | [docs/collection-checklist.md](collection-checklist.md) |
+
+Verification split (prior development evidence, Astra's runs; not rerun by this doc update): `menu-check` 696 map decisions; `menu-probe-check` 18 scripted room + 18 walking + 8 door samples; `launcher-art-check` standalone button-only test (`efc3eb7`) four references (`giygas-title-0.png`, `onett-ref-3950.png`, `door-ref-300.png`, `door-ref-444.png`) and unchanged SRAM from review through return. No hardware, power-cycle, or whole-game acceptance implied. If cited, EBGSB `$C0:449B`, `$C0:5B7B`, `$C0:7526` and `$C0:6ACA` are M=16 X=16 DBR=$7E PBR=$C0; `$CF:0615`/`$CF:04DA` are data.

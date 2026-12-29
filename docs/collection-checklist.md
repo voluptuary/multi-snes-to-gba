@@ -30,10 +30,11 @@ Do not read any `PASS` row as real-hardware or gameplay-complete acceptance.
 
 | Check | Status | Evidence / note |
 |---|---|---|
-| English launcher / selectable collection flow | DEV ONLY | Development launcher/menu flow exists; mGBA launcher-art/menu-probe checks cover local development images. |
+| English launcher / selectable collection flow | DEV ONLY | Development launcher/menu/title flow exists; mGBA launcher-art/menu-probe checks cover local development images. Native title screens before file selection are development-only (no title reveals, idle demos, audio, or original input timing). |
 | North American cartridge artwork packaging | NOT IMPLEMENTED | Final packaging/artwork acceptance not complete; local art inputs are development-only and not committed. |
 | `build/native/The EarthBound Collection - File Menu.gba` treated as development image | DEV ONLY | Local standalone development cartridge produced by `make -C port menu-cart`; used by mGBA checks. |
 | `The EarthBound Collection.gba` reserved for finished port | NOT IMPLEMENTED | Reserved release name only; no finished release cartridge. |
+| US EarthBound release patch requirement | DEV ONLY | Release target is one BPS against the user's clean US EarthBound SNES source (both input BPS files specify CRC32 `DC9BB451`). No release patch generated from the donor-based dev build. |
 | Single `The EarthBound Collection.bps` distribution | NOT IMPLEMENTED | Source: clean unheadered North American `EarthBound (USA).sfc`, 3,145,728 bytes, CRC32 `DC9BB451`. Output: the finished `.gba`. No ROM files in the release. |
 | Standalone patch content audit | NOT IMPLEMENTED | Replace the Mother 1+2-based development shell before generating a patch. Do not include the donor cartridge, unused ROM data or unrelated assets in the target or patch. |
 | Clean-room patch application | NOT TESTED | With only the US source and BPS, verify source checks, apply using an independent BPS patcher, byte-compare against the final GBA build and boot both games. Reject wrong regions, headered or modified inputs. |
@@ -52,15 +53,26 @@ Do not read any `PASS` row as real-hardware or gameplay-complete acceptance.
 | Real GBA boot/display/input | NOT TESTED | No real GBA run recorded for this collection preview. |
 | Flash cartridges / emulator BIOS matrix | NOT TESTED | No EarthBound-specific flash-cart or BIOS-matrix run. |
 
-## Not implemented (gameplay)
+## Gameplay / post-intro status
 
 | Check | Status | Evidence / note |
 |---|---|---|
-| Bedroom / post-intro world scripts | NOT IMPLEMENTED | Intro preview stops before gameplay; no bedroom/world script execution. |
-| Gameplay loop / controls / collision / NPCs | NOT IMPLEMENTED | Preview-only; no player control or world simulation. |
+| EBBR post-intro path | DEV ONLY | Beginnings reaches the opening roll / party preview path only; no bedroom/playable world loop. |
+| EBGSB bedroom / upstairs landing (specialized) | DEV ONLY | EBGSB reaches a playable bedroom and upstairs landing: D-pad movement begins at frame 3925 in the traced path, `B` exits to preview, first upstairs exit changes landing lighting, return to the bedroom remains lit. Other exits, field commands, general world/NPC logic, gameplay saves, audio, and hardware validation remain gaps. |
+| Collision / movement scope | DEV ONLY | Native EBGSB bedroom collision/accepted-movement path is specialized (loaded 64x64 collision ring, `$C2:00B9..00D8` offsets/masks, normal dry-floor path). No ladder, water, event, NPC, other walking style, or general world collision support. |
+| Door/script scope | DEV ONLY | Only the traced upstairs door pair / first light change is specialized (`$CF:0615` / `$CF:04DA` queue path). Not general door/script execution. |
 | Battle engine | NOT IMPLEMENTED | No battle runtime. |
 | SPC700 audio/music/SFX | NOT IMPLEMENTED | No audio playback. |
-| End-to-end playable EarthBound Beginnings / Giygas Strikes Back | NOT IMPLEMENTED | Development preview only. |
+| End-to-end playable EarthBound Beginnings / Giygas Strikes Back | NOT IMPLEMENTED | Development preview / room milestone only; not whole-game acceptance. |
+
+## Verification split (prior development evidence)
+
+| Check | Status | Evidence / note |
+|---|---|---|
+| `menu-check` bedroom collision/map decisions | HOST PASS (prior) | 696 map decisions matched in the traced EBGSB bedroom collision/movement check (Astra's recorded evidence; not rerun by this doc update). |
+| `menu-probe-check` bedroom/door samples | mGBA PASS (prior) | 18 scripted room + 18 walking + 8 door samples matched BGR555 references in the local mGBA probe path (Astra's recorded evidence; not rerun by this doc update). |
+| `launcher-art-check` standalone upstairs smoke | mGBA PASS (prior) | Standalone button-only test (commit `efc3eb7`) matched four references (`giygas-title-0.png`, `onett-ref-3950.png`, `door-ref-300.png`, `door-ref-444.png`) and verified all 32 KiB SRAM unchanged from review through return. No overlay, injected save, hardware, or power-cycle claim. |
+| Real hardware / power cycle / whole-game acceptance | NOT TESTED | No hardware, power-cycle, or whole-game acceptance implied. |
 
 ## References
 
