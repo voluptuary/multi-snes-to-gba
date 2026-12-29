@@ -98,11 +98,11 @@ static uint16_t glyph(const view_t *v, uint16_t x, uint16_t y, uint8_t c)
     if (c < 32 || c > 127)
         c = '?';
     if (x <= 232 && y <= 144) {
-        const uint16_t *points = eb_font[v->game] + (c-32)*64;
+        const uint16_t *off = eb_font_offsets[v->game];
         uint8_t *dst = pixels + y*240 + x;
         uint8_t color = v->style[4];
-        for (uint16_t i = 1; i <= points[0]; ++i)
-            dst[points[i]] = color;
+        for (uint16_t i = off[c-32]; i < off[c-31]; ++i)
+            dst[eb_font_pts[i]] = color;
     }
     return x + eb_widths[v->game][c-32]+1;
 }

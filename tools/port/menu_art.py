@@ -74,13 +74,28 @@ def art(game, image, scene=None):
     widths, glyphs = [int.from_bytes(image[p:p+4], "little") & 0x3fffff
                       for p in (0x3f054, 0x3f058)]
     # Native pixel offsets skip blank rows and transparent bits during layout.
-    font = []
+    # Pack each glyph's point offsets into a flat pool plus per-glyph
+    # start/end indices; the padded per-glyph words are no longer needed.
+    font_pts, font_offsets, glyph_points = [], [0], []
     for i in range(96):
         points = [240*y+x for y, row in enumerate(image[glyphs+i*32:glyphs+i*32+16])
                   for x in range(8) if not row & (128 >> x)]
         if len(points) >= 64:
             raise ValueError("oversized menu glyph")
-        font.extend([len(points), *points, *([0]*(63-len(points)))])
+        glyph_points.append(points)
+        font_pts.extend(points)
+        font_offsets.append(len(font_pts))
+    for off in font_offsets:
+        if off > 0xFFFF:
+            raise ValueError("font offset exceeds uint16_t")
+    for i in range(1, len(font_offsets)):
+        if font_offsets[i] < font_offsets[i-1]:
+            raise ValueError("font offsets not monotonic")
+    if font_offsets[-1] != len(font_pts):
+        raise ValueError("font offsets do not end at the pool size")
+    for i in range(96):
+        if font_pts[font_offsets[i]:font_offsets[i+1]] != glyph_points[i]:
+            raise ValueError("font glyph reconstruction mismatch")
     colors = [(0, 0, 0)]
 
     def index(rgb):
@@ -106,8 +121,9 @@ def art(game, image, scene=None):
     if len(colors) > 256:
         raise ValueError("file menu palette overflow")
     palette = [(r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10) for r, g, b in colors]
-    return dict(names=names, widths=image[widths:widths+96], font=font, styles=styles,
-                borders=borders, sprites=sprites, palette=palette+[0]*(256-len(palette)))
+    return dict(names=names, widths=image[widths:widths+96], font_pts=font_pts,
+                font_offsets=font_offsets, styles=styles, borders=borders,
+                sprites=sprites, palette=palette+[0]*(256-len(palette)))
 
 
 def menu_header(path):
@@ -123,8 +139,28 @@ def menu_header(path):
         games.append(art(game, image, scene))
     with path.open("w") as out:
         for key in games[0]:
-            kind = "uint16_t" if key in ("palette", "font") else "uint8_t"
-            out.write(f"static const {kind} eb_{key}[2][{len(games[0][key])}] = {{\n")
-            for data in games:
-                out.write("{" + ",".join(map(str, data[key])) + "},\n")
-            out.write("};\n")
+            if key == "font_pts":
+                pts = games[0][key] + games[1][key]
+                out.write("static const uint16_t eb_font_pts[] = {\n")
+                out.write(",".join(map(str, pts)) + "};\n")
+            elif key == "font_offsets":
+                pts = games[0]["font_pts"] + games[1]["font_pts"]
+                out.write("static const uint16_t eb_font_offsets[2][97] = {\n")
+                base = 0
+                for data in games:
+                    row = [v + base for v in data[key]]
+                    if row[-1] != base + len(data["font_pts"]):
+                        raise ValueError(
+                            "font offsets do not end at the pool size")
+                    out.write("{" + ",".join(map(str, row)) + "},\n")
+                    base += len(data["font_pts"])
+                if base != len(pts):
+                    raise ValueError(
+                        "font offsets do not cover the pool")
+                out.write("};\n")
+            else:
+                kind = "uint16_t" if key == "palette" else "uint8_t"
+                out.write(f"static const {kind} eb_{key}[2][{len(games[0][key])}] = {{\n")
+                for data in games:
+                    out.write("{" + ",".join(map(str, data[key])) + "},\n")
+                out.write("};\n")

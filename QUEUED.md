@@ -79,54 +79,74 @@ Tests: `make`, `make -C port contracts`, `git diff --check` passed. `make -C por
 
 **Status:** DONE
 
-**Goal:** Reduce the Beginnings text tile footprint without changing any
-rendered pixels, cadence, or VRAM allocation.
+**Previous completed:** `3f5f23f` — deduplicated Beginnings intro text rows (17 unique rows, 26,556 bytes saved per binary).
 
-Read `tools/port/menu_art.py`, `tools/port/menu_probe.py`,
-`tools/port/check_menu_probe.py`. Edit only `tools/port/intro_art.py`,
-`port/gba/eb_intro_video.c` (Beginnings line copy only), and your slot.
-This is build-time data packing and native DMA addressing, not a new lift.
-Verified inputs: EBBR script `$F8:AD64..AF3C`, scroll `$C4:9D1E`
-M=16 X=16 DBR=$7E PBR=$C4. Do not alter the scroll routine or contracts.
+**Goal:** Pack the file-menu glyph point table (`eb_font`) in
+`build/native/eb_menu_art.h` without changing any rendered pixels,
+widths, clipping, or VRAM/EWRAM usage.
+
+Read `tools/port/menu_art.py`, `port/gba/eb_menu_probe.c` (`glyph()`),
+and `tools/port/check_menu_probe.py`. Edit only `tools/port/menu_art.py`,
+`port/gba/eb_menu_probe.c` (`glyph()` only), and your `## flint` slot.
+This is build-time data packing and a 3-line native lookup change, not
+a new 65816 lift. Do not alter `eb_intro_art.h`, `eb_onett.h`, shared
+headers, `Makefile`, `port/Makefile`, or `docs/flag-ledger.tsv`.
 
 1. Record baseline `make -C port menu-cart menu-probe-check` and
-   `wc -c build/native/menu-{cart,probe}.bin`. Current output stores
-   30 × 1,024 halfwords, including repeated all-zero 32-tile-wide,
-   two-tile-high rows. Deduplicate complete rows deterministically in
-   first-use order, including one shared blank row. Generate a 30-entry
-   **halfword offset** table for the compact `intro_lines` pool. Assert
-   offsets fit uint16_t, row alignment and bounds, and reconstruct all 30
-   rows in Python for a byte-exact comparison with pre-pack data. Reject
-   malformed input rather than truncating. Do not hardcode the unique count.
-2. Change only the source address of the existing 1,024-halfword VBlank
-   DMA to use that table. Never omit blank copies: they evict old text.
-   Keep destination ring, timestamps, maps, shadows and Onett unchanged.
-3. Run `python3 -m py_compile tools/port/intro_art.py`, then
-   `make -C port launcher-art-check menu-probe-check` and repeat the
-   binary byte counts. Acceptance: both binaries smaller, at least 16 KiB
-   net savings per binary, all 29 Beginnings crops (baseline 835 one-step
-   differences), all 24 Onett crops, restart and launcher tests unchanged.
-   Report before/after sizes, unique rows and comparison results.
+   `wc -c build/native/menu-{cart,probe}.bin` (252,498 and 251,986 bytes
+   after `3f5f23f`). Currently `eb_font[2][6144]` pads every glyph to 64
+   `uint16_t` words (24,576 bytes total; measured non-padding usage is
+   1,242 points for EBBR and 1,241 points for EBGSB, max 26 per glyph).
+2. In `tools/port/menu_art.py`, replace `eb_font[2][6144]` with:
+   - `static const uint16_t eb_font_pts[]` — flat packed pixel-offset
+     pool (game 0 glyphs 0..95, then game 1 glyphs 0..95, exact same
+     `240*y + x` offsets in the exact same order).
+   - `static const uint16_t eb_font_offsets[2][97]` — per-game monotonic
+     start/end indices into `eb_font_pts` so glyph `i` of game `g` spans
+     `[eb_font_offsets[g][i], eb_font_offsets[g][i+1])`.
+   Keep `eb_names`, `eb_widths`, `eb_styles`, `eb_borders`, `eb_sprites`,
+   and `eb_palette` unchanged. Keep the `< 64` points check, assert all
+   offsets fit `uint16_t`, are monotonically non-decreasing, and end at
+   `len(eb_font_pts)`, and reconstruct every glyph's point list in Python
+   to assert exact equality with the pre-pack per-glyph lists. Do not
+   hardcode the point counts (1,242 / 1,241) or game totals.
+3. In `port/gba/eb_menu_probe.c` (`glyph()` only), replace the
+   `eb_font[v->game]` lookup with:
+   ```c
+   const uint16_t *off = eb_font_offsets[v->game];
+   for (uint16_t i = off[c-32]; i < off[c-31]; ++i)
+       dst[eb_font_pts[i]] = color;
+   ```
+   Keep the `c < 32 || c > 127` fallback, `x <= 232 && y <= 144` clip,
+   color, and `eb_widths` return untouched.
+4. Run `python3 -m py_compile tools/port/menu_art.py`, then
+   `make -C port menu-cart menu-probe-check launcher-art-check`,
+   `make`, `make -C port contracts`, and `git diff --check`. Repeat
+   `wc -c build/native/menu-{cart,probe}.bin`. Acceptance: both binaries
+   smaller by at least 16 KiB each (expected ~19,222 bytes), all 29
+   Beginnings crops (835 one-step diffs), all 24 Onett crops, custom
+   six-byte caption, launcher art check, both choices, and restart tests
+   unchanged. Report before/after sizes, packed point counts, and results.
 
-**Result:** Reduced the Beginnings text tile footprint without changing
-any rendered pixel, cadence or VRAM allocation. `tools/port/intro_art.py`
-now splits the 30 text rows (each 1,024 halfwords), deduplicates complete
-rows deterministically in first-use order (17 unique rows; the all-zero
-blank row is shared by 14 rows), emits the compact `intro_lines` pool
-(17,408 halfwords instead of 30,720) plus a 30-entry halfword offset
-table `intro_line_offsets`, asserts uint16 offset range, 1,024-halfword
-row alignment and bounds, and reconstructs all 30 rows byte-exactly;
-malformed input is rejected. `port/gba/eb_intro_video.c` changes only the
-source address of the existing 1,024-halfword VBlank DMA to
-`intro_lines+intro_line_offsets[next]`; blank copies are still
-transferred. Baseline `make -C port menu-cart menu-probe-check`:
-menu-cart.bin 279,054 bytes, menu-probe.bin 278,542 bytes. After:
-252,498 and 251,986 bytes (26,556 bytes saved each, at least 16 KiB).
-`python3 -m py_compile tools/port/intro_art.py`, `make -C port
-launcher-art-check menu-probe-check`, `make`, `make -C port contracts`
-and `git diff --check` passed; Beginnings 29 crops with 835 one-step
-differences (baseline unchanged), Onett 24 crops matched, launcher,
-choice and restart tests unchanged. Open gaps: no hardware run.
+**Result:** Packed the file-menu glyph point table without changing any
+rendered pixel, width, clip or VRAM/EWRAM usage. `tools/port/menu_art.py`
+now builds a flat `eb_font_pts` pool (2,483 halfword offsets: 1,242 for
+EBBR and 1,241 for EBGSB, max 26 per glyph) plus `eb_font_offsets[2][97]`
+with absolute start/end indices into that pool; per-glyph point lists
+are reconstructed and asserted byte-exact against the pre-pack lists,
+offsets are checked for uint16 range, monotonicity and pool coverage,
+and the `< 64` points check is kept. `port/gba/eb_menu_probe.c`
+(`glyph()` only) now uses the `eb_font_offsets[v->game]` span and
+`eb_font_pts[i]`, with the clip, fallback and `eb_widths` return
+unchanged. Baseline `make -C port menu-cart menu-probe-check`:
+menu-cart.bin 252,498 bytes, menu-probe.bin 251,986 bytes. After:
+233,290 and 232,790 bytes (19,208 and 19,196 saved, at least 16 KiB
+each). `python3 -m py_compile tools/port/menu_art.py`, `make -C
+port menu-cart menu-probe-check launcher-art-check`, `make`,
+`make -C port contracts` and `git diff --check` passed; Beginnings 29
+crops with 835 one-step differences (baseline unchanged), Onett 24
+crops matched, custom six-byte caption matched, launcher art check
+and both choices/restart tests unchanged. Open gaps: no hardware run.
 
 ## iceman
 
