@@ -852,3 +852,23 @@ final RNG and party matched the level-by-level reference, including after
 preview back/reconfirm. No writes after setup. Arbitrary navigation,
 cancellation and re-entry draw counts remain unverified. `make`,
 `reset-thumb-check`, `menu-cart` and `menu-probe-check` passed.
+
+### Native intro queue and first script handoff
+
+After `$C0:64D4` the second `$C0:B65F` placement replaces the live
+coordinates without changing the return position. Both titles enter
+`$C4:6881`, `$C4:6594` (A=$FF, no followers) and `$C0:64E3` (kind 8)
+at 16/16, DBR `$7E`, PBR as addressed. EBBR queues `$F3:FFA6` at
+`$1F8C,$0D69` and calls `$F3:FEBE` before text-speed setup. EBGSB
+queues `$C5:E70B` at `$0840,$06E8`, sets flag 11 at `$C2:165E` and
+applies `$C1:FEC9` before `$C7:DE2B`. Script IDs are data, not runtime
+ROM pointers. The foreground `$C1:86B1` entry was 16/16, but nested
+EBBR dispatch also showed X=8. No general entry contract assumed.
+
+`menu-check` compared the native queue, position, lock, speed and flags
+at foreground entry on both patches for all three speeds. Selector moves
+consume RNG draws; all eight menu-to-party comparisons passed. Thumb
+matched the host and checked synthetic queue wrap and current-kind
+suppression. `make`, Thumb header syntax, `reset-thumb-check`, `menu-cart`
+and `menu-probe-check` passed. Intro state is staged at party preview;
+no script execution, scene rendering or playable world yet.

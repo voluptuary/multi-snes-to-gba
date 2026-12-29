@@ -26,6 +26,10 @@ uint32_t eb_menu_open(eb_file_menu_t *menu, volatile uint8_t *cart,
     menu->cursor = 1;
     menu->held = 0;
     menu->scratch = 0;
+    /* $C0:8121/8127, then the first file selector at $C1:1B26. */
+    menu->party.random = 0x1234;
+    menu->party.auxiliary = 0x5678;
+    eb_party_draws(&menu->party, 1);
     return refresh(menu);
 }
 
@@ -34,6 +38,7 @@ static void setup_page(eb_file_menu_t *menu, uint8_t screen)
     menu->screen = screen;
     uint8_t value = menu->settings[screen - EB_SPEED];
     menu->cursor = value ? value : (screen == EB_SPEED ? 2 : 1);
+    eb_party_draws(&menu->party, 1);
 }
 
 uint32_t eb_menu_begin_setup(eb_file_menu_t *menu, eb_slot_image_t *scratch)
@@ -91,11 +96,8 @@ static uint32_t setup_choose(eb_file_menu_t *menu, uint32_t option)
             return refresh(menu);
         menu->screen = EB_NAMING;
         menu->field = menu->line = menu->column = 0;
-        /* Cold words $C0:8121/8127. Direct blank-file path to the first
-         * editor: four selectors, one close, then five page draws. */
-        menu->party.random = 0x1234;
-        menu->party.auxiliary = 0x5678;
-        eb_party_draws(&menu->party, 10);
+        /* Close the selectors, then five draws for the first page. */
+        eb_party_draws(&menu->party, 6);
     } else {
         setup_page(menu, option ? menu->screen + 1 : menu->screen - 1);
     }
@@ -190,7 +192,8 @@ const eb_party_t *eb_menu_confirm(eb_file_menu_t *menu, const uint8_t seed[80],
     menu->review_auxiliary = menu->party.auxiliary;
     /* Close, review selection and acceptance ($C1:FCE1). */
     eb_party_draws(&menu->party, 3);
-    if (!eb_party_init(&menu->party, &menu->seed, growth, menu->game)) {
+    if (!eb_party_init(&menu->party, &menu->seed, growth, menu->game) ||
+        !eb_intro_prepare(&menu->intro, menu->game, menu->settings[0])) {
         menu->party.random = menu->review_random;
         menu->party.auxiliary = menu->review_auxiliary;
         return 0;
@@ -306,8 +309,10 @@ uint32_t eb_menu_keys(eb_file_menu_t *menu, uint16_t keys)
         } while (i >= 0 && i <= 5 && !(mask & (1u << i)));
         if (menu->screen >= EB_SPEED && menu->screen <= EB_WINDOW && (i < 0 || i > 5))
             i = next ? 1 : (menu->screen == EB_SPEED ? 3 : menu->screen == EB_SOUND ? 2 : 5);
-        if (i >= 0 && i <= 5)
+        if (i >= 0 && i <= 5) {
             menu->cursor = (uint8_t)i;
+            eb_party_draws(&menu->party, 1);
+        }
     }
     return EB_MENU_STAY;
 }

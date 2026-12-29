@@ -54,6 +54,14 @@ $C0:8E9A	eb_random_byte	16	16	$7E	$C0	verified
 $C1:FDF6	eb_new_world	16	16	$7E	$C1	verified
 $C0:B65F	eb_initial_position	16	16	$7E	$C0	verified
 $C0:64D4	eb_party_ready	16	16	$7E	$C0	verified
+# New-game route only, through first foreground call. Nested script calls
+# may use X=8; do not generalize the foreground caller's entry widths.
+$C4:6881	eb_intro_schedule	16	16	$7E	$C4	verified
+$C4:6594	eb_intro_lock	16	16	$7E	$C4	verified
+$C0:64E3	eb_event_enqueue	16	16	$7E	$C0	verified
+# EBGSB only before first foreground script.
+$C2:165E	eb_intro_flag	16	16	$7E	$C2	verified
+$C1:FEC9	eb_intro_speed	16	16	$7E	$C1	verified
 # eb_menu_choose consumes option IDs; eb_menu_keys is a native GBA adapter, not a lifted SNES scanner.
 # Thumb restart regression: copy 3 to 2, erase 3, verify occupied/occupied/blank for both titles.
 # eb_load_slot covers $EF:0A68 staged copies ($1D9/$2BA/$9D or $4D) and pointer copy; eb_file_row projects only occupancy, name and row parameter, not the whole menu.

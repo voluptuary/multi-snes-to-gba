@@ -3,6 +3,7 @@
 
 #include "eb_save.h"
 #include "eb_party.h"
+#include "eb_intro.h"
 
 enum { EB_FILES, EB_ACTIONS, EB_COPY_TO, EB_CONFIRM_ERASE,
        EB_SPEED, EB_SOUND, EB_WINDOW, EB_NAMING, EB_REVIEW, EB_INITIALIZED };
@@ -24,6 +25,7 @@ typedef struct {
     uint8_t field, column, line;
     eb_game_seed_t seed;
     eb_party_t party;
+    eb_intro_t intro;
     uint16_t review_random, review_auxiliary;
 } eb_file_menu_t;
 

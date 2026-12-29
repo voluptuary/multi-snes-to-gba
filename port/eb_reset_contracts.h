@@ -143,4 +143,19 @@ static const snes_flag_contract_t eb_initial_position = {0xc0b65f, 16, 16, 0x7e,
 // SRC: $C0:64D4 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 static const snes_flag_contract_t eb_party_ready = {0xc064d4, 16, 16, 0x7e, 0xc0};
 
+// SRC: $C4:6881 | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
+static const snes_flag_contract_t eb_intro_schedule = {0xc46881, 16, 16, 0x7e, 0xc4};
+
+// SRC: $C4:6594 | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
+static const snes_flag_contract_t eb_intro_lock = {0xc46594, 16, 16, 0x7e, 0xc4};
+
+// SRC: $C0:64E3 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_event_enqueue = {0xc064e3, 16, 16, 0x7e, 0xc0};
+
+// SRC: $C2:165E | ENTRY M=16 X=16 | DBR=$7E PBR=$C2
+static const snes_flag_contract_t eb_intro_flag = {0xc2165e, 16, 16, 0x7e, 0xc2};
+
+// SRC: $C1:FEC9 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_intro_speed = {0xc1fec9, 16, 16, 0x7e, 0xc1};
+
 #endif

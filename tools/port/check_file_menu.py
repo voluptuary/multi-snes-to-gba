@@ -250,7 +250,7 @@ def check_growth(lib, game, image, seed, levels):
     return party
 
 
-def replay_new_game(lib, game, image, presses, expected):
+def replay_new_game(lib, game, image, presses, expected, speed):
     """Replay accepted keys, starting from blank SRAM, without injecting RNG."""
     choice = int(game == "ebgsb")
     prefix = image[0x2f0591:0x2f05a5]
@@ -268,6 +268,8 @@ def replay_new_game(lib, game, image, presses, expected):
     tap(1, 1)
     if lib.eb_menu_begin_setup(menu, scratch):
         raise ValueError("native setup failed")
+    if speed != 2:
+        tap(64 if speed == 1 else 128)
     for _ in range(3):
         tap(1)
     saved = bytes(cart)
@@ -283,7 +285,68 @@ def replay_new_game(lib, game, image, presses, expected):
         tap(2)
 
 
-def check_names(game, image, presses):
+class Queue(Structure):
+    _fields_ = [("scripts", c_uint32 * 4), ("kinds", c_uint16 * 4),
+                ("read", c_uint16), ("write", c_uint16),
+                ("current", c_uint16), ("pending", c_uint16)]
+
+
+class Intro(Structure):
+    _fields_ = [("queue", Queue), ("foreground", c_uint32), ("text_rate", c_uint32),
+                ("x", c_uint16), ("y", c_uint16), ("direction", c_uint16),
+                ("actor_flags", c_uint16), ("text_index", c_uint16),
+                ("text_delay", c_uint16), ("intro_mode", c_uint16), ("flags", c_uint8 * 2)]
+
+
+def trace_intro(emu, game, lib, selected_speed):
+    """From queue reset to the first foreground script, before execution."""
+    ebb = game == "ebbr"
+    intro = Intro()
+    if not lib.eb_intro_prepare(byref(intro), int(not ebb), selected_speed):
+        raise ValueError("intro preparation rejected")
+    q = intro.queue
+
+    def word(addr, size=2):
+        return int.from_bytes(emu.read(0x7e0000+addr, size), "little")
+
+    position, start, lock, enqueue, queued = 0xc0b65f, 0xc46881, 0xc46594, 0xc064e3, 0xc1feb2
+    flag, speed, script = 0xc2165e, 0xc1fec9, 0xc186b1
+    path = [position, start, lock, enqueue, queued] + ([] if ebb else [flag, speed]) + [script]
+    emu.unwatch()
+    for pc in path:
+        emu.watch(pc)
+    for _ in range(60):
+        hit = emu.step(0)
+        if not hit:
+            continue
+        r = emu.regs()
+        if hit.pc != path.pop(0) or r["db"] != 0x7e or r["m8"] or r["x8"] or r["e"]:
+            raise ValueError(f"{game}: wrong intro entry {r}")
+        if hit.pc == lock and (r["a"] != 255 or emu.read(0x7e98a3, 1) != b"\0"):
+            raise ValueError(f"{game}: unexpected intro lock mode")
+        if hit.pc == position and (r["a"], r["x"]) != (intro.x, intro.y):
+            raise ValueError(f"{game}: wrong second position")
+        if hit.pc == enqueue and r["a"] != 8:
+            raise ValueError(f"{game}: wrong intro event")
+        if hit.pc == flag and (r["a"], r["x"]) != (11, 1):
+            raise ValueError(f"{game}: wrong intro flag")
+        if hit.pc == script:
+            if (word(0x5dea), word(0x5dec, 4), word(0x5e02), word(0x5e04),
+                    word(0x5dc0), word(0x5d9a)) != (
+                    q.kinds[0], q.scripts[0], q.read, q.write, q.current, q.pending):
+                raise ValueError(f"{game}: initial event queue mismatch")
+            if (word(0x9877), word(0x987b), word(0x987f), word(0x10e4),
+                    word(0x9625), word(0x9627, 4), word(0x964b), word(0x4a66),
+                    emu.read(0x7e9c08, 2), word(r["d"]+14, 4)) != (
+                    intro.x, intro.y, intro.direction, intro.actor_flags, intro.text_index,
+                    intro.text_rate, intro.text_delay, intro.intro_mode, bytes(intro.flags),
+                    intro.foreground):
+                raise ValueError(f"{game}: initial script state mismatch")
+            return emu.read(r["d"]+14, 4)
+    raise ValueError(f"{game}: intro script not reached")
+
+
+def check_names(game, image, presses, speed=2):
     """First A wakes the editor; subsequent A presses enter letters."""
     ebb = game == "ebbr"
     party = 0xb680 if ebb else 0xb630
@@ -293,6 +356,8 @@ def check_names(game, image, presses):
     emu = Emulator(str(ROOT / "build/collection" / game / "rebuilt.sfc"), render=False)
     try:
         keys = {900: "a", 970: "a", 1040: "a", 1110: "a"}
+        if speed != 2:
+            keys[940] = "up" if speed == 1 else "down"
         page, edit, result, review = 0xc1ec04, 0xc1e57f, 0xc1ec80, 0xc1fac0
         accept, member, world, position, ready = 0xc1fcd0, 0xc1fd0e, 0xc1fdf6, 0xc0b65f, 0xc064d4
         stats, experience = 0xc1d8d0, 0xc1d9e9
@@ -344,7 +409,7 @@ def check_names(game, image, presses):
                 levels.append((emu.read(0x7e0024, 4), emu.read(0x7e99ce+285, 35)))
                 number = 0
                 native = check_growth(lib, game, image, seed, levels)
-                replay_new_game(lib, game, image, presses, native)
+                replay_new_game(lib, game, image, presses, native, speed)
                 amount = int.from_bytes(emu.read(r["d"]+14, 4), "little")
                 if (r["a"], r["x"], amount) != (4, 0, seed.party[3].experience):
                     raise ValueError(f"{game}: wrong experience seed {r} {amount}")
@@ -373,7 +438,9 @@ def check_names(game, image, presses):
                     if (emu.read(base+25, 14) != bytes(member_seed.items)
                             or emu.read(base+69, 2) != member_seed.scale.to_bytes(2, "little")):
                         raise ValueError(f"{game}: member {i} initial state")
-                print(f"{game}: {presses} A presses/field, {len(levels)} levels, RNG and party verified")
+                foreground = trace_intro(emu, game, lib, speed)
+                print(f"{game}: speed {speed}, {presses} A/field, {len(levels)} levels, RNG, party and "
+                      f"intro ${int.from_bytes(foreground, 'little'):06X} verified")
                 return
             index, dest, width, length = fields[0]
             if hit.pc == page:
@@ -401,4 +468,5 @@ if __name__ == "__main__":
         check_setup(game, image, False)
         check_setup(game, image, True)
         check_names(game, image, 11)
-        check_names(game, image, 1)
+        for speed in (1, 2, 3):
+            check_names(game, image, 1, speed)

@@ -10,7 +10,7 @@ from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_A
                                UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC)
 
 from tools.port.check_reset_state import State, SpriteLists
-from tools.port.check_file_menu import GameSeed, Party
+from tools.port.check_file_menu import GameSeed, Party, Intro
 from tools.port.menu_probe import growth_data
 from tools.port.reset_contracts import ROOT, verified_images
 
@@ -111,6 +111,22 @@ def main():
                     or cpu.mem_read(RAM+128, sizeof(party)) != bytes(party)):
                 raise ValueError(f"{game}: Thumb growth mismatch for {rng:x}")
         print(f"{game}: Thumb party initialization matched three RNG states")
+        for speed in (1, 2, 3):
+            intro = Intro()
+            cpu.mem_write(RAM, bytes(intro))
+            if (not host.eb_intro_prepare(byref(intro), choice, speed)
+                    or not call("eb_intro_prepare", RAM, choice, speed)
+                    or cpu.mem_read(RAM, sizeof(intro)) != bytes(intro)):
+                raise ValueError(f"{game}: Thumb intro mismatch at speed {speed}")
+        call("eb_queue_event", RAM, 0xffff, 123)
+        if cpu.mem_read(RAM, sizeof(intro)) != bytes(intro):
+            raise ValueError("current event was not suppressed")
+        for kind in range(1, 5):
+            call("eb_queue_event", RAM, kind, 100+kind)
+        q = Intro.from_buffer_copy(cpu.mem_read(RAM, sizeof(intro))).queue
+        if (q.write != 1 or list(q.kinds) != [4, 1, 2, 3] or
+                list(q.scripts) != [104, 101, 102, 103]):
+            raise ValueError("event ring did not wrap")
         base = SAVE + choice * 8192
         cpu.mem_write(SAVE, b"\xff" * 32768)
         writes.clear()
