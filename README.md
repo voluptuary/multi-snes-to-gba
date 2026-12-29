@@ -1,4 +1,22 @@
-# Super Mario All-Stars + Super Mario World — disassembly
+# Multi-SNES to GBA
+
+## Repository goal and policy
+
+**Decompile the patched SNES games and recompile their game logic as native
+ARM7TDMI code for the Game Boy Advance.** The current target is *The EarthBound
+Collection*, a single GBA cartridge containing *EarthBound Beginnings* and
+*EarthBound: Giygas Strikes Back* with an English game selector.
+
+The patched SNES ROMs define each game's behavior, content and changes. Use
+the Mario All-Stars disassembly and verification workflow, and use the supplied
+*Mother 1+2* for its launcher and as a reference for native GBA implementation.
+Both games must run on GBA hardware without a runtime SNES emulator, CPU
+interpreter, or fallback to the Japanese games.
+
+See the [native port policy](AGENTS.md) and [collection build and status](collection/README.md).
+The collection is incomplete. The progress figures below apply only to Mario.
+
+## Super Mario All-Stars + Super Mario World — reference disassembly
 
 A work-in-progress disassembly of the SNES cartridge *Super Mario All-Stars + Super Mario World*,
 covering both the **USA** and the **Europe** release. The source rebuilds both ROMs byte for byte.

@@ -621,3 +621,23 @@ Collection targets and menu probe work remain outside this checkpoint.
 HANDOFF | FROM=astra | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
 
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=After watchdog recovery, ROM-free make and port contracts passed without code edits. No new M/X/DBR/PBR evidence or ARM runtime tests.
+HANDOFF | FROM=deepseek | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
+HANDOFF | FROM=deepseek | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
+HANDOFF | FROM=deepseek | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
+HANDOFF | FROM=deepseek | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
+
+### Baseline refactor verification
+
+Plain `make` passed on entry with no fatal errors or warnings: host core
+relocatable link with `port/flag_contracts.h`, GBA-conditional syntax checks
+for `port/core/spc700.c` and `port/gba/cart.c`, and `py_compile` of
+`tools/port/gen.py`. `make -C port contracts` also passed, and the
+`collection/` Python modules, `tools/port/menu_probe.py` and
+`tools/dispatcher.sh` parse cleanly. `port/gba/eb_menu_probe.c` expects the
+generated `build/native/eb_probe_font.h` from `tools/port/menu_probe.py`; it
+is outside the baseline target. Astra's baseline Makefile and documentation
+edits were preserved and committed; no M/X, DBR or PBR entry evidence was
+inferred, and no ROMs, archives, `collection/` files or ARM builds were
+staged or tested.
+
+HANDOFF | FROM=deepseek | STATUS=DONE | NEXT=astra | NOTE=Baseline build green and committed; no new 65816 entry-state evidence.

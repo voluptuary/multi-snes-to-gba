@@ -37,6 +37,33 @@ baseline:
 	$(CC) -std=gnu11 -DPORT_GBA -DPORT_NO_DSP -DCOLLECTION_CART -fsyntax-only port/core/spc700.c port/gba/cart.c
 	$(PYTHON) -m py_compile tools/port/gen.py
 
+.PHONY: collection-rom collection-check collection-prototype collection-prototype-check
+build/test.so: port/gba/emulate.c
+	mkdir -p build
+	$(CC) -shared -fPIC $< -lmgba -o $@
+
+collection-rom: $(ASAR)
+	$(PYTHON) -m collection.disasm
+	$(PYTHON) collection/native.py
+
+collection-check: collection-rom build/test.so
+	$(PYTHON) -m unittest collection.test_hirom
+	$(PYTHON) collection/test_native.py
+
+collection-prototype: $(ASAR) build/test.so
+	$(PYTHON) collection/capture.py
+	$(PYTHON) -m collection.disasm
+	$(PYTHON) -m collection.recompile
+	$(PYTHON) collection/build.py
+	$(PYTHON) collection/checkpoint.py
+
+collection-prototype-check: collection-prototype
+	$(PYTHON) -m unittest collection.test_hirom
+	$(CC) -Iport/core -Icollection -DPORT_GBA collection/test_fallback.c build/collection/fallback.c -o build/test-fallback
+	build/test-fallback
+	$(PYTHON) collection/test_selector.py
+	$(PYTHON) collection/test_boot.py
+
 $(ASAR):
 	sh tools/setup_asar.sh
 

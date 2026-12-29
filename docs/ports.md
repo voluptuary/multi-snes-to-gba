@@ -1,4 +1,8 @@
-# Port plan
+# Mario All-Stars port plan
+
+This document covers the original Mario project. New SNES-to-GBA ports follow
+the [repository native port policy](../AGENTS.md). See the
+[EarthBound Collection](../collection/README.md) for the current target.
 
 Goal: *Super Mario All-Stars + Super Mario World* as a native program on other
 platforms, all five games and the game-select shell, built from this
