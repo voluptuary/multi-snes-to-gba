@@ -73,3 +73,4 @@ $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # Host eb_slot_store integrity and partition isolation checks only; no new entry evidence.
 # $EF:0BFA host erase isolation checked across six synthetic pairs; entry contract unchanged.
 # Host eb_slot_copy occupied-to-empty and rejection fixtures only; no new entry evidence.
+# $EF:0683/$EF:0825 host startup: single and double payload damage on six blank pairs; entry contracts unchanged.

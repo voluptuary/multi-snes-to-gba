@@ -707,3 +707,5 @@ copy changed only the destination pair, left the other slots and the other
 title's partition intact, and matched the source menu row. Erasing the copied
 slot restored an empty destination for a second occupied-to-empty copy.
 Synthetic SRAM only; no hardware power-cycle test.
+Astra: ROM-free make passed 18 startup repair cases on formatted blank slots. Either damaged payload recovered without loss; damaging both reported only the affected slot. Full SRAM matched the clean snapshot. Hardware persistence untested.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host startup repair passed; next verify occupied save recovery with valid checksums.

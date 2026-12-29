@@ -26,6 +26,19 @@ int main(void)
             assert(menu.selected == slot);
         }
         assert(!memcmp(cart, before, sizeof cart));
+        /* Reboot with either physical payload damaged, then both. */
+        const uint32_t stride = game == EB_GAME_EBBR ? 0x550 : 0x500;
+        for (uint32_t slot = 0; slot < EB_SAVE_SLOTS; ++slot) {
+            uint8_t *pair = cart + game * EB_SAVE_BYTES + 2 * slot * stride;
+            for (uint32_t mask = 1; mask <= 3; ++mask) {
+                if (mask & 1) pair[0x20] ^= 1;
+                if (mask & 2) pair[stride + 0x20] ^= 1;
+                memset(&scratch, 0xa5, sizeof scratch);
+                assert(eb_save_startup(cart, game, prefix, &scratch) ==
+                       (mask == 3 ? 1u << slot : 0u));
+                assert(!memcmp(cart, before, sizeof cart));
+            }
+        }
     }
     /* Compare staging with the independent physical-pair reader. */
     for (uint32_t game = 0; game < 2; ++game) {
