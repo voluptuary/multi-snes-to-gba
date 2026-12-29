@@ -66,3 +66,4 @@ $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # c0b482c: host baseline and contracts passed; no new M/X/DBR/PBR evidence.
 # 130b704: ROM-free make and contracts passed; M/X/DBR/PBR evidence unchanged.
 # ROM-free baseline now checks SRC contracts and host syntax of the reset/save/menu HAL; no new entry evidence.
+# Host HAL link and export checks only; no new 65816 entry evidence.

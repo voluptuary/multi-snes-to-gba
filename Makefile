@@ -33,8 +33,9 @@ all: $(REGIONS)
 baseline:
 	@echo "ROM-free host baseline (no cartridge or ROM verification)"
 	$(MAKE) -C port contracts
-	$(CC) -std=c11 -Wall -Wextra -Werror -fsyntax-only port/eb_reset_state.c port/eb_save.c port/eb_file_menu.c
 	@mkdir -p build
+	$(CC) -std=c11 -Wall -Wextra -Werror -shared -fPIC -Wl,-z,defs \
+		port/eb_reset_state.c port/eb_save.c port/eb_file_menu.c -o build/eb-hal-baseline.so
 	$(CC) -std=gnu11 -Wall -Wextra -include port/flag_contracts.h -r port/core/*.c -o build/baseline.o
 	$(CC) -std=gnu11 -DPORT_GBA -DPORT_NO_DSP -DCOLLECTION_CART -fsyntax-only port/core/spc700.c port/gba/cart.c
 	$(PYTHON) -m py_compile tools/port/gen.py
