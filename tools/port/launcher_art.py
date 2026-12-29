@@ -148,24 +148,40 @@ def label(game):
     palette.putpalette([v for rgb in [colors[0], *colors] for v in rgb])
     panel = Image.new("P", (112, 72), 1)
     d = ImageDraw.Draw(panel)
-    d.rectangle((23, 2, 88, 31), 9)
+    top = 1 if game else 2
+    d.rectangle((23, top, 88, 31), 9)
     # Pixel-hint the scans' radiating artwork and helmet silhouettes.
     # A continuous burst behind the crest avoids rectangular crop seams.
     for side in (-1, 1):
         def ray(points, ink):
             d.polygon([(56+side*u-(side == 1), v) for u, v in points], ink)
-        ray([(0, 14), (6, 2), (14, 2)], 7 if game else 12)
-        ray([(0, 14), (15, 2), (24, 2)], 11)
-        ray([(0, 14), (24, 2), (32, 2), (32, 5)], 13 if game else 10)
+        ray([(0, 14), (6, top), (14, top)], 10 if game else 12)
+        ray([(0, 14), (15, top), (24, top)], 11)
+        ray([(0, 14), (24, top), (32, top), (32, 5)], 13 if game else 10)
         ray([(0, 14), (32, 6), (32, 10)], 12)
         ray([(0, 14), (32, 11), (32, 15)], 10 if game else 11)
         ray([(0, 14), (32, 17), (32, 20)], 11 if game else 12)
         ray([(0, 14), (32, 21), (32, 23), (22, 20)], 12 if game else 10)
     if game:
-        d.polygon([(42, 10), (51, 6), (48, 2), (53, 4), (55, 2), (57, 2),
-                   (59, 4), (63, 2), (61, 6), (70, 10)], 15)
-        d.polygon([(52, 8), (54, 4), (57, 4), (59, 8)], 10)
-        d.line((54, 6, 57, 6), 6)
+        # Keep warm highlights on the helmet, not in the rays behind it.
+        # The scan's three spikes and dark visor have just seven rows
+        # before the title outline. Leave sky between the spike tips.
+        d.polygon([(44, 8), (46, 4), (49, 7), (52, 6),
+                   (59, 6), (62, 7), (65, 4), (67, 8)], 15)
+        crest = (
+            ".......YY.......",
+            "G.....GWWG.....G",
+            ".YG..GYYYYG..GY.",
+            "..YYGYYWWYYGYY..",
+            "...GYKKKKKKYG...",
+            "...GKWBBBBKKG...",
+            "..GYKKKKKKKKYG..",
+        )
+        ink = {"G": 15, "Y": 7, "W": 6, "K": 1, "B": 8}
+        for y, row in enumerate(crest, 1):
+            for x, pixel in enumerate(row, 48):
+                if pixel != ".":
+                    d.point((x, y), ink[pixel])
     else:
         for side in (-1, 1):
             x = 56+side*11

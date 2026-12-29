@@ -936,3 +936,11 @@ selection dimming and motion are unchanged. `make`, `make -C port
 launcher-art-check menu-probe-check` and `python3 collection/test_native.py`
 passed. mGBA checked all prompt, selected label and grip pixels for each
 choice. Native-size comparison: `build/native/selection.png`.
+
+### Giygas Strikes Back label contrast
+
+Replaced the gold rays behind the helmet with violet, extended the
+illustration through the top border row and separated the three gold
+spikes and visor at native resolution. `make` and `make -C port
+launcher-art-check` passed; inspected both mGBA selections and the
+enlarged label. Title lettering and Beginnings artwork are unchanged.
