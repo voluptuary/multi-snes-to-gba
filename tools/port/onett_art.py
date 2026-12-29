@@ -100,8 +100,11 @@ def onett_header(emu, image, path):
     for ink in sorted(set(objects.values())):
         if ink not in colors:
             colors.append(ink)
-    if len(colors) > 255:
+    if len(colors) > 256:
         raise ValueError("Onett palette overflow")
+    for c in colors:
+        if not 0 <= c <= 0x7FFF:
+            raise ValueError("Onett palette entry outside BGR555")
     unique, maps, bases, origins = {bytes(64): 0}, [], [], []
     for cells in strips:
         top = min(v for u, v in cells)
@@ -128,6 +131,21 @@ def onett_header(emu, image, path):
     captions = image[0x210b86:0x210bd2].split(b"\x09\x00")[:3]
     if len(captions) != 3 or captions[2][4:6] != b"\x08\x01":
         raise ValueError("unexpected Onett caption format")
+    # The base palette, padded to 256, must reproduce the old 16 x 256
+    # table exactly when scaled by each level.
+    padded = colors + [0]*(256-len(colors))
+    old = [sum(((((c >> shift) & 31)*level)//15) << shift
+               for shift in (0, 5, 10))
+           for level in range(16) for c in padded]
+    for level in range(16):
+        scale = level*4370
+        scaled = [sum(((((c >> shift) & 31)*scale) >> 16) << shift
+                      for shift in (0, 5, 10)) for c in colors]
+        if scaled + [0]*(256-len(scaled)) != old[level*256:(level+1)*256]:
+            raise ValueError("Onett palette scaling mismatch")
+    # Host-only oracle for the actual palette RAM writes in mGBA.
+    path.with_name("onett-palette-ref.bin").write_bytes(
+        b"".join(c.to_bytes(2, "little") for c in old))
     widths, font = [int.from_bytes(image[p:p+4], "little") & 0x3fffff
                     for p in (0x3f084, 0x3f088)]
     with path.open("w") as out:
@@ -138,9 +156,7 @@ def onett_header(emu, image, path):
         table("map", maps)
         table("base", bases)
         table("top", origins)
-        table("colors", [sum(((((c >> shift) & 31)*level)//15) << shift
-                             for shift in (0, 5, 10))
-                         for level in range(16) for c in colors+[0]*(256-len(colors))])
+        table("colors", colors)
         table("width", image[widths:widths+96], 8)
         table("font", image[font:font+96*32], 8)
         table("captions", b"".join(c[3:].ljust(36, b"\0") for c in captions), 8)

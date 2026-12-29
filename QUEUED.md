@@ -79,74 +79,73 @@ Tests: `make`, `make -C port contracts`, `git diff --check` passed. `make -C por
 
 **Status:** DONE
 
-**Previous completed:** `3f5f23f` — deduplicated Beginnings intro text rows (17 unique rows, 26,556 bytes saved per binary).
+**Goal:** Replace the precomputed 16-level `onett_colors` table (8,192 B)
+with the unpadded base palette (currently 140 entries, 280 B) and exact
+per-frame integer scaling in `eb_intro_video.c`, without changing any
+rendered pixels, cadence, or VRAM allocation.
 
-**Goal:** Pack the file-menu glyph point table (`eb_font`) in
-`build/native/eb_menu_art.h` without changing any rendered pixels,
-widths, clipping, or VRAM/EWRAM usage.
-
-Read `tools/port/menu_art.py`, `port/gba/eb_menu_probe.c` (`glyph()`),
-and `tools/port/check_menu_probe.py`. Edit only `tools/port/menu_art.py`,
-`port/gba/eb_menu_probe.c` (`glyph()` only), and your `## flint` slot.
-This is build-time data packing and a 3-line native lookup change, not
-a new 65816 lift. Do not alter `eb_intro_art.h`, `eb_onett.h`, shared
-headers, `Makefile`, `port/Makefile`, or `docs/flag-ledger.tsv`.
+Read `tools/port/onett_art.py` (`onett_header`), `port/gba/eb_intro_video.c`
+(`brightness()` and `onett()`), and `tools/port/check_menu_probe.py`.
+Edit only `tools/port/onett_art.py`, `port/gba/eb_intro_video.c`
+(Onett brightness helper and line 206 call only), and your `## flint`
+slot. This is build-time palette packing and a small native helper, not
+a new 65816 lift. Do not alter `eb_intro_art.h`, `eb_menu_art.h`,
+`onett_map`, `onett_tiles`, shared headers, `Makefile`, `port/Makefile`,
+or `docs/flag-ledger.tsv`.
 
 1. Record baseline `make -C port menu-cart menu-probe-check` and
-   `wc -c build/native/menu-{cart,probe}.bin` (252,498 and 251,986 bytes
-   after `3f5f23f`). Currently `eb_font[2][6144]` pads every glyph to 64
-   `uint16_t` words (24,576 bytes total; measured non-padding usage is
-   1,242 points for EBBR and 1,241 points for EBGSB, max 26 per glyph).
-2. In `tools/port/menu_art.py`, replace `eb_font[2][6144]` with:
-   - `static const uint16_t eb_font_pts[]` — flat packed pixel-offset
-     pool (game 0 glyphs 0..95, then game 1 glyphs 0..95, exact same
-     `240*y + x` offsets in the exact same order).
-   - `static const uint16_t eb_font_offsets[2][97]` — per-game monotonic
-     start/end indices into `eb_font_pts` so glyph `i` of game `g` spans
-     `[eb_font_offsets[g][i], eb_font_offsets[g][i+1])`.
-   Keep `eb_names`, `eb_widths`, `eb_styles`, `eb_borders`, `eb_sprites`,
-   and `eb_palette` unchanged. Keep the `< 64` points check, assert all
-   offsets fit `uint16_t`, are monotonically non-decreasing, and end at
-   `len(eb_font_pts)`, and reconstruct every glyph's point list in Python
-   to assert exact equality with the pre-pack per-glyph lists. Do not
-   hardcode the point counts (1,242 / 1,241) or game totals.
-3. In `port/gba/eb_menu_probe.c` (`glyph()` only), replace the
-   `eb_font[v->game]` lookup with:
+   `wc -c build/native/menu-{cart,probe}.bin` (233,290 and 232,790 bytes
+   after `23ccb85`). Currently `onett_colors` stores 16 × 256 `uint16_t`
+   values (8,192 bytes) computed as
+   `sum(((((c >> shift) & 31)*level)//15) << shift for shift in (0,5,10))`,
+   even though only ~140 palette entries are used.
+2. In `tools/port/onett_art.py`, emit `onett_colors` as the unpadded
+   base `colors` list only (length `len(colors)`, do not hardcode 140).
+   Assert `len(colors) <= 256` and every entry fits `uint16_t` (<= 0x7FFF),
+   and assert in Python that scaling that base list over `level` 0..15
+   (padded with zeros to 256 entries) matches the old 16 × 256 table
+   exactly (0 mismatches across all 4,096 entries). Keep every other
+   `onett_*` table unchanged.
+3. In `port/gba/eb_intro_video.c`, add a static `onett_brightness(uint16_t level)`
+   helper right next to `onett()` (or above it) and replace
+   `copy16(0x05000000, onett_colors+256*level, 256);` with
+   `onett_brightness(level);`:
    ```c
-   const uint16_t *off = eb_font_offsets[v->game];
-   for (uint16_t i = off[c-32]; i < off[c-31]; ++i)
-       dst[eb_font_pts[i]] = color;
+   static void onett_brightness(uint16_t level)
+   {
+       volatile uint16_t *pal = (volatile uint16_t *)0x05000000;
+       const uint16_t count = (uint16_t)(sizeof(onett_colors) / 2u);
+       for (uint16_t i = 0; i < count; ++i) {
+           uint32_t c = onett_colors[i];
+           uint32_t r = ((c & 0x1fu) * level) / 15u;
+           uint32_t g = (((c >> 5) & 0x1fu) * level) / 15u;
+           uint32_t b = (((c >> 10) & 0x1fu) * level) / 15u;
+           pal[i] = (uint16_t)(r | (g << 5) | (b << 10));
+       }
+       for (uint16_t i = count; i < 256u; ++i)
+           pal[i] = 0;
+   }
    ```
-   Keep the `c < 32 || c > 127` fallback, `x <= 232 && y <= 144` clip,
-   color, and `eb_widths` return untouched.
-4. Run `python3 -m py_compile tools/port/menu_art.py`, then
+   Do not alter `brightness()` (Beginnings), `map_row()`, `caption()`,
+   camera timing, or frame pacing.
+4. Run `python3 -m py_compile tools/port/onett_art.py`, then
    `make -C port menu-cart menu-probe-check launcher-art-check`,
    `make`, `make -C port contracts`, and `git diff --check`. Repeat
    `wc -c build/native/menu-{cart,probe}.bin`. Acceptance: both binaries
-   smaller by at least 16 KiB each (expected ~19,222 bytes), all 29
-   Beginnings crops (835 one-step diffs), all 24 Onett crops, custom
-   six-byte caption, launcher art check, both choices, and restart tests
-   unchanged. Report before/after sizes, packed point counts, and results.
+   smaller by at least 7 KiB each (raw table savings 7,912 B), all 24
+   Onett crops and the custom six-byte caption match with 0 new diffs,
+   all 29 Beginnings crops (835 one-step diffs), launcher art check,
+   both choices, and restart tests unchanged. Report before/after sizes,
+   `len(onett_colors)`, and comparison results.
 
-**Result:** Packed the file-menu glyph point table without changing any
-rendered pixel, width, clip or VRAM/EWRAM usage. `tools/port/menu_art.py`
-now builds a flat `eb_font_pts` pool (2,483 halfword offsets: 1,242 for
-EBBR and 1,241 for EBGSB, max 26 per glyph) plus `eb_font_offsets[2][97]`
-with absolute start/end indices into that pool; per-glyph point lists
-are reconstructed and asserted byte-exact against the pre-pack lists,
-offsets are checked for uint16 range, monotonicity and pool coverage,
-and the `< 64` points check is kept. `port/gba/eb_menu_probe.c`
-(`glyph()` only) now uses the `eb_font_offsets[v->game]` span and
-`eb_font_pts[i]`, with the clip, fallback and `eb_widths` return
-unchanged. Baseline `make -C port menu-cart menu-probe-check`:
-menu-cart.bin 252,498 bytes, menu-probe.bin 251,986 bytes. After:
-233,290 and 232,790 bytes (19,208 and 19,196 saved, at least 16 KiB
-each). `python3 -m py_compile tools/port/menu_art.py`, `make -C
-port menu-cart menu-probe-check launcher-art-check`, `make`,
-`make -C port contracts` and `git diff --check` passed; Beginnings 29
-crops with 835 one-step differences (baseline unchanged), Onett 24
-crops matched, custom six-byte caption matched, launcher art check
-and both choices/restart tests unchanged. Open gaps: no hardware run.
+**Result:** Flint's base palette work finished and verified by Astra.
+140 BGR555 colors (280 B). Exact reciprocal multiplication avoids Thumb
+division; unchanged levels skip writes. The host checks all 4,096 values
+and mGBA compares palette RAM at every level against the old table.
+`menu-cart.bin` 233,290 → 225,466 B (7,824 saved); `menu-probe.bin`
+232,790 → 224,958 B (7,832 saved). All step 4 commands passed including
+the 24 Onett crops, custom caption, 29 Beginnings crops (835 one-step
+differences), launcher, both choices and restarts. No hardware run.
 
 ## iceman
 

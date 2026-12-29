@@ -128,10 +128,19 @@ def run(retained=None):
         pixels = (c_uint16 * 38400)()
         # The first visible Mode 0 frame is the first camera sample.
         frame = SHOTS[0][0]
+        palette = (BUILD / "onett-palette-ref.bin").read_bytes()
         for shot, (_, _, samples, caption) in enumerate(SHOTS):
-            for target in (*samples, caption):
+            # Sample the middle of every fade-out plateau and forced
+            # blank before the caption replaces palette entries 0 and 1.
+            levels = {455+8*(14-level)+4: level for level in range(16)} if not shot else {}
+            for target in sorted((*samples, *levels, caption)):
                 advance(0, target-frame)
                 frame = target
+                if target in levels:
+                    level = levels[target]
+                    if read(0x05000000, 512) != palette[512*level:512*(level+1)]:
+                        raise ValueError(f"Onett palette mismatch at level {level}")
+                    continue
                 gba.gba_picture(pixels)
                 ref = Image.open(BUILD / f"onett-ref-{target}.png")
                 for pos, (p, (r, g, b)) in enumerate(zip(pixels, ref.getdata())):
@@ -143,7 +152,7 @@ def run(retained=None):
                     preview.paste(screen, (shot*240, 160 if target == caption else 0))
         preview.save(BUILD / "onett-preview.png")
         advance(0, 2888-frame)
-        print("Onett: three pans and captions matched 24 source crops")
+        print("Onett: 16 palette levels and 24 pan/caption crops matched")
 
     images = list(verified_images())
 

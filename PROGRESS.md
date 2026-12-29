@@ -988,3 +988,21 @@ at party preview after the house caption, before the bedroom sequence.
 hero name with six manual As, retains the other fields and compares all
 38,400 house-caption pixels with a fresh SNES run. The full six-byte
 name, B return, party preview and unchanged SRAM passed, as did `make`.
+
+### Worker consolidation and Onett palette verification
+
+DeepSeek `cb606df` factored the EBGSB `$C2:165E` flag write and tested
+all 472 supported IDs, guards and the alternate-map rejection. Flint
+`3f5f23f` deduplicated 30 opening lines into 17 rows; `23ccb85` packed
+the menu font into 2,483 halfword points. Iceman `80eeaa6`, `f5522bd`
+and `874e7a1` documented the previews, native inventory and acceptance
+checklist. No hardware verification or new entry contracts.
+
+Astra finished Flint's Onett palette work: 140 base colors instead of
+16 × 256 entries. Exact reciprocal scaling replaces Thumb division and
+only changed levels are written. Build-time and live mGBA checks matched
+all 4,096 original entries. `menu-cart.bin` 233,290 → 225,466 bytes;
+`menu-probe.bin` 232,790 → 224,958. These are linked binary reductions,
+not a smaller cartridge file. `make`, `contracts`, `menu-cart`,
+`menu-probe-check`, `launcher-art-check`, Python compilation and diff
+checks passed, including the custom caption, scene crops and restarts.

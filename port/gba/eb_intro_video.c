@@ -155,6 +155,25 @@ static uint32_t wait_frame(void)
     return IO(0x130) & 2;
 }
 
+static void onett_brightness(uint16_t level)
+{
+    volatile uint16_t *pal = (volatile uint16_t *)0x05000000;
+    const uint16_t count = sizeof(onett_colors) / sizeof(onett_colors[0]);
+    /* Thumb has no divide instruction. For n <= 31*15, multiplying by
+     * ceil(65536/15) adds less than 1/15 before truncation, so this
+     * gives exactly floor(n/15) for every channel and fade level. */
+    const uint32_t scale = level * 4370u;
+    for (uint16_t i = 0; i < count; ++i) {
+        uint32_t c = onett_colors[i];
+        uint32_t r = ((c & 31u) * scale) >> 16;
+        uint32_t g = (((c >> 5) & 31u) * scale) >> 16;
+        uint32_t b = (((c >> 10) & 31u) * scale) >> 16;
+        pal[i] = (uint16_t)(r | (g << 5) | (b << 10));
+    }
+    for (uint16_t i = count; i < 256u; ++i)
+        pal[i] = 0;
+}
+
 static void onett(eb_intro_t *intro, const uint8_t *name)
 {
     /* $C5:E70B new-world route, frames relative to $C1:FF2A.
@@ -177,6 +196,7 @@ static void onett(eb_intro_t *intro, const uint8_t *name)
         if (!shot && !eb_intro_loaded(intro)) return;
         IO(8) = 0x5880; /* 8bpp, screen blocks 24/25, 64x32 tiles */
         uint16_t row = 0xffff;
+        uint16_t previous_level = 0;
         uint32_t distance = shot == 2 ? 32257 : 59913;
         for (; frame < fade[shot]+112; ++frame) {
             /* 16.16 camera displacement. The PPU shows the previous
@@ -203,12 +223,16 @@ static void onett(eb_intro_t *intro, const uint8_t *name)
             uint16_t level = 1+(frame-start[shot])/2;
             if (level > 15) level = 15;
             if (frame >= fade[shot]) level = 14-(frame-fade[shot])/8;
-            copy16(0x05000000, onett_colors+256*level, 256);
+            if (level != previous_level) {
+                onett_brightness(level);
+                previous_level = level;
+            }
             IO(0x10) = x+8;
             IO(0x12) = y+33;
             IO(0) = 0x0100;
         }
         IO(0) = 128;
+        onett_brightness(0);
         caption(shot, name);
         while (frame < title[shot]) {
             if (!wait_frame()) return;
