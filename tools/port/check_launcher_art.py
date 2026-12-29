@@ -38,9 +38,15 @@ def main():
             capture(3, 64)
         screen = capture(77 if game else 260)
         prompt = question()
+        for x in (0, 143):
+            for y in (0, 15):
+                if screen.getpixel((48+x, 8+y)) == (64, 48, 48):
+                    raise ValueError("square prompt corner")
+        inks = {1: (64, 48, 48), 4: (128, 64, 64), 5: (96, 88, 96),
+                11: (208, 104, 96), 15: (232, 232, 232)}
         for y in range(16):
             for x in range(144):
-                expected = (232, 232, 232) if prompt.getpixel((x, y)) == 15 else (64, 48, 48)
+                expected = inks[prompt.getpixel((x, y))]
                 if screen.getpixel((48+x, 8+y)) != expected:
                     raise ValueError(f"choice {game}: wrong prompt pixel at {x},{y}")
         panel, colors, _ = label(game)

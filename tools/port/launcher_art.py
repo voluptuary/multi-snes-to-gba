@@ -59,7 +59,12 @@ def question():
         " ": "000",
     }
     glyphs = [rows[c].split() for c in "Which game will you play?"]
-    image = Image.new("P", (144, 16), 1)
+    # The prompt shares tiles with the checkerboard. Restore the four
+    # underlying corner colors before drawing the rounded bar.
+    image = Image.new("P", (144, 16))
+    for x, y, color in ((0, 0, 15), (72, 0, 5), (0, 8, 11), (72, 8, 4)):
+        image.paste(color, (x, y, x+72, y+8))
+    ImageDraw.Draw(image).rounded_rectangle((0, 0, 143, 15), radius=5, fill=1)
     x = (145-sum(len(g[0])+1 for g in glyphs))//2
     for glyph in glyphs:
         for y, row in enumerate(glyph, 2 if len(glyph) == 9 else 5):
