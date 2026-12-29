@@ -8,3 +8,5 @@
 /tools/bin/
 __pycache__/
 *.pyc
+# Local OpenCode agent configs and state
+.opencode/
