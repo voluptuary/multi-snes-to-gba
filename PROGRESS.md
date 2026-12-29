@@ -641,3 +641,5 @@ inferred, and no ROMs, archives, `collection/` files or ARM builds were
 staged or tested.
 
 HANDOFF | FROM=deepseek | STATUS=DONE | NEXT=astra | NOTE=Baseline build green and committed; no new 65816 entry-state evidence.
+
+Baseline recheck after watchdog recovery: `make` passed (ROM-free host link, GBA syntax checks and generator compilation). `make -C port contracts` passed. No code repairs needed; the pending menu probe remains outside baseline coverage.

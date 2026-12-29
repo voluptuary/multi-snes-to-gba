@@ -47,3 +47,4 @@ $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # make -C port contracts: use $BB:AAAA, decimal widths, $BB banks; only verified or lifted rows authorize SRC comments.
 # Watchdog recovery: ROM-free host link checks flag_contracts.h inclusion only; no new entry-state evidence.
 # Baseline refactor checkpoint: plain make host link/syntax checks and port contracts passed; no new 65816 entry-state evidence.
+# Watchdog recheck: contracts passed; host checks do not establish M/X or DBR/PBR.
