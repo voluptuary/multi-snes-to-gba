@@ -58,3 +58,4 @@ $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # fcef30e: ROM-free make and contracts passed; no changes to M/X/DBR/PBR evidence.
 # d37fca2: baseline and contracts passed; M/X/DBR/PBR entries unchanged.
 # 908bcfc: ROM-free baseline and contracts passed; no new M/X/DBR/PBR evidence.
+# 66302fe: ROM-free make and contracts passed; verified M/X/DBR/PBR entries unchanged.
