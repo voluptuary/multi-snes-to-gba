@@ -665,3 +665,4 @@ HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=05dc945 passed ROM-free m
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=f0ca2ac passed ROM-free make and contracts without repairs. Separate port-check blocked by missing baserom_usa.sfc.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=c0b482c passed ROM-free make and contracts without repairs. Dispatcher and probe generator syntax passed; ARM runtime and probe not tested.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=130b704 passed ROM-free make and port contracts without repairs. Dispatcher and probe generator parsed; probe and ARM runtime untested.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=flint | NOTE=ROM-free make now gates SRC contracts and strict host syntax of reset/save/menu HAL; passed. Next: check inherited menu_probe.py dependencies without extracting media. ARM runtime untested.
