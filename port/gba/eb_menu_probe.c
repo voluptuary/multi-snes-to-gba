@@ -15,6 +15,7 @@ typedef struct {
 } view_t;
 
 extern void __real_opening(uint32_t game);
+extern void eb_intro_video(eb_intro_t *intro);
 
 static void setup_video(uint32_t game)
 {
@@ -445,9 +446,15 @@ void __wrap_opening(uint32_t game)
         }
         uint8_t review_page = menu.screen == EB_REVIEW;
         uint32_t result = eb_menu_keys(&menu, keys);
-        if (review_page && menu.screen == EB_REVIEW && (pressed & 1) &&
-            !eb_menu_confirm(&menu, seed, growth))
-            result = EB_MENU_ERROR;
+        if (review_page && menu.screen == EB_REVIEW && (pressed & 1)) {
+            if (!eb_menu_confirm(&menu, seed, growth))
+                result = EB_MENU_ERROR;
+            else if (menu.intro.phase == EB_INTRO_SCENE_LOAD) {
+                eb_intro_video(&menu.intro);
+                menu.held = ~IO(0x130) & 1023;
+                setup_video(game);
+            }
+        }
         if (result == EB_MENU_NEW || result == EB_MENU_SETUP)
             result = eb_menu_begin_setup(&menu, scratch);
         if (pressed) draw(&menu, result);

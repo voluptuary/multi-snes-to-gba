@@ -19,7 +19,7 @@ def suggestions(game, image):
     return result
 
 
-def captures(game, names):
+def captures(game, names, scene=None):
     """Host-only reference runs. Keep just reusable artwork, never whole frames."""
     frames = []
     for naming in (False, True):
@@ -59,15 +59,17 @@ def captures(game, names):
                 else:
                     if fields:
                         raise ValueError("missing naming fields")
+                    if scene is not None:
+                        scene(emu)
                     return frames, portraits
             raise ValueError("naming capture timed out")
         finally:
             emu.close()
 
 
-def art(game, image):
+def art(game, image, scene=None):
     names = suggestions(game, image)
-    frames, portraits = captures(game, names)
+    frames, portraits = captures(game, names, scene)
     # $C3:F054 main font: width table and 32-byte inverted glyphs.
     widths, glyphs = [int.from_bytes(image[p:p+4], "little") & 0x3fffff
                       for p in (0x3f054, 0x3f058)]
@@ -109,7 +111,12 @@ def art(game, image):
 
 
 def menu_header(path):
-    games = [art(game, image) for game, image in verified_images()]
+    from tools.port.intro_art import scene_header
+    games = []
+    for game, image in verified_images():
+        def scene(emu):
+            scene_header(emu, image, path.with_name("eb_intro_art.h"))
+        games.append(art(game, image, scene if game == "ebbr" else None))
     with path.open("w") as out:
         for key in games[0]:
             kind = "uint16_t" if key in ("palette", "font") else "uint8_t"

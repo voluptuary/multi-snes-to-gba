@@ -944,3 +944,21 @@ illustration through the top border row and separated the three gold
 spikes and visor at native resolution. `make` and `make -C port
 launcher-art-check` passed; inspected both mGBA selections and the
 enlarged label. Title lettering and Beginnings artwork are unchanged.
+
+### Beginnings native opening roll
+
+Confirmation now runs the `$C4:9D6A` variant 1 scene in the development
+cartridge. Build-time conversion packs `$C4:7370` backgrounds `$122/$121`
+as two tile layers plus the fixed typeset lines of `$F8:AD64..AF3C`.
+`$C4:9DF3`/`$C4:9D65` timing captures cover 30 commands, 128 quarter-pixel
+updates per command and 3,881 frame intervals to `$C4:9E58`. No frame
+playback: Mode 0 uses additive BG1/BG2 and eight rolling BG0 line slots
+updated by VBlank DMA. The 240×160 viewport crops at (8,32).
+
+`make`, `menu-check`, `reset-thumb-check`, `launcher-art-check` (including
+`menu-cart`) and `menu-probe-check` passed. Across 29 mGBA vs SNES crops,
+835 of 1,113,600 pixels differed by one 5-bit step at most per channel.
+Normal finish, replay, B exit, both titles' SRAM and restart checks passed.
+Preview: `build/native/intro-preview.png`. Fades are approximate; no
+audio or hardware timing claim. Completion and B lead to the development
+party preview until the map reload and script continuation are ported.

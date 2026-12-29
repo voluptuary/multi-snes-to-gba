@@ -1,5 +1,5 @@
 """Run the linked menu in a host-only mGBA overlay. Never write a ROM/save."""
-from ctypes import CDLL, c_uint8
+from ctypes import CDLL, c_uint8, c_uint16
 import subprocess
 import sys
 
@@ -41,6 +41,46 @@ def run(retained=None):
     def press(key):
         advance(key, 3)
         advance(0, 5)
+
+    def intro():
+        from PIL import Image
+
+        # Synchronize to the first Mode 0 VBlank, not the duration of
+        # party initialization or the preceding Mode 4 page flip.
+        for i in range(12):
+            advance(int(i < 3), 1)
+            if gba.gba_read(0x04000000) & 0xffff == 0x700:
+                break
+        else:
+            raise ValueError("Beginnings intro did not start")
+        timing = list(map(int, (BUILD / "intro-timing.txt").read_text().split()))
+        if len(timing) != 31 or timing[-1]-timing[0] != 3881:
+            raise ValueError("unexpected source intro duration")
+        pixels = (c_uint16 * 38400)()
+        elapsed = different = 0
+        preview = Image.new("RGB", (720, 160))
+        for line in range(1, 30):
+            target = timing[line]-timing[0]+1
+            advance(0, target-elapsed)
+            elapsed = target
+            gba.gba_picture(pixels)
+            ref = Image.open(BUILD / f"intro-ref-{line}.png")
+            for pos, (p, rgb) in enumerate(zip(pixels, ref.getdata())):
+                actual = (p >> 10, (p >> 5) & 31, p & 31)
+                expected = tuple(v >> 3 for v in rgb)
+                if actual != expected:
+                    # Hardware additive blending rounds after quantization.
+                    if max(abs(a-b) for a, b in zip(actual, expected)) > 1:
+                        raise ValueError(f"intro line {line} at {pos%240},{pos//240}: "
+                                         f"{actual} != {expected}")
+                    different += 1
+            if line in (2, 5, 14):
+                screen = Image.new("RGB", (240, 160))
+                screen.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
+                preview.paste(screen, ((2, 5, 14).index(line)*240, 0))
+        preview.save(BUILD / "intro-preview.png")
+        advance(0, timing[-1]-timing[0]+24-elapsed)
+        print(f"Beginnings: 29 source crops, {different} one-step color differences")
 
     images = list(verified_images())
 
@@ -205,7 +245,10 @@ def run(retained=None):
             names.append(value)
             press(8)
         label(32, 134, "Are you sure?")
-        press(1)
+        if game:
+            press(1)
+        else:
+            intro()
         label(21, 128, "Gameplay not ported.")
         label(24, 36, names[0])
         label(130, 36, "30")
@@ -214,6 +257,15 @@ def run(retained=None):
         label(106, 93, "3")
         label(200, 93, "42")
         press(2)
+        if not game:
+            # A second confirmation after completing the roll must reset
+            # the scene, and a held B must not dismiss the preview too.
+            press(1)
+            if gba.gba_read(0x04000000) & 0xffff != 0x700:
+                raise ValueError("scene restart failed")
+            press(2)
+            label(21, 128, "Gameplay not ported.")
+            press(2)
         for i, value in enumerate(names[:4]):
             label(49, 12+29*i, value)
         label(148, 56 if game else 27, names[5 if game else 4])

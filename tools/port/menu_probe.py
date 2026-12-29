@@ -35,7 +35,7 @@ def package(elf, engine):
     names = {line.split()[-1] for line in symbols if line.strip()}
     if "08c00000 T enter_game" not in symbols or not {
             "__wrap_opening", "eb_menu_keys", "eb_save_startup", "eb_load_slot",
-            "eb_party_init", "eb_intro_prepare"} <= names:
+            "eb_party_init", "eb_intro_prepare", "eb_intro_video", "eb_intro_scroll"} <= names:
         raise ValueError("missing native menu handoff")
     if names & {"probe", "interpret", "mem_read", "apu_run_to", "video_write", "cart_rom", "checkpoints"}:
         raise ValueError("legacy symbols in file menu link")
@@ -68,7 +68,8 @@ def link(cart=False):
          "-nostdlib", "-fno-jump-tables", "-Wall", "-Wextra", "-Werror", "-Ibuild/native",
          "-Wl,-Ttext=0x08c00000,-e,enter_game,--wrap=opening", "collection/native.s",
          "collection/native.c", "port/gba/eb_menu_probe.c", "port/eb_file_menu.c",
-         "port/eb_save.c", "port/eb_party.c", "port/eb_intro.c", "-lgcc", "-o", elf],
+         "port/eb_save.c", "port/eb_party.c", "port/eb_intro.c", "port/gba/eb_intro_video.c",
+         "-lgcc", "-o", elf],
         cwd=ROOT, check=True)
     run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
     if cart:
