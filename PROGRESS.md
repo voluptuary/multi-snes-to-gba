@@ -767,3 +767,14 @@ Direct mGBA boot with no runtime injection reached SELECT FILE on both
 choices and initialized the two markers. The separate `menu-probe-check`
 and plain `make` passed. No gameplay, hardware or release claim. Only
 source changes are tracked; keep the development save separate.
+
+### Empty-file setup trace
+
+`make -C port menu-check` verified both titles' speed `$C1:F497`, sound
+`$C1:F616` and window `$C1:F6E3` entries at 16/16 DBR/PBR `$7E/$C1`.
+Each confirmation called `$EF:0A4D` and `$EF:088F` twice for records
+0 and 1 (16/16, `$7E/$EF`). Default IDs 2/1/1 and Down choices 3/2/2
+appeared at +$E1, +$E2 and +$1F8. An initial equality test incorrectly
+assumed identical copies: +$1F4 mirrors four live bytes sampled separately
+at each block entry. Both records passed individual mirror and checksum
+tests after every selection. Strict Thumb header syntax and `make` passed.

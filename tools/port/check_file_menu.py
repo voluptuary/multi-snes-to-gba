@@ -160,6 +160,55 @@ def check(game, image):
         emu.close()
 
 
+def check_setup(game, image, changed):
+    """Capture the empty-file path through text, sound and window choices."""
+    emu = Emulator(str(ROOT / "build/collection" / game / "rebuilt.sfc"), render=False)
+    try:
+        keys = {900: "a", 970: "a", 1040: "a", 1110: "a"}
+        if changed:
+            keys.update({940: "down", 1010: "down", 1080: "down"})
+        options = (3, 2, 2) if changed else (2, 1, 1)
+        stride = int.from_bytes(image[0x2f063e:0x2f0640], "little")
+        mirrors = {}
+        sequence = []
+        for pc, end, option in zip((0xc1f497, 0xc1f616, 0xc1f6e3),
+                                   (0xc1f8c4, 0xc1f8dc, 0xc1f8ed), options):
+            sequence.extend(((pc, None), (0xef0a4d, 0), (0xef088f, 0), (0xef088f, 1), (end, option)))
+        for pc in sorted({pc for pc, _ in sequence}):
+            emu.watch(pc)
+        for _ in range(1500):
+            hit = emu.step("start" if emu.frame < 790 and emu.frame % 30 < 4 else keys.get(emu.frame, 0))
+            if not hit:
+                continue
+            pc, a = sequence.pop(0)
+            r = emu.regs()
+            if (r["pbpc"] != pc or r["db"] != 0x7e or r["m8"] or r["x8"] or r["e"]
+                    or (a is not None and r["a"] != a)):
+                raise ValueError(f"{game}: unexpected setup entry {hit} {r}")
+            if pc == 0xef088f:
+                mirrors[a] = emu.read(0x7e00a7, 4)
+            if pc in (0xc1f8c4, 0xc1f8dc, 0xc1f8ed):
+                for copy in range(2):
+                    record = bytes(emu.sram[copy*stride:(copy+1)*stride])
+                    parity = 0
+                    for i in range(32, stride, 2):
+                        parity ^= int.from_bytes(record[i:i+2], "little")
+                    if (record[0x1f4:0x1f8] != mirrors[copy]
+                            or int.from_bytes(record[28:30], "little") != sum(record[32:]) & 65535
+                            or int.from_bytes(record[30:32], "little") != parity):
+                        raise ValueError(f"{game}: bad setup record {copy}")
+                    if not sequence and tuple(record[i] for i in (0xe1, 0xe2, 0x1f8)) != options:
+                        raise ValueError(f"{game}: wrong setup values")
+            if not sequence:
+                print(f"{game}: setup {options} verified in both records")
+                return
+        raise ValueError("setup trace incomplete")
+    finally:
+        emu.close()
+
+
 if __name__ == "__main__":
     for game, image in verified_images():
         check(game, image)
+        check_setup(game, image, False)
+        check_setup(game, image, True)

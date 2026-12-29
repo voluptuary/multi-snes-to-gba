@@ -89,4 +89,19 @@ static const snes_flag_contract_t eb_file_confirm = {0xc1f2a8, 16, 16, 0x7e, 0xc
 // SRC: $C1:F805 | ENTRY M=8 X=16 | DBR=$7E PBR=$C1
 static const snes_flag_contract_t eb_file_loop = {0xc1f805, 8, 16, 0x7e, 0xc1};
 
+// SRC: $C1:F497 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_choose_speed = {0xc1f497, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:F616 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_choose_sound = {0xc1f616, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:F6E3 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_choose_window = {0xc1f6e3, 16, 16, 0x7e, 0xc1};
+
+// SRC: $EF:0A4D | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_save_pair = {0xef0a4d, 16, 16, 0x7e, 0xef};
+
+// SRC: $EF:088F | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+static const snes_flag_contract_t eb_save_block = {0xef088f, 16, 16, 0x7e, 0xef};
+
 #endif
