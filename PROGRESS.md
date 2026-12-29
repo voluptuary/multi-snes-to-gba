@@ -649,3 +649,4 @@ HANDOFF | FROM=astra | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and port contracts passed without repairs; dispatcher and Python syntax checks passed. Menu probe and ARM runtime untested.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=Baseline already green; make and port contracts passed. No source repairs or entry-state changes.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and port contracts passed without edits to code. Dispatcher and menu-probe Python syntax passed; probe not run.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and contracts passed at 39a2717 without source changes; no ARM runtime verification.
