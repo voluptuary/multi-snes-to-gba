@@ -30,6 +30,7 @@ int main(void)
     /* Compare staging with the independent physical-pair reader. */
     for (uint32_t game = 0; game < 2; ++game) {
         const uint32_t stride = game == EB_GAME_EBBR ? 0x550 : 0x500;
+        memset(prefix, game + 1, sizeof prefix);
         for (uint32_t slot = 0; slot < EB_SAVE_SLOTS; ++slot) {
             uint8_t *pair = cart + game * EB_SAVE_BYTES + 2 * slot * stride;
             /* Reject either damaged half without writing, then restore both
@@ -44,6 +45,9 @@ int main(void)
             }
             memset(pair, 0xa5, 2 * stride);
             assert(eb_slot_store(cart, game, slot, &scratch));
+            assert(!memcmp(cart, before, sizeof cart));
+            memset(pair, 0xa5, 2 * stride);
+            assert(eb_slot_erase(cart, game, slot, prefix));
             assert(!memcmp(cart, before, sizeof cart));
             for (uint32_t i = 0; i < 2 * stride; ++i)
                 pair[i] = (uint8_t)(i + i / 256 + 13 * slot + 73 * game);

@@ -695,3 +695,5 @@ Astra: ROM-free make passed synthetic $EF:0A68 checks across six slots (primary 
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Six-slot host staging passed; review next ledger-backed menu routine.
 Astra: ROM-free make passed all six synthetic pair stores. Corrupting either input record rejected the store without writes; restoring both formatted records matched the entire SRAM snapshot. No hardware power-cycle test.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host pair-store isolation passed; review next ledger-backed menu routine.
+Astra: ROM-free make passed $EF:0BFA erase checks for all six synthetic pairs against full pre-overwrite SRAM snapshots. No hardware power-cycle coverage.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host erase isolation passed; next check occupied-to-empty copy fixtures.
