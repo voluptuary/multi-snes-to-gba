@@ -67,5 +67,63 @@ int main(void)
             assert(!memcmp(cart, before, sizeof cart));
         }
     }
+    /* Occupied-to-empty copy fixture: slot 1 is blank, slots 0 and 2 are
+     * occupied. Rejections must not write; the valid copy changes only the
+     * destination pair and keeps the other title's partition intact. */
+    for (uint32_t game = 0; game < 2; ++game) {
+        const uint32_t stride = game == EB_GAME_EBBR ? 0x550 : 0x500;
+        const uint32_t occupied = 0x20 + (game == EB_GAME_EBBR ? 0x2a : 0x31);
+        memset(prefix, game + 1, sizeof prefix);
+        memset(cart, 0, sizeof cart);
+        assert(eb_save_startup(cart, game, prefix, &scratch) == 0);
+        uint8_t *save = cart + game * EB_SAVE_BYTES;
+        uint8_t *slot0 = save;
+        uint8_t *slot1 = save + 2 * stride;
+        uint8_t *slot2 = save + 4 * stride;
+        assert(eb_save_record(cart, game, 2) == slot1);
+        for (uint32_t i = 0; i < 2 * stride; ++i) {
+            slot0[i] = (uint8_t)(i * 7 + 11);
+            slot2[i] = (uint8_t)(i * 5 + 29);
+        }
+        for (uint32_t copy = 0; copy < 2; ++copy) {
+            memcpy(slot0 + copy * stride, prefix, EB_PREFIX_BYTES);
+            memcpy(slot2 + copy * stride, prefix, EB_PREFIX_BYTES);
+        }
+        slot0[occupied] = 1;
+        slot2[occupied] = 2;
+        memcpy(before, cart, sizeof cart);
+
+        assert(!eb_slot_copy(cart, game, 0, 0)); /* same slot */
+        assert(!eb_slot_copy(cart, game, 0, 2)); /* destination occupied */
+        assert(!eb_slot_copy(cart, game, 1, 0)); /* source empty */
+        assert(!eb_slot_copy(cart, game, 1, 1)); /* empty and same */
+        assert(!eb_slot_copy(cart, game, 0, EB_SAVE_SLOTS));
+        assert(!eb_slot_copy(cart, game, EB_SAVE_SLOTS, 1));
+        assert(!memcmp(cart, before, sizeof cart));
+
+        assert(eb_slot_copy(cart, game, 0, 1));
+        assert(!memcmp(slot1, slot0, 2 * stride));
+        assert(!memcmp(cart, before, (size_t)(slot1 - cart)));
+        assert(!memcmp(slot2, before + (slot2 - cart), 2 * stride));
+        assert(!memcmp(cart + (1 - game) * EB_SAVE_BYTES,
+                       before + (1 - game) * EB_SAVE_BYTES, EB_SAVE_BYTES));
+        eb_file_row_t source_row, destination_row;
+        assert(eb_file_row(cart, game, 0, &source_row));
+        assert(eb_file_row(cart, game, 1, &destination_row));
+        assert(source_row.occupied && destination_row.occupied);
+        assert(source_row.row_parameter == destination_row.row_parameter);
+        assert(!memcmp(source_row.name, destination_row.name, sizeof source_row.name));
+
+        /* The copied slot becomes a valid empty destination after erase. */
+        memcpy(before, cart, sizeof cart);
+        assert(eb_slot_erase(cart, game, 1, prefix));
+        assert(eb_file_row(cart, game, 1, &destination_row));
+        assert(!destination_row.occupied);
+        assert(eb_slot_copy(cart, game, 2, 1));
+        assert(!memcmp(slot1, slot2, 2 * stride));
+        assert(!memcmp(slot0, before + (slot0 - cart), 2 * stride));
+        assert(!memcmp(cart + (1 - game) * EB_SAVE_BYTES,
+                       before + (1 - game) * EB_SAVE_BYTES, EB_SAVE_BYTES));
+    }
     return 0;
 }

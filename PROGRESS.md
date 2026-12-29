@@ -697,3 +697,13 @@ Astra: ROM-free make passed all six synthetic pair stores. Corrupting either inp
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host pair-store isolation passed; review next ledger-backed menu routine.
 Astra: ROM-free make passed $EF:0BFA erase checks for all six synthetic pairs against full pre-overwrite SRAM snapshots. No hardware power-cycle coverage.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host erase isolation passed; next check occupied-to-empty copy fixtures.
+
+### Occupied-to-empty copy fixtures
+
+Both titles passed `make` host HAL smoke occupied-to-empty copy checks:
+slots 0 and 2 occupied, slot 1 blank. Same-slot, occupied-destination,
+empty-source and out-of-range copies were rejected without writes. The valid
+copy changed only the destination pair, left the other slots and the other
+title's partition intact, and matched the source menu row. Erasing the copied
+slot restored an empty destination for a second occupied-to-empty copy.
+Synthetic SRAM only; no hardware power-cycle test.
