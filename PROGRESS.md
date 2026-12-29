@@ -1006,3 +1006,17 @@ all 4,096 original entries. `menu-cart.bin` 233,290 → 225,466 bytes;
 not a smaller cartridge file. `make`, `contracts`, `menu-cart`,
 `menu-probe-check`, `launcher-art-check`, Python compilation and diff
 checks passed, including the custom caption, scene crops and restarts.
+
+### EBGSB bedroom through scripted dismount
+
+After the third `$C5:E70B` route caption, native Mode 0 BG1 now scrolls
+the bedroom and BG0 draws the independent actor. The build converts 170
+shared tiles, four bed variants, three transparent actor poses and visible
+earthquake scroll changes. Frames relative to the `$C1:FF2A` return:
+fade starts 3006, impact first moves the display at 3695, scripted walk
+starts 3894; WRAM camera (8008,984) reaches (7992,994) at 3914, visible
+one frame later. `menu-probe-check` matched 18 full 240×160 SNES crops
+through 3950 exactly, plus prior intro, menu and restart checks. `make`,
+`menu-cart`, `launcher-art-check` and diff checks passed. This specializes
+the display, not the event interpreter or movement routines. Development
+preview resumes after 3950; no playable movement, audio or hardware test.

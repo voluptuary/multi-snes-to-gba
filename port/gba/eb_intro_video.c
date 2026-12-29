@@ -155,16 +155,15 @@ static uint32_t wait_frame(void)
     return IO(0x130) & 2;
 }
 
-static void onett_brightness(uint16_t level)
+static void scale_palette(const uint16_t *colors, uint16_t count, uint16_t level)
 {
     volatile uint16_t *pal = (volatile uint16_t *)0x05000000;
-    const uint16_t count = sizeof(onett_colors) / sizeof(onett_colors[0]);
     /* Thumb has no divide instruction. For n <= 31*15, multiplying by
      * ceil(65536/15) adds less than 1/15 before truncation, so this
      * gives exactly floor(n/15) for every channel and fade level. */
     const uint32_t scale = level * 4370u;
     for (uint16_t i = 0; i < count; ++i) {
-        uint32_t c = onett_colors[i];
+        uint32_t c = colors[i];
         uint32_t r = ((c & 31u) * scale) >> 16;
         uint32_t g = (((c >> 5) & 31u) * scale) >> 16;
         uint32_t b = (((c >> 10) & 31u) * scale) >> 16;
@@ -172,6 +171,70 @@ static void onett_brightness(uint16_t level)
     }
     for (uint16_t i = count; i < 256u; ++i)
         pal[i] = 0;
+}
+
+static void onett_brightness(uint16_t level)
+{
+    scale_palette(onett_colors, sizeof(onett_colors)/2, level);
+}
+
+/* $C5:E70B route after the house caption. BG0 is the centered actor;
+ * BG1 scrolls the room independently, including the scripted dismount.
+ * Both share the same 8bpp tile pool. No player input drives this walk. */
+static void bedroom(uint16_t frame)
+{
+    volatile uint16_t *actor = (volatile uint16_t *)0x0600c000;
+    volatile uint16_t *room = (volatile uint16_t *)0x0600c800;
+    copy16(0x06000000, onett_room_tiles, sizeof(onett_room_tiles)/2);
+    copy16(0x0600c800, onett_room_map, sizeof(onett_room_map)/2);
+    for (uint16_t i = 0; i < 1024; ++i) actor[i] = 0;
+    IO(8) = 0x1880;
+    IO(10) = 0x1981;
+    IO(0x10) = IO(0x12) = 0;
+    uint16_t quake = 0, y = 32, bed = 0xffff;
+    while (frame < 3006) {
+        if (!wait_frame()) return;
+        ++frame;
+    }
+    for (; frame <= 3950; ++frame) {
+        if (!wait_frame()) return;
+        if (frame <= 3034 && !(frame & 1))
+            scale_palette(onett_room_colors, sizeof(onett_room_colors)/2, 1+(frame-3006)/2);
+        if (quake < sizeof(onett_quake) && frame == 3693+onett_quake[quake]) {
+            y = onett_quake[quake+1];
+            quake += 2;
+        }
+        uint16_t x = 16;
+        if (frame < 3894) {
+            uint16_t pose = 0;
+            if (frame >= 3702)
+                pose = frame >= 3761 && (frame-3761)%72 < 24 ? 2 : 3;
+            else if (frame >= 3671)
+                pose = 2; /* final sleep pose held through initial impact */
+            else if (frame >= 3047)
+                pose = (frame-3047)%72 < 48 ? 1 : 2;
+            if (bed != pose) {
+                bed = pose;
+                for (uint16_t i = 0; i < 12; ++i)
+                    room[(11+i/4)*32+16+i%4] = onett_beds[12*bed+i];
+            }
+        } else {
+            if (frame == 3894)
+                for (uint16_t i = 0; i < 12; ++i) {
+                    uint16_t p = (11+i/4)*32+16+i%4;
+                    room[p] = onett_room_map[p];
+                }
+            x = frame < 3910 ? 3910-frame : 0;
+            y = frame < 3915 ? 32 : 42;
+            uint16_t pose = frame == 3895 ? 1 : frame == 3910 || frame == 3911 ? 2 : 0;
+            for (uint16_t i = 0; i < 8; ++i)
+                actor[(7+i/2)*32+14+i%2] = onett_actors[pose*8+i];
+        }
+        IO(0x14) = x;
+        IO(0x16) = y;
+        IO(0) = 0x300;
+    }
+    wait_frame();
 }
 
 static void onett(eb_intro_t *intro, const uint8_t *name)
@@ -249,6 +312,7 @@ static void onett(eb_intro_t *intro, const uint8_t *name)
         }
         IO(0) = 128;
     }
+    bedroom(frame);
 }
 
 void eb_intro_video(eb_intro_t *intro, const uint8_t *name)

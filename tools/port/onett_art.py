@@ -10,6 +10,9 @@ SHOTS = (
     (1786, 2358, (1820, 1900, 1980, 2060, 2140, 2220, 2300, 2380, 2460), 2780),
 )
 
+ROOM_SAMPLES = (3034, 3047, 3095, 3695, 3700, 3704, 3723, 3751, 3761,
+                3833, 3893, 3894, 3895, 3902, 3910, 3912, 3915, 3950)
+
 
 def camera(shot, frame):
     """Verify the fixed point velocity and initial fractional phase."""
@@ -93,6 +96,90 @@ def terrain(tiles, word, x, y):
     return tiles[word & 1023][dy*8+dx] + ((word >> 10) & 7)*16
 
 
+def bedroom(emu, path, table):
+    """Convert the bedroom tile plane, bed variants and transparent actor."""
+    poses, shake = {}, []
+    for frame in range(SHOTS[-1][-1]+1, 3951):
+        emu.step(0)
+        if frame == 3034:
+            vram = bytes(emu.vram)
+            palette = unpack_from("<128H", emu.wram, 0x200)
+        if frame in ROOM_SAMPLES or frame == 3045:
+            im = emu.image()
+            poses[frame] = im
+            im.crop((8, 32, 248, 192)).save(path.with_name(f"onett-ref-{frame}.png"))
+        if 3693 <= frame < 3894:
+            # Display lags the WRAM scroll by a variable number of blanks
+            # during the impact. Measure the visible offset on the left wall.
+            wall = emu.image().crop((36, 48, 100, 150))
+            offsets = [y for y in range(-16, 17)
+                       if poses[3045].crop((36, 48+y, 100, 150+y)) == wall]
+            if len(offsets) != 1:
+                raise ValueError(f"ambiguous earthquake offset at {frame}")
+            if not shake or offsets[0]+32 != shake[-1]:
+                shake.extend((frame-3693, offsets[0]+32))
+        if 3894 <= frame <= 3950:
+            xy = unpack_from("<HH", emu.wram, 0x31)
+            if xy != (8008-min(16, frame-3893), 984+10*(frame >= 3914)):
+                raise ValueError(f"unexpected dismount camera at {frame}")
+    table("quake", shake, 8)
+
+    # World origin (8000,985). Reconstruct the empty bed after dismount,
+    # replacing the standing actor with the previously unobstructed floor.
+    empty = poses[3912].crop((8, 0, 256, 224))
+    empty.paste(poses[3045].crop((104, 88, 120, 128)), (112, 88))
+    colors, unique = [0], {bytes(64): 0}
+
+    def ink(rgb):
+        r, g, b = rgb
+        return (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10)
+
+    def pixel(c):
+        # Entry zero is transparent on the actor plane.
+        if c not in colors[1:]:
+            colors.append(c)
+        return colors.index(c, 1)
+
+    def tile(fn, x, y):
+        data = bytes(fn(x+i, y+j) for j in range(8) for i in range(8))
+        return unique.setdefault(data, len(unique))
+
+    def room(x, y):
+        u, v = 8000+x, 985+y
+        addr = 0x7000 + ((u >> 3 & 32) << 6) + (v >> 3 & 31)*64 + (u >> 3 & 31)*2
+        word = unpack_from("<H", vram, addr)[0]
+        row = (word & 1023)*32 + 2*((v & 7) ^ (7 if word & 0x8000 else 0))
+        bit = (7-u%8) ^ (7 if word & 0x4000 else 0)
+        index = sum(((vram[row+d] >> bit) & 1) << j for j, d in enumerate((0, 1, 16, 17)))
+        c = palette[index+16*((word >> 10) & 7)]
+        # Only the furniture and bed region contains map objects.
+        if x < 192 and 48 <= y < 128:
+            obj = ink(empty.getpixel((x, y)))
+            if obj != c:
+                c = obj
+        return pixel(c)
+
+    cells = [tile(room, x, y) for y in range(0, 224, 8) for x in range(0, 256, 8)]
+    table("room_map", cells)
+    beds = []
+    for frame in (3045, 3047, 3095, 3893):
+        def bed(x, y):
+            return pixel(ink(poses[frame].getpixel((x-8, y))))
+        beds.extend(tile(bed, x, y) for y in range(88, 112, 8) for x in range(128, 160, 8))
+    table("beds", beds)
+    actors = []
+    for frame in (3894, 3895, 3910):
+        def actor(x, y):
+            rgb = poses[frame].getpixel((x, y))
+            return 0 if rgb == empty.getpixel((x+8-min(16, frame-3894), y)) else pixel(ink(rgb))
+        actors.extend(tile(actor, x, y) for y in range(88, 120, 8) for x in (120, 128))
+    if len(unique) > 768 or len(colors) > 256:
+        raise ValueError("bedroom tile or palette overflow")
+    table("actors", actors)
+    table("room_colors", colors)
+    table("room_tiles", unpack_from(f"<{len(unique)*32}H", b"".join(unique)))
+
+
 def onett_header(emu, image, path):
     tiles, strips, colors, objects = collect(emu, path)
     # Use 8bpp GBA tiles so object and terrain colors can share a cell.
@@ -160,3 +247,4 @@ def onett_header(emu, image, path):
         table("width", image[widths:widths+96], 8)
         table("font", image[font:font+96*32], 8)
         table("captions", b"".join(c[3:].ljust(36, b"\0") for c in captions), 8)
+        bedroom(emu, path, table)

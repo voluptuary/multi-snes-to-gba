@@ -116,7 +116,7 @@ def run(retained=None):
 
     def onett():
         from PIL import Image
-        from tools.port.onett_art import SHOTS
+        from tools.port.onett_art import SHOTS, ROOM_SAMPLES
 
         for i in range(12):
             advance(int(i < 3), 1)
@@ -133,7 +133,8 @@ def run(retained=None):
             # Sample the middle of every fade-out plateau and forced
             # blank before the caption replaces palette entries 0 and 1.
             levels = {455+8*(14-level)+4: level for level in range(16)} if not shot else {}
-            for target in sorted((*samples, *levels, caption)):
+            room = ROOM_SAMPLES if shot == 2 else ()
+            for target in sorted((*samples, *levels, caption, *room)):
                 advance(0, target-frame)
                 frame = target
                 if target in levels:
@@ -151,7 +152,8 @@ def run(retained=None):
                     screen.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
                     preview.paste(screen, (shot*240, 160 if target == caption else 0))
         preview.save(BUILD / "onett-preview.png")
-        advance(0, 2888-frame)
+        advance(0, 3962-frame)
+        print(f"Bedroom: {len(ROOM_SAMPLES)} sleep, impact and dismount crops matched")
         print("Onett: 16 palette levels and 24 pan/caption crops matched")
 
     images = list(verified_images())
