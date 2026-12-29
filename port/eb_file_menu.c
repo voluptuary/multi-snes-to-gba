@@ -26,11 +26,19 @@ uint32_t eb_menu_open(eb_file_menu_t *menu, volatile uint8_t *cart,
     menu->cursor = 1;
     menu->held = 0;
     menu->scratch = 0;
+    menu->defaults = menu->widths = 0;
     /* $C0:8121/8127, then the first file selector at $C1:1B26. */
     menu->party.random = 0x1234;
     menu->party.auxiliary = 0x5678;
     eb_party_draws(&menu->party, 1);
     return refresh(menu);
+}
+
+void eb_menu_name_data(eb_file_menu_t *menu, const uint8_t defaults[490],
+                       const uint8_t widths[96])
+{
+    menu->defaults = defaults;
+    menu->widths = widths;
 }
 
 static void setup_page(eb_file_menu_t *menu, uint8_t screen)
@@ -96,6 +104,8 @@ static uint32_t setup_choose(eb_file_menu_t *menu, uint32_t option)
             return refresh(menu);
         menu->screen = EB_NAMING;
         menu->field = menu->line = menu->column = 0;
+        menu->lower = 0;
+        menu->suggestion = 255;
         /* Close the selectors, then five draws for the first page. */
         eb_party_draws(&menu->party, 6);
     } else {
@@ -178,9 +188,39 @@ static uint8_t options(const eb_file_menu_t *menu)
     }
 }
 
-const char eb_name_keys[EB_KEY_ROWS][EB_KEY_COLUMNS+1] = {
-    "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz"
-};
+const uint8_t eb_key_counts[EB_KEY_ROWS] = {11, 11, 11, 12, 4, 3};
+
+uint8_t eb_name_key(uint8_t line, uint8_t column, uint8_t lower)
+{
+    static const char *const keys[] = {
+        "ABCDEFGHI-#", "JKLMNOPQR'~", "STUVWXYZ ./", "0123456789!|", "  ?\x7f"
+    };
+    if (line >= EB_COMMANDS || column >= eb_key_counts[line])
+        return 0;
+    uint8_t c = keys[line][column];
+    if (lower && c >= 'A' && c <= 'Z')
+        c += 'a'-'A';
+    return c;
+}
+
+// SRC: $C1:E4BE | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static void suggest(eb_file_menu_t *menu)
+{
+    /* X=field, Y initially $FFFF. CMP #6/BEQ wraps to the first entry.
+     * The build expands both patches' strings to ten zero-padded bytes.
+     * No arithmetic flags escape; no SRAM writes occur here. */
+    if (!menu->defaults)
+        return;
+    uint8_t choice = menu->suggestion;
+    menu->suggestion = choice == 6 ? 0 : (uint8_t)(choice+1);
+    const uint8_t *src = menu->defaults + (menu->field*7 + menu->suggestion)*10;
+    uint8_t draws = 1; /* $C1:E754 redraw, plus $C4:44EB per insertion. */
+    for (uint16_t i = 0; i < 10; ++i) {
+        menu->names[menu->field][i] = src[i];
+        draws += src[i] != 0;
+    }
+    eb_party_draws(&menu->party, draws);
+}
 
 const eb_party_t *eb_menu_confirm(eb_file_menu_t *menu, const uint8_t seed[80],
                                   const uint8_t growth[15])
@@ -212,9 +252,13 @@ static void naming_keys(eb_file_menu_t *menu, uint16_t pressed)
     const uint8_t ebb = menu->game == EB_GAME_EBBR;
     const uint8_t last = ebb ? 5 : 6;
     if (menu->screen == EB_REVIEW) {
-        if (pressed & 2) {
+        if (pressed & (16|32))
+            menu->column ^= 1;
+        if ((pressed & 2) || (menu->column && (pressed & 1))) {
             menu->screen = EB_NAMING;
-            menu->field = last;
+            menu->field = (pressed & 2) ? last : 0;
+            menu->line = menu->column = menu->lower = 0;
+            menu->suggestion = 255;
         }
         return;
     }
@@ -227,10 +271,17 @@ static void naming_keys(eb_file_menu_t *menu, uint16_t pressed)
         return;
     }
     uint8_t *name = menu->names[menu->field];
-    uint8_t limit = ebb ? (menu->field == 5 ? 8 : 5) : 6;
+    uint8_t limit = ebb && menu->field == 5 ? 10 : 6;
     uint8_t length = 0;
     while (length < limit && name[length])
         ++length;
+    if ((pressed & 1) && menu->line == EB_COMMANDS) {
+        if (!menu->column) {
+            suggest(menu);
+            return;
+        }
+        pressed = menu->column == 1 ? 2 : 8;
+    }
     if (pressed & 2) {
         if (length) {
             name[length-1] = 0;
@@ -248,23 +299,39 @@ static void naming_keys(eb_file_menu_t *menu, uint16_t pressed)
             menu->field += ebb && menu->field == 3 ? 2 : 1;
     } else {
         /* $C4:44EB on insertion, $C1:E754 on keyboard redraw. */
-        if ((pressed & 1) && length < limit) {
-            name[length] = (uint8_t)(eb_name_keys[menu->line][menu->column] + 0x30);
-            eb_party_draws(&menu->party, 1);
+        if ((pressed & 1) && menu->line == 4 && menu->column < 2) {
+            menu->lower = menu->column;
+        } else if ((pressed & 1) && length < limit) {
+            uint8_t c = eb_name_key(menu->line, menu->column, menu->lower);
+            uint16_t width = 0;
+            if (ebb && menu->widths) {
+                for (uint8_t i = 0; i < length; ++i)
+                    width += menu->widths[name[i]-0x50]+1;
+                width += menu->widths[c-32]+1;
+            }
+            if (width <= (limit == 10 ? 56 : 40)) {
+                name[length] = c + 0x30;
+                eb_party_draws(&menu->party, 1);
+            }
         }
         if (pressed & (1|8|16|32|64|128))
             eb_party_draws(&menu->party, 1);
+        uint8_t count = eb_key_counts[menu->line];
         if (pressed & 16)
-            menu->column = menu->column+1 == EB_KEY_COLUMNS ? 0 : menu->column+1;
+            menu->column = menu->column+1 == count ? 0 : menu->column+1;
         if (pressed & 32)
-            menu->column = menu->column ? menu->column-1 : EB_KEY_COLUMNS-1;
+            menu->column = menu->column ? menu->column-1 : count-1;
         if (pressed & 64)
             menu->line = menu->line ? menu->line-1 : EB_KEY_ROWS-1;
         if (pressed & 128)
             menu->line = menu->line+1 == EB_KEY_ROWS ? 0 : menu->line+1;
+        if (menu->column >= eb_key_counts[menu->line])
+            menu->column = eb_key_counts[menu->line]-1;
         return;
     }
     menu->line = menu->column = 0;
+    menu->lower = 0;
+    menu->suggestion = 255;
     /* Three window updates, editor setup and the initial keyboard draw. */
     if (menu->screen == EB_NAMING)
         eb_party_draws(&menu->party, 5);

@@ -8,21 +8,6 @@ BUILD = ROOT / "build/native"
 MENU_CART = BUILD / "The EarthBound Collection - File Menu.gba"
 
 
-def font_header():
-    from PIL import Image, ImageDraw, ImageFont
-
-    font = ImageFont.truetype("DejaVuSansMono-Bold.ttf", 8)
-    words = []
-    for code in range(32, 127):
-        tile = Image.new("1", (8, 8))
-        ImageDraw.Draw(tile).text((1, -1), chr(code), fill=1, font=font)
-        for y in range(8):
-            for x in (0, 4):
-                words.append(sum(bool(tile.getpixel((x+i, y))) << (4*i) for i in range(4)))
-    (BUILD / "eb_probe_font.h").write_text(
-        "static const uint16_t eb_font[] = {" + ",".join(map(str, words)) + "};\n")
-
-
 def growth_data(image):
     # $D5:EA5B + 3*7, $C3:F2B1, $D5:8F49 + 3*$190 + 4*(level+1).
     level = int.from_bytes(image[0x15f637:0x15f639], "little")
@@ -72,7 +57,8 @@ def package(elf, engine):
 def link(cart=False):
     if not (BUILD / "assets.bin").is_file():
         raise FileNotFoundError("local opening assets required")
-    font_header()
+    from tools.port.menu_art import menu_header
+    menu_header(BUILD / "eb_menu_art.h")
     name = "menu-cart" if cart else "menu-probe"
     elf, binary = BUILD / (name+".elf"), BUILD / (name+".bin")
     if cart:

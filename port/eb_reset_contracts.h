@@ -110,6 +110,9 @@ static const snes_flag_contract_t eb_name_page = {0xc1ec04, 16, 16, 0x7e, 0xc1};
 // SRC: $C1:E57F | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 static const snes_flag_contract_t eb_name_edit = {0xc1e57f, 16, 16, 0x7e, 0xc1};
 
+// SRC: $C1:E4BE | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_name_suggestion = {0xc1e4be, 16, 16, 0x7e, 0xc1};
+
 // SRC: $C1:FAC0 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 static const snes_flag_contract_t eb_name_review = {0xc1fac0, 16, 16, 0x7e, 0xc1};
 

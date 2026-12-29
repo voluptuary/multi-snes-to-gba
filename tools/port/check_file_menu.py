@@ -260,6 +260,12 @@ def replay_new_game(lib, game, image, presses, expected, speed):
     if (lib.eb_save_startup(cart, choice, prefix, scratch) == 8
             or lib.eb_menu_open(menu, cart, choice, prefix)):
         raise ValueError("native menu startup failed")
+    from tools.port.menu_art import suggestions
+    defaults = bytes(suggestions(game, image))
+    p = int.from_bytes(image[0x3f054:0x3f058], "little") & 0x3fffff
+    widths = image[p:p+96]
+    lib.eb_menu_name_data.restype = None
+    lib.eb_menu_name_data(menu, defaults, widths)
 
     def tap(key, result=0):
         if lib.eb_menu_keys(menu, key) != result or lib.eb_menu_keys(menu, 0):
@@ -274,6 +280,9 @@ def replay_new_game(lib, game, image, presses, expected, speed):
         tap(1)
     saved = bytes(cart)
     for _ in range(7 if choice else 5):
+        if not presses:
+            tap(64)
+            tap(1)
         for _ in range(presses):
             tap(1)
         tap(8)
@@ -347,7 +356,7 @@ def trace_intro(emu, game, lib, selected_speed):
 
 
 def check_names(game, image, presses, speed=2):
-    """First A wakes the editor; subsequent A presses enter letters."""
+    """First A wakes the editor; zero manual presses uses Don't Care."""
     ebb = game == "ebbr"
     party = 0xb680 if ebb else 0xb630
     fields = [(i, party+7*i, 6, 5 if ebb else 6) for i in range(4)]
@@ -446,11 +455,16 @@ def check_names(game, image, presses, speed=2):
             if hit.pc == page:
                 args = (width, dest, index)
                 keys.update({emu.frame+140+i*30: "a" for i in range(presses+1)})
+                if not presses:
+                    keys.update({emu.frame+240: "up", emu.frame+300: "a"})
                 keys[emu.frame+520] = "start"
             elif hit.pc == edit:
                 args = (0x1a, width, dest)
             else:
                 name = (b"q"*min(presses, length)).ljust(width, b"\0")
+                if not presses:
+                    from tools.port.menu_art import suggestions
+                    name = bytes(suggestions(game, image)[index*70:index*70+width])
                 if r["a"] or emu.read(0x7e0000+dest, width) != name:
                     raise ValueError(f"{game}: unexpected name {index}")
                 fields.pop(0)
@@ -468,5 +482,6 @@ if __name__ == "__main__":
         check_setup(game, image, False)
         check_setup(game, image, True)
         check_names(game, image, 11)
+        check_names(game, image, 0)
         for speed in (1, 2, 3):
             check_names(game, image, 1, speed)

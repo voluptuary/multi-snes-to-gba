@@ -4,10 +4,10 @@ import subprocess
 import sys
 
 from tools.port.menu_probe import BUILD, ROOT
+from tools.port.menu_art import verified_images, suggestions
 
 ENGINE = 0x08c00000
 SAVE = 0x0e000000
-MAP = 0x06008000
 
 
 def run(retained=None):
@@ -42,10 +42,26 @@ def run(retained=None):
         advance(key, 3)
         advance(0, 5)
 
+    images = list(verified_images())
+
     def label(x, y, text):
-        raw = read(MAP + 2*(32*y+x), 2*len(text))
-        if raw != b"".join((ord(c)-32).to_bytes(2, "little") for c in text):
-            raise ValueError(f"expected {text!r} at {x},{y}; got {raw.hex()}")
+        # Decode the source glyphs independently of the packed native font.
+        mode = gba.gba_read(0x04000000)
+        if mode & 0x487 != 0x404:
+            raise ValueError("file menu not visible")
+        page = 0x0600a000 if mode & 16 else 0x06000000
+        raw = read(page+y*240, 16*240)
+        palette = read(0x05000000, 512)
+        for c in text:
+            i = ord(c)-32
+            width = image[widths+i]+1
+            for j, bits in enumerate(image[font+i*32:font+i*32+16]):
+                for dx in range(width):
+                    p = raw[j*240+x+dx]*2
+                    ink = int.from_bytes(palette[p:p+2], "little") in (31710, 24542)
+                    if ink != bool(~bits & (128 >> dx)):
+                        raise ValueError(f"{game}: expected {text!r}, {c!r} at {x},{y} pixel {dx},{j}")
+            x += width
 
     if read(ENGINE, len(probe)) != probe:
         raise ValueError("memory overlay differs from link")
@@ -78,6 +94,9 @@ def run(retained=None):
         if game not in (0, 1) or game in seen:
             raise ValueError("wrong launcher choice")
         seen.add(game)
+        title, image = images[game]
+        widths, font = [int.from_bytes(image[p:p+4], "little") & 0x3fffff
+                        for p in (0x3f054, 0x3f058)]
         stride = (0x550, 0x500)[game]
         blank = prefix.ljust(stride, b"\0")
         start = game*8192
@@ -97,34 +116,33 @@ def run(retained=None):
         gba.gba_write(0x02034020, 0x45424d50)
         advance(8, 4)
         advance(0, 60)
-        label(2, 1, "GIYGAS STRIKES BACK" if game else "EARTHBOUND BEGINNINGS")
-        label(7, 10, "EMPTY")
+        label(28, 41, "Start New Game")
         if retained is not None:
-            label(7, 6, "EMPTY")
-            label(7, 8, "SAVED")
+            label(28, 11, "Start New Game")
+            label(80, 26, "Level:")
             if read(SAVE, 32768) != fixture:
                 raise ValueError("retained records changed on restart")
             press(2)
             print(f"choice {game}: fresh mGBA process retained all three rows")
             continue
-        label(7, 6, "SAVED")
-        label(7, 8, "EMPTY")
+        label(80, 11, "Level:")
+        label(28, 26, "Start New Game")
         press(1)
         press(16)
-        label(2, 15, "COPY")
+        label(96, 65, "Copy")
         press(1)
         press(1)
         fixture[start+2*stride:start+4*stride] = fixture[start:start+2*stride]
-        label(7, 8, "SAVED")
+        label(80, 26, "Level:")
         if read(SAVE, 32768) != fixture:
             raise ValueError("unexpected changes after Copy")
         for key in (1, 16, 16, 1):
             press(key)
-        label(2, 13, "DELETE THIS FILE?")
+        label(44, 92, "Are you sure you want to delete?")
         press(128)
         press(1)
         fixture[start:start+2*stride] = blank*2
-        label(7, 6, "EMPTY")
+        label(28, 11, "Start New Game")
         if read(SAVE, 32768) != fixture:
             raise ValueError("unexpected changes after Delete")
 
@@ -142,74 +160,85 @@ def run(retained=None):
                 raise ValueError(f"wrong settings or unrelated write: {game}/{slot}")
 
         press(1)
-        label(2, 5, "TEXT SPEED")
-        label(2, 9, ">")
+        label(16, 84, "Please select text speed.")
+        label(24, 114, "Medium")
         press(1)
         settings(0, 2, 0, 0)
-        label(2, 5, "SOUND")
+        label(66, 97, "Please select sound setting.")
         press(1)
         settings(0, 2, 1, 0)
-        label(2, 5, "WINDOW STYLE")
-        label(4, 11, "STRAWBERRY" if game else "TUNA")
+        label(128, 105, "Strawberry flavor" if game else "Tuna flavor")
         press(2)
         settings(0, 2, 1, 1)
         for key in (2, 2):
             press(key)
-        label(2, 13, "SELECT FILE")
+        label(28, 11, "Start New Game")
         for key in (1, 64, 64, 1, 64, 1, 64, 1):
             press(key)
         settings(0, 3, 2, 5)
-        label(2, 5, "HERO")
-        for key in (8, 16, 128, 128, 1):
+        label(16, 135, "Don't Care")
+        press(8)
+        page = 0x0600a000 if gba.gba_read(0x04000000) & 16 else 0x06000000
+        before = read(page, 38400)
+        advance(64, 2)
+        after = read(page, 38400)
+        changed = {i for i, (a, b) in enumerate(zip(before, after)) if a != b}
+        arrows = {(y+3+j)*240+10+i for y in (49, 135)
+                  for i in range(4) for j in range(i, 8-i)}
+        if changed != arrows:
+            raise ValueError("keyboard Up failed to update only the two cursors")
+        advance(0, 2)
+        for key in (64, 16, 1, 128, 128, 1):
             press(key)
-        label(2, 7, "b")
+        label(40, 13, "b")
         press(2)
-        fields = ["HERO", "GIRL", "FRIEND", "OTHER FRIEND"]
-        fields += ["PET", "FAVORITE FOOD", "FAVORITE THING"] if game else ["FAVORITE FOOD"]
-        lengths = []
-        for field in fields:
-            label(2, 5, field)
-            length = 6 if game else (8 if field == "FAVORITE FOOD" else 5)
-            lengths.append(length)
-            for _ in range(length+1):
+        press(32)
+        defaults = suggestions(title, image)
+        names = []
+        for field in (range(7) if game else (0, 1, 2, 3, 5)):
+            press(64)
+            for choice in range(8):
                 press(1)
-            label(2, 7, "b"*length+" ")
+                p = field*70+(choice % 7)*10
+                value = "".join(chr(c-48) for c in defaults[p:p+10] if c)
+                label(40, 13, value)
+            names.append(value)
             press(8)
-            if field != fields[-1]:
-                for key in (16, 128, 128):
-                    press(key)
-        label(2, 16, "NAMES NOT SAVED")
+        label(32, 134, "Are you sure?")
         press(1)
-        label(2, 15, "GAMEPLAY NOT PORTED")
-        label(2, 7, "b"*lengths[0])
-        label(16, 7, "30")
-        label(20, 7, "10")
-        label(21, 11, "0")
-        label(12, 13, "3")
-        label(26, 13, "42")
+        label(21, 128, "Gameplay not ported.")
+        label(24, 36, names[0])
+        label(130, 36, "30")
+        label(158, 36, "10")
+        label(164, 74, "0")
+        label(106, 93, "3")
+        label(200, 93, "42")
         press(2)
-        label(2, 14, "A CONFIRM")
-        for i, length in enumerate(lengths):
-            label(19, 5+i, "b"*length+" ")
+        for i, value in enumerate(names[:4]):
+            label(49, 12+29*i, value)
+        label(148, 56 if game else 27, names[5 if game else 4])
+        if game:
+            label(154, 12, names[4])
+            label(166, 100, names[6])
         if read(SAVE, 32768) != fixture:
             raise ValueError("naming wrote to SRAM before acceptance")
         press(2)
-        for length in reversed(lengths):
-            for _ in range(length+1):
+        for value in reversed(names):
+            for _ in range(len(value)+1):
                 press(2)
-        label(2, 5, "WINDOW STYLE")
+        label(128, 77, "Plain flavor")
         for key in (2, 2, 2):
             press(key)
-        label(7, 6, "EMPTY")
+        label(28, 11, "Start New Game")
         for key in (128, 1, 16, 16, 16, 1):
             press(key)
-        label(2, 5, "TEXT SPEED")
+        label(16, 84, "Please select text speed.")
         press(2)
-        label(2, 15, "CONTINUE")
+        label(48, 65, "Continue")
         for key in (16, 16, 16, 1, 64, 1, 128, 1, 128, 1):
             press(key)
         settings(1, 1, 2, 2)
-        label(2, 13, "SELECT FILE")
+        label(28, 11, "Start New Game")
         press(2)
         print(f"choice {game}: opening, copy, delete, new and occupied setup, exit passed")
     if retained is None:

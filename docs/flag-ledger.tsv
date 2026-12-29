@@ -42,6 +42,7 @@ $EF:088F	eb_save_block	16	16	$7E	$EF	verified
 # eb_slot_settings preserves per-copy clocks, not full live-state writeback.
 $C1:EC04	eb_name_page	16	16	$7E	$C1	verified
 $C1:E57F	eb_name_edit	16	16	$7E	$C1	verified
+$C1:E4BE	eb_name_suggestion	16	16	$7E	$C1	verified
 $C1:FAC0	eb_name_review	16	16	$7E	$C1	verified
 $C1:FD0E	eb_new_member	16	16	$7E	$C1	verified
 $C1:D8D0	eb_member_stats	16	16	$7E	$C1	verified

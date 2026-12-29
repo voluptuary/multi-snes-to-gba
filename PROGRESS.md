@@ -882,3 +882,22 @@ pixel lettering. `make -C port launcher-art-check menu-probe-check`,
 `python3 collection/test_native.py` and `make` passed. Actual mGBA frames
 verified title colors, every selected label pixel, both credits and return.
 Generated preview: `build/native/launcher-preview.png`. No media tracked.
+
+### Native file windows, naming and Don't Care
+
+Replaced the placeholder tile text with Mode 4 pages, using the local
+patches' `$C3:F054` font descriptors and host-captured window corners,
+palettes and static portraits. Compressed vertical spacing and staggered
+setup windows for 240×160. Keyboard moves update two 4×8 cursor regions
+in VBlank. Full redraws still take multiple frames; animation, all cursor
+transitions, complete visual parity and hardware timing remain unverified.
+
+`$C1:E4BE` (16/16, DBR $7E, PBR $C1) cycles seven suggestions per field
+from `$F8:B340` / `$D5:F4CF`. Up then A selects Don't Care. Native RNG
+accounts for each insertion and keyboard redraw. `menu-check` matched
+both source runs through party growth and intro handoff using defaults.
+`menu-probe-check` compared active-page glyphs against patch bytes,
+checked cursor-only updates within two mGBA frames, all suggestions and
+wrap, lowercase, review, cancellation, SRAM isolation and restart.
+`make`, `menu-cart` and `reset-thumb-check` passed. No generated assets
+tracked. Names remain RAM-only; gameplay still stops at party preview.
