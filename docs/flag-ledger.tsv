@@ -51,3 +51,4 @@ $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # Host baseline: contracts passed; menu-probe is outside this check and supplies no new entry-state evidence.
 # Recovery (39a2717): make force-includes flag_contracts.h for baseline.o; port contracts passed.
 # Neither check establishes new // SRC: entry values for M/X/DBR/PBR.
+# dcc99a8 recheck: port contracts passed; no changes to verified entry states.
