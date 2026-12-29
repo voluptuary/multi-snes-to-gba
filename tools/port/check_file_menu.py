@@ -304,11 +304,100 @@ class Intro(Structure):
     _fields_ = [("queue", Queue), ("foreground", c_uint32), ("text_rate", c_uint32),
                 ("x", c_uint16), ("y", c_uint16), ("direction", c_uint16),
                 ("actor_flags", c_uint16), ("text_index", c_uint16),
-                ("text_delay", c_uint16), ("intro_mode", c_uint16), ("flags", c_uint8 * 2)]
+                ("text_delay", c_uint16), ("intro_mode", c_uint16), ("flags", c_uint8 * 59),
+                ("phase", c_uint8), ("caller", c_uint32), ("resume", c_uint32),
+                ("scene_text", c_uint32), ("bg_a", c_uint16), ("bg_b", c_uint16),
+                ("scroll", c_uint16), ("scroll_y", c_uint16)]
 
 
-def trace_intro(emu, game, lib, selected_speed):
-    """From queue reset to the first foreground script, before execution."""
+def trace_foreground(emu, game, image, lib, intro):
+    """Compare scene requests, then supply the load barrier from the SNES."""
+    ebb = game == "ebbr"
+    dispatch, flag = 0xc186b1, 0xc2165e
+    emu.unwatch()
+    for pc in ((dispatch, 0xc1befe, 0xc49d6a, 0xc47370, 0xc49dd6, 0xc49d1e, 0xc49d65)
+               if ebb else (flag, 0xc216ac, 0xc1ff2a, dispatch, 0xc075dd, 0xc07613)):
+        emu.watch(pc)
+
+    def expect(pc, narrow=False):
+        # A step may end at VBlank, including between flag clear and RTS.
+        for _ in range(120):
+            hit = emu.step(0)
+            if not hit:
+                continue
+            r = emu.regs()
+            if (hit.pc != pc or r["db"] != 126 or r["e"] or r["m8"] or r["x8"] != narrow):
+                raise ValueError(f"{game}: expected ${pc:06X}, got {r}")
+            return r
+        raise ValueError(f"{game}: timeout waiting for ${pc:06X}")
+
+    def word(addr, size=2):
+        return int.from_bytes(emu.read(0x7e0000+addr, size), "little")
+
+    def check_state():
+        q = intro.queue
+        if (word(0x5e02), word(0x5e04), word(0x5dc0), word(0x5d9a),
+                emu.read(0x7e9c08, 59)) != (q.read, q.write, q.current, q.pending, bytes(intro.flags)):
+            raise ValueError(f"{game}: queue or flag mismatch in phase {intro.phase}")
+
+    if not lib.eb_intro_start(byref(intro)):
+        raise ValueError("foreground rejected")
+    if ebb:
+        r = expect(dispatch, True)
+        if (image[0x33febe:0x33fec3] != bytes.fromhex("08 d0 fe f3 00")
+                or image[0x33fed0:0x33fed3] != bytes.fromhex("1f 41 02")
+                or word(r["d"]+14, 4) != 0xf3fed0 or expect(0xc1befe)["a"] != 2
+                or expect(0xc49d6a)["a"] != 1
+                or (intro.phase, intro.caller, intro.resume) != (1, 0xf3fec3, 0xf3fed3)):
+            raise ValueError("unexpected scene call")
+        r = expect(0xc47370)
+        if (r["a"], r["x"]) != (intro.bg_a, intro.bg_b):
+            raise ValueError("scene background pair mismatch")
+        r = expect(0xc49dd6)
+        if (word(r["d"]+6, 4) != 0xf8ad64 or image[0x38ad64] != 9
+                or not lib.eb_intro_loaded(byref(intro))):
+            raise ValueError("unexpected scene command")
+        for i in range(128):
+            r = expect(0xc49d1e)
+            if r["a"] != intro.scroll or not lib.eb_intro_scroll(byref(intro)):
+                raise ValueError(f"scroll input mismatch at {i}")
+            r = expect(0xc49d65)
+            if word(r["d"]+14) != (i+1)*64 or word(0x3b) != intro.scroll_y:
+                raise ValueError(f"scroll output mismatch at {i}")
+        r = expect(0xc49dd6)
+        if (word(r["d"]+6, 4), word(r["d"]+4), intro.phase) != (intro.scene_text, intro.scroll, 3):
+            raise ValueError("scene text handoff mismatch")
+    else:
+        r = expect(flag)
+        if (image[0x7de2b:0x7de2f] != bytes.fromhex("05 7f 01 02")
+                or (r["a"], r["x"], intro.phase) != (383, 0, 4)):
+            raise ValueError("foreground clear mismatch")
+        expect(0xc216ac)
+        expect(0xc1ff2a)
+        check_state()
+        r = expect(dispatch)
+        if word(r["d"]+14, 4) != 0xc5ea35 or word(0x5d9a):
+            raise ValueError("unexpected map script")
+        expect(0xc075dd)
+        if not lib.eb_intro_loaded(byref(intro)):
+            raise ValueError("queued event rejected")
+        expect(0xc07613)
+        r = expect(dispatch)
+        if word(r["d"]+14, 4) != intro.queue.scripts[0]:
+            raise ValueError("wrong queued script")
+        for index in (469, 11):
+            r = expect(flag)
+            if (r["a"], r["x"]) != (index, 1):
+                raise ValueError("unexpected queued flag")
+            expect(0xc216ac)
+        if (intro.phase != 5 or intro.resume != 0xc5e711
+                or image[0x5e711:0x5e715] != bytes.fromhex("1f eb ff 06")):
+            raise ValueError("incorrect fade handoff")
+    check_state()
+
+
+def trace_intro(emu, game, lib, selected_speed, image):
+    """From queue reset through the first foreground scene transition."""
     ebb = game == "ebbr"
     intro = Intro()
     if not lib.eb_intro_prepare(byref(intro), int(not ebb), selected_speed):
@@ -346,12 +435,14 @@ def trace_intro(emu, game, lib, selected_speed):
                 raise ValueError(f"{game}: initial event queue mismatch")
             if (word(0x9877), word(0x987b), word(0x987f), word(0x10e4),
                     word(0x9625), word(0x9627, 4), word(0x964b), word(0x4a66),
-                    emu.read(0x7e9c08, 2), word(r["d"]+14, 4)) != (
+                    emu.read(0x7e9c08, 59), word(r["d"]+14, 4)) != (
                     intro.x, intro.y, intro.direction, intro.actor_flags, intro.text_index,
                     intro.text_rate, intro.text_delay, intro.intro_mode, bytes(intro.flags),
                     intro.foreground):
                 raise ValueError(f"{game}: initial script state mismatch")
-            return emu.read(r["d"]+14, 4)
+            foreground = emu.read(r["d"]+14, 4)
+            trace_foreground(emu, game, image, lib, intro)
+            return foreground
     raise ValueError(f"{game}: intro script not reached")
 
 
@@ -447,7 +538,7 @@ def check_names(game, image, presses, speed=2):
                     if (emu.read(base+25, 14) != bytes(member_seed.items)
                             or emu.read(base+69, 2) != member_seed.scale.to_bytes(2, "little")):
                         raise ValueError(f"{game}: member {i} initial state")
-                foreground = trace_intro(emu, game, lib, speed)
+                foreground = trace_intro(emu, game, lib, speed, image)
                 print(f"{game}: speed {speed}, {presses} A/field, {len(levels)} levels, RNG, party and "
                       f"intro ${int.from_bytes(foreground, 'little'):06X} verified")
                 return

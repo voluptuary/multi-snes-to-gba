@@ -118,6 +118,39 @@ def main():
                     or not call("eb_intro_prepare", RAM, choice, speed)
                     or cpu.mem_read(RAM, sizeof(intro)) != bytes(intro)):
                 raise ValueError(f"{game}: Thumb intro mismatch at speed {speed}")
+            # Dirty the flag byte to distinguish clearing bit 6 from a no-op.
+            intro.flags[47] = 255
+            cpu.mem_write(RAM, bytes(intro))
+            if (call("eb_intro_loaded", RAM) or not host.eb_intro_start(byref(intro))
+                    or not call("eb_intro_start", RAM) or call("eb_intro_start", RAM)
+                    or intro.flags[47] != (191 if choice else 255)
+                    or cpu.mem_read(RAM, sizeof(intro)) != bytes(intro)):
+                raise ValueError(f"{game}: Thumb foreground transition mismatch")
+            if choice:
+                # Unsupported branch must not consume the queue. Also exercise
+                # read-index wrap on the verified cold-map branch.
+                intro.flags[2] = 2
+                cpu.mem_write(RAM, bytes(intro))
+                if call("eb_intro_loaded", RAM) or cpu.mem_read(RAM, sizeof(intro)) != bytes(intro):
+                    raise ValueError("alternate map branch consumed event")
+                intro.flags[2] = 0
+                intro.queue.read, intro.queue.write = 3, 0
+                intro.queue.kinds[3], intro.queue.scripts[3] = 8, 0xc5e70b
+                cpu.mem_write(RAM, bytes(intro))
+            if (not host.eb_intro_loaded(byref(intro)) or not call("eb_intro_loaded", RAM)
+                    or call("eb_intro_loaded", RAM) or (choice and intro.queue.read)
+                    or cpu.mem_read(RAM, sizeof(intro)) != bytes(intro)):
+                raise ValueError(f"{game}: Thumb load barrier mismatch")
+            for i in range(0 if choice else 128):
+                if (not host.eb_intro_scroll(byref(intro)) or not call("eb_intro_scroll", RAM)
+                        or cpu.mem_read(RAM, sizeof(intro)) != bytes(intro)):
+                    raise ValueError(f"Thumb scroll mismatch at tick {i}")
+            if call("eb_intro_scroll", RAM) or cpu.mem_read(RAM, sizeof(intro)) != bytes(intro):
+                raise ValueError("scroll escaped scene boundary")
+        print(f"{game}: Thumb foreground and post-load transitions matched at all speeds")
+        # Restore the original pending queue for the independent enqueue test.
+        host.eb_intro_prepare(byref(intro), choice, 3)
+        cpu.mem_write(RAM, bytes(intro))
         call("eb_queue_event", RAM, 0xffff, 123)
         if cpu.mem_read(RAM, sizeof(intro)) != bytes(intro):
             raise ValueError("current event was not suppressed")

@@ -1,7 +1,11 @@
 # Handoff Tasks
 
-**Status:** DONE
-**Target Agent:** flint
+**Status:** IDLE
+**Target Agent:** astra
+
+Foreground trace blocker resolved: the fast-speed flag clear crosses
+VBlank. Native scene and queued-event transitions passed the host and
+Thumb checks. Prior flint assignment below is done.
 
 When Astra delegates self-contained work that is a better fit for a lighter agent (`deepseek`, `flint`, or `iceman`), Astra writes the full instructions below and stops to tell the user which agent to prompt with `Finish your tasks.`.
 

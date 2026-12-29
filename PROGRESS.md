@@ -901,3 +901,27 @@ checked cursor-only updates within two mGBA frames, all suggestions and
 wrap, lowercase, review, cancellation, SRAM isolation and restart.
 `make`, `menu-cart` and `reset-thumb-check` passed. No generated assets
 tracked. Names remain RAM-only; gameplay still stops at party preview.
+
+### Resolved — first foreground script and post-load transitions
+
+The EBGSB speed-1 run crosses VBlank between `$C2:165E` and `$C1:FF2A`.
+The harness now waits for each watchpoint with a bounded frame budget,
+rejects out-of-order hits and checks data against verified HiROM offsets.
+Review confirmation executes the first foreground prefix natively, then
+stops at a load barrier. No ROM execution or interpreter was added.
+
+* EBBR `$F3:FEBE` → `$F3:FED0`: retain both continuations and request
+  `$C4:9D6A` variant 1 backgrounds `$122/$121`. After simulated load,
+  all 128 `$C4:9D1E` scroll updates matched the source through 32 pixels
+  and the next text command at `$F8:AD65`.
+* EBGSB `$C7:DE2B`: clear flag 383 and return. After simulated cold-map
+  load, `$C0:75DD` consumes kind 8, `$C5:E70B` sets flags 469 and 11,
+  stopping at `$C5:E711` before the party fade. Flag 18 alternate path
+  is deliberately rejected without consuming the event.
+
+`make` and `make -C port menu-check reset-thumb-check menu-cart
+menu-probe-check` passed. All three speeds, manual and default naming,
+Thumb read-index wrap, adjacent flag bits, duplicate transition rejection
+and mGBA SRAM restarts covered. Scene loading, display, elapsed frame
+timing, text, party fade and playable world are not implemented; the
+development cartridge still shows the party preview at the barrier.

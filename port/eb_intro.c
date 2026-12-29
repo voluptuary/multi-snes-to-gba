@@ -43,7 +43,11 @@ uint32_t eb_intro_prepare(eb_intro_t *intro, uint32_t game, uint32_t speed)
     intro->actor_flags = 0x00c0 | 0xc000;
     eb_queue_event(q, 8, ebb ? 0xf3ffa6 : 0xc5e70b);
     intro->foreground = ebb ? 0xf3febe : 0xc7de2b;
-    intro->flags[0] = intro->flags[1] = 0;
+    for (uint16_t i = 0; i < sizeof(intro->flags); ++i)
+        intro->flags[i] = 0;
+    intro->phase = EB_INTRO_READY;
+    intro->caller = intro->resume = intro->scene_text = 0;
+    intro->bg_a = intro->bg_b = intro->scroll = intro->scroll_y = 0;
     intro->intro_mode = 0;
     intro->text_rate = intro->text_index = intro->text_delay = 0;
     if (ebb)
@@ -59,5 +63,86 @@ uint32_t eb_intro_prepare(eb_intro_t *intro, uint32_t game, uint32_t speed)
     intro->text_index = (uint16_t)(speed-1);
     intro->text_rate = 0x12000u - intro->text_index * 0x800u;
     intro->text_delay = speed == 3 ? 0 : 30*speed;
+    return 1;
+}
+
+// SRC: $C1:86B1 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+uint32_t eb_intro_start(eb_intro_t *intro)
+{
+    if (!intro || intro->phase != EB_INTRO_READY)
+        return 0;
+    /* Specialize the foreground script paths. $C1:86B1 REP #$31 widens
+     * both registers (nested EBBR call enters with X=8, outer X=16). */
+    if (intro->foreground == 0xf3febe) {
+        // SRC: $C1:86B1 | ENTRY M=16 X=8 | DBR=$7E PBR=$C1
+        // SRC: $C4:9D6A | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
+        /* 08 calls $F3:FED0; 1F 41 02 takes the event-2 equality branch
+         * at $C1:BEFE. $C4:9D6A A=1 selects the nonzero background pair.
+         * Preserve continuations after the call and the scene command. */
+        intro->caller = 0xf3fec3;
+        intro->resume = 0xf3fed3;
+        intro->bg_a = 0x122;
+        intro->bg_b = 0x121;
+        intro->phase = EB_INTRO_SCENE_LOAD;
+        return 1;
+    }
+    if (intro->foreground != 0xc7de2b)
+        return 0;
+    // SRC: $C2:165E | ENTRY M=16 X=16 | DBR=$7E PBR=$C2
+    /* 05 7F 01: X=0 selects EOR/AND, SEP restricts STA to a byte.
+     * 02 returns to $C1:FF2A without consuming the queued event. */
+    intro->flags[(383-1)/8] &= (uint8_t)~(1u << ((383-1)%8));
+    intro->phase = EB_INTRO_WORLD_LOAD;
+    return 1;
+}
+
+uint32_t eb_intro_loaded(eb_intro_t *intro)
+{
+    if (!intro)
+        return 0;
+    if (intro->phase == EB_INTRO_SCENE_LOAD) {
+        /* $C4:9DC9..9DF3: variant 1, command 09 starts a 32px scroll. */
+        intro->scene_text = 0xf8ad65;
+        intro->phase = EB_INTRO_SCROLL;
+        return 1;
+    }
+
+    // SRC: $C0:75DD | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+    /* EBGSB cold map only. $C5:EA35 tests flag 18; do not skip its
+     * alternate branch on a populated map. $C0:75DD consumes one kind
+     * 8 event. INC/AND wrap the read index, not the write index. */
+    eb_event_queue_t *q = &intro->queue;
+    uint16_t slot = q->read;
+    if (intro->phase != EB_INTRO_WORLD_LOAD || (intro->flags[2] & 2) ||
+        slot >= 4 || slot == q->write || q->kinds[slot] != 8 ||
+        q->scripts[slot] != 0xc5e70b)
+        return 0;
+    q->pending = 0;
+    q->current = q->kinds[slot];
+    q->read = (slot+1) & 3;
+    /* $C5:E70B: 04 D5 01, 04 0B 00. Stop before 1F EB FF 06. */
+    intro->flags[(469-1)/8] |= 1u << ((469-1)%8);
+    intro->flags[1] |= 4;
+    intro->resume = q->scripts[slot]+6;
+    intro->phase = EB_INTRO_FADE;
+    return 1;
+}
+
+// SRC: $C4:9D1E | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
+uint32_t eb_intro_scroll(eb_intro_t *intro)
+{
+    if (!intro || intro->phase != EB_INTRO_SCROLL)
+        return 0;
+    /* $C4:9D1E..9D69: CLC/ADC #$40 in 8.8 fixed point. CMP high
+     * bytes sets Z until a pixel boundary. $C4:9E16 uses unsigned
+     * CPX/BCC. No signed overflow or carry escapes the 32px segment. */
+    uint16_t old = intro->scroll;
+    intro->scroll += 0x40;
+    if ((old ^ intro->scroll) & 0xff00)
+        ++intro->scroll_y;
+    if (intro->scroll >= 0x2000) {
+        intro->scroll -= 0x2000;
+        intro->phase = EB_INTRO_TEXT;
+    }
     return 1;
 }

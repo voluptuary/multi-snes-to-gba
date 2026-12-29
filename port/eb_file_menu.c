@@ -233,7 +233,8 @@ const eb_party_t *eb_menu_confirm(eb_file_menu_t *menu, const uint8_t seed[80],
     /* Close, review selection and acceptance ($C1:FCE1). */
     eb_party_draws(&menu->party, 3);
     if (!eb_party_init(&menu->party, &menu->seed, growth, menu->game) ||
-        !eb_intro_prepare(&menu->intro, menu->game, menu->settings[0])) {
+        !eb_intro_prepare(&menu->intro, menu->game, menu->settings[0]) ||
+        !eb_intro_start(&menu->intro)) {
         menu->party.random = menu->review_random;
         menu->party.auxiliary = menu->review_auxiliary;
         return 0;

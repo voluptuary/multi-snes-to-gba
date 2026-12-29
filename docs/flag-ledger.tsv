@@ -63,6 +63,12 @@ $C0:64E3	eb_event_enqueue	16	16	$7E	$C0	verified
 # EBGSB only before first foreground script.
 $C2:165E	eb_intro_flag	16	16	$7E	$C2	verified
 $C1:FEC9	eb_intro_speed	16	16	$7E	$C1	verified
+# New-game foreground only; nested EBBR $F3:FED0 enters with X=8.
+$C1:86B1	eb_intro_foreground	16	16	$7E	$C1	verified
+$C1:86B1	eb_intro_nested_ebbr	16	8	$7E	$C1	verified
+$C4:9D6A	eb_intro_scene_ebbr	16	16	$7E	$C4	verified
+$C4:9D1E	eb_intro_scroll_ebbr	16	16	$7E	$C4	verified
+$C0:75DD	eb_intro_dequeue_ebgsb	16	16	$7E	$C0	verified
 # eb_menu_choose consumes option IDs; eb_menu_keys is a native GBA adapter, not a lifted SNES scanner.
 # Thumb restart regression: copy 3 to 2, erase 3, verify occupied/occupied/blank for both titles.
 # eb_load_slot covers $EF:0A68 staged copies ($1D9/$2BA/$9D or $4D) and pointer copy; eb_file_row projects only occupancy, name and row parameter, not the whole menu.
