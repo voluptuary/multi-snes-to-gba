@@ -48,6 +48,9 @@ uint32_t eb_menu_begin_setup(eb_file_menu_t *menu, eb_slot_image_t *scratch)
         record[EB_WINDOW_OFFSET] > 5)
         return EB_MENU_ERROR;
     menu->scratch = scratch;
+    for (uint16_t i = 0; i < 7; ++i)
+        for (uint16_t j = 0; j < 10; ++j)
+            menu->names[i][j] = 0;
     menu->settings[0] = record[EB_SPEED_OFFSET];
     menu->settings[1] = record[EB_SOUND_OFFSET];
     menu->settings[2] = record[EB_WINDOW_OFFSET];
@@ -87,6 +90,7 @@ static uint32_t setup_choose(eb_file_menu_t *menu, uint32_t option)
         if (menu->rows[menu->selected].occupied)
             return refresh(menu);
         menu->screen = EB_NAMING;
+        menu->field = menu->line = menu->column = 0;
     } else {
         setup_page(menu, option ? menu->screen + 1 : menu->screen - 1);
     }
@@ -105,10 +109,6 @@ uint32_t eb_menu_choose(eb_file_menu_t *menu, uint32_t option)
     case EB_SOUND:
     case EB_WINDOW:
         return setup_choose(menu, option);
-    case EB_NAMING:
-        if (!option)
-            setup_page(menu, EB_WINDOW);
-        return EB_MENU_STAY;
     case EB_FILES:
         if (!option || option > EB_SAVE_SLOTS)
             return EB_MENU_ERROR;
@@ -167,9 +167,63 @@ static uint8_t options(const eb_file_menu_t *menu)
     case EB_SPEED: return 0x0e;
     case EB_SOUND: return 0x06;
     case EB_WINDOW: return 0x3e;
-    case EB_NAMING: return 1;
     default: return 0;
     }
+}
+
+const char eb_name_keys[EB_KEY_ROWS][EB_KEY_COLUMNS+1] = {
+    "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz"
+};
+
+// SRC: $C1:EC04 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+// SRC: $C1:E57F | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static void naming_keys(eb_file_menu_t *menu, uint16_t pressed)
+{
+    /* Native alphabet grid. Project traced A-fill limits and padded byte
+     * stores. Z rejects empty Start; unsigned bounds replace CPX/BCC.
+     * N/V do not escape the editor. */
+    const uint8_t ebb = menu->game == EB_GAME_EBBR;
+    const uint8_t last = ebb ? 5 : 6;
+    if (menu->screen == EB_REVIEW) {
+        if (pressed & 2) {
+            menu->screen = EB_NAMING;
+            menu->field = last;
+        }
+        return;
+    }
+    uint8_t *name = menu->names[menu->field];
+    uint8_t limit = ebb ? (menu->field == 5 ? 8 : 5) : 6;
+    uint8_t length = 0;
+    while (length < limit && name[length])
+        ++length;
+    if (pressed & 2) {
+        if (length) {
+            name[length-1] = 0;
+            return;
+        }
+        if (!menu->field)
+            setup_page(menu, EB_WINDOW);
+        else
+            menu->field -= ebb && menu->field == 5 ? 2 : 1;
+    } else if ((pressed & 8) && length) {
+        if (menu->field == last)
+            menu->screen = EB_REVIEW;
+        else
+            menu->field += ebb && menu->field == 3 ? 2 : 1;
+    } else {
+        if ((pressed & 1) && length < limit)
+            name[length] = (uint8_t)(eb_name_keys[menu->line][menu->column] + 0x30);
+        if (pressed & 16)
+            menu->column = menu->column+1 == EB_KEY_COLUMNS ? 0 : menu->column+1;
+        if (pressed & 32)
+            menu->column = menu->column ? menu->column-1 : EB_KEY_COLUMNS-1;
+        if (pressed & 64)
+            menu->line = menu->line ? menu->line-1 : EB_KEY_ROWS-1;
+        if (pressed & 128)
+            menu->line = menu->line+1 == EB_KEY_ROWS ? 0 : menu->line+1;
+        return;
+    }
+    menu->line = menu->column = 0;
 }
 
 /* Native GBA key adapter, not a lifted SNES input scanner.
@@ -177,10 +231,16 @@ static uint8_t options(const eb_file_menu_t *menu)
 uint32_t eb_menu_keys(eb_file_menu_t *menu, uint16_t keys)
 {
     enum { A = 1, B = 2, RIGHT = 16, LEFT = 32, UP = 64, DOWN = 128 };
-    if (!menu || !options(menu))
+    if (!menu)
         return EB_MENU_ERROR;
     const uint16_t pressed = keys & ~menu->held;
     menu->held = keys;
+    if (menu->screen == EB_NAMING || menu->screen == EB_REVIEW) {
+        naming_keys(menu, pressed);
+        return EB_MENU_STAY;
+    }
+    if (!options(menu))
+        return EB_MENU_ERROR;
     if (pressed & (A | B)) {
         if ((pressed & B) && menu->screen == EB_FILES)
             return EB_MENU_STAY;

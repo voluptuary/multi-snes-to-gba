@@ -16,6 +16,39 @@ static void text(uint16_t x, uint16_t y, const char *s)
         map[y * 32 + x++] = (uint16_t)(*s++ - ' ');
 }
 
+static void name_text(uint16_t x, uint16_t y, const uint8_t *name)
+{
+    for (uint16_t i = 0; i < 10 && name[i]; ++i)
+        map[32*y+x+i] = name[i] - 0x30 - ' ';
+}
+
+static void draw_names(const eb_file_menu_t *m)
+{
+    static const char *const labels[] = {
+        "HERO", "GIRL", "FRIEND", "OTHER FRIEND", "PET", "FAVORITE FOOD", "FAVORITE THING"
+    };
+    if (m->screen == EB_REVIEW) {
+        uint16_t y = 5;
+        for (uint16_t i = 0; i < 7; ++i) {
+            if (!m->names[i][0])
+                continue;
+            text(2, y, labels[i]);
+            name_text(19, y++, m->names[i]);
+        }
+        text(2, 14, "GAMEPLAY NOT PORTED");
+        text(2, 16, "NAMES NOT SAVED");
+        text(2, 18, "B EDIT");
+        return;
+    }
+    text(2, 5, labels[m->field]);
+    name_text(2, 7, m->names[m->field]);
+    for (uint16_t y = 0; y < EB_KEY_ROWS; ++y)
+        for (uint16_t x = 0; x < EB_KEY_COLUMNS; ++x)
+            map[32*(9+2*y)+3+2*x] = eb_name_keys[y][x] - ' ';
+    text(2+2*m->column, 9+2*m->line, ">");
+    text(2, 18, "A ADD  B BACK  START NEXT");
+}
+
 static void draw(const eb_file_menu_t *m, uint32_t result)
 {
     for (uint16_t i = 0; i < 32 * 20; ++i)
@@ -33,9 +66,8 @@ static void draw(const eb_file_menu_t *m, uint32_t result)
             {"PLAIN", "SPEARMINT", "TUNA", "MAYO", "GRAPE"},
             {"PLAIN", "MINT", "STRAWBERRY", "BANANA", "PEANUT"}
         };
-        if (m->screen == EB_NAMING) {
-            text(2, 8, "NAMING NOT PORTED");
-            text(2, 18, "B BACK");
+        if (m->screen == EB_NAMING || m->screen == EB_REVIEW) {
+            draw_names(m);
             return;
         }
         const char *const *items = m->screen == EB_SPEED ? speed :

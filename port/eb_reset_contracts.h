@@ -104,4 +104,13 @@ static const snes_flag_contract_t eb_save_pair = {0xef0a4d, 16, 16, 0x7e, 0xef};
 // SRC: $EF:088F | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
 static const snes_flag_contract_t eb_save_block = {0xef088f, 16, 16, 0x7e, 0xef};
 
+// SRC: $C1:EC04 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_name_page = {0xc1ec04, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:E57F | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_name_edit = {0xc1e57f, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:FAC0 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_name_review = {0xc1fac0, 16, 16, 0x7e, 0xc1};
+
 #endif

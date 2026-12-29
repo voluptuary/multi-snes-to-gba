@@ -153,8 +153,36 @@ def run(retained=None):
         for key in (1, 64, 64, 1, 64, 1, 64, 1):
             press(key)
         settings(0, 3, 2, 5)
-        label(2, 8, "NAMING NOT PORTED")
-        for key in (2, 2, 2, 2):
+        label(2, 5, "HERO")
+        for key in (8, 16, 128, 128, 1):
+            press(key)
+        label(2, 7, "b")
+        press(2)
+        fields = ["HERO", "GIRL", "FRIEND", "OTHER FRIEND"]
+        fields += ["PET", "FAVORITE FOOD", "FAVORITE THING"] if game else ["FAVORITE FOOD"]
+        lengths = []
+        for field in fields:
+            label(2, 5, field)
+            length = 6 if game else (8 if field == "FAVORITE FOOD" else 5)
+            lengths.append(length)
+            for _ in range(length+1):
+                press(1)
+            label(2, 7, "b"*length+" ")
+            press(8)
+            if field != fields[-1]:
+                for key in (16, 128, 128):
+                    press(key)
+        label(2, 16, "NAMES NOT SAVED")
+        for i, length in enumerate(lengths):
+            label(19, 5+i, "b"*length+" ")
+        if read(SAVE, 32768) != fixture:
+            raise ValueError("naming wrote to SRAM before acceptance")
+        press(2)
+        for length in reversed(lengths):
+            for _ in range(length+1):
+                press(2)
+        label(2, 5, "WINDOW STYLE")
+        for key in (2, 2, 2):
             press(key)
         label(7, 6, "EMPTY")
         for key in (128, 1, 16, 16, 16, 1):

@@ -207,8 +207,52 @@ def check_setup(game, image, changed):
         emu.close()
 
 
+def check_names(game):
+    """Exercise each field to saturation before accepting with Start."""
+    ebb = game == "ebbr"
+    party = 0xb680 if ebb else 0xb630
+    fields = [(i, party+7*i, 6, 5 if ebb else 6) for i in range(4)]
+    fields += ([(5, 0x981f, 10, 8)] if ebb else
+               [(4, 0x9819, 6, 6), (5, 0x981f, 6, 6), (6, 0x9829, 6, 6)])
+    emu = Emulator(str(ROOT / "build/collection" / game / "rebuilt.sfc"), render=False)
+    try:
+        keys = {900: "a", 970: "a", 1040: "a", 1110: "a"}
+        page, edit, result, review = 0xc1ec04, 0xc1e57f, 0xc1ec80, 0xc1fac0
+        for pc in (page, edit, result, review):
+            emu.watch(pc)
+        expected = [page, edit, result]*len(fields) + [review]
+        for _ in range(6000):
+            hit = emu.step("start" if emu.frame < 790 and emu.frame % 30 < 4 else keys.get(emu.frame, 0))
+            if not hit:
+                continue
+            r = emu.regs()
+            if (r["pbpc"] != expected.pop(0) or r["db"] != 0x7e or r["m8"] or r["x8"] or r["e"]):
+                raise ValueError(f"{game}: unexpected naming entry {r}")
+            if hit.pc == review:
+                print(f"{game}: naming order, widths and saturated A fields verified")
+                return
+            index, dest, width, length = fields[0]
+            if hit.pc == page:
+                args = (width, dest, index)
+                keys.update({emu.frame+140+i*30: "a" for i in range(12)})
+                keys[emu.frame+520] = "start"
+            elif hit.pc == edit:
+                args = (0x1a, width, dest)
+            else:
+                if r["a"] or emu.read(0x7e0000+dest, width) != (b"q"*length).ljust(width, b"\0"):
+                    raise ValueError(f"{game}: unexpected name {index}")
+                fields.pop(0)
+                continue
+            if (r["a"], r["x"], r["y"]) != args:
+                raise ValueError(f"{game}: wrong naming parameters {r}")
+        raise ValueError(f"{game}: naming trace incomplete")
+    finally:
+        emu.close()
+
+
 if __name__ == "__main__":
     for game, image in verified_images():
         check(game, image)
         check_setup(game, image, False)
         check_setup(game, image, True)
+        check_names(game)

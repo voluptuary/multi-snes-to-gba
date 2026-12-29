@@ -793,3 +793,18 @@ No sound or window rendering effect claimed.
 `make`, `menu-check`, `reset-thumb-check`, `menu-cart`, `menu-probe-check`
 passed. mGBA checked both choices, backtracking, wrap, per-step integrity,
 full SRAM isolation and fresh-process retained bytes. No hardware test.
+
+### Native naming through RAM-only review
+
+`menu-check` traced `$C1:EC04`, `$C1:E57F` and `$C1:FAC0` (16/16,
+`$7E/$C1`) on both patches. Repeated A then Start produced `$71` bytes:
+EBBR fields 0..3 at `$B680+7*i` held five in six bytes, then field 5
+at `$981F` held eight in ten. EBGSB used all six bytes at `$B630+7*i`,
+`$9819`, `$981F`, `$9829`. Native alphabet grid uses those observed
+limits, not a complete lift of keyboard layout, width rules, suggestions
+or EBBR name restrictions. Review deliberately leaves names in RAM.
+
+`menu-probe-check` exercised mixed-case navigation, empty Start, limits,
+review, backtracking and no premature SRAM writes for both games.
+`make`, Thumb contract syntax, `reset-thumb-check` and `menu-cart` passed.
+Next boundary: confirm review and trace game-state initialization.
