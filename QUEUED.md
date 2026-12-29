@@ -36,7 +36,7 @@ output paths. Do not start another worker yourself.
 
 ## deepseek
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Make the verified event-flag write reusable for upcoming bedroom
 events, and guard its current callers with ROM-free tests.
@@ -71,7 +71,9 @@ Run `make && make -C port menu-check reset-thumb-check menu-probe-check`.
 Acceptance: all green, no ABI size change, unchanged scene comparisons
 and no premature save. Report which source behavior the tests establish.
 
-**Result:** —
+**Result:** Extracted `eb_intro_set_flag` in `port/eb_intro.c`/`.h` with the exact `$C2:165E` M=16 X=16 DBR=$7E PBR=$C2 SRC contract: one-based ID maps to byte `(id-1)>>3` and `$C4:562F` mask `(id-1)&7`; the full 16-bit value selects clear (`0`) versus set (any nonzero, including `$0100`); one byte is written and success is 1 even when it becomes zero. Native guard returns 0 for null or IDs outside 1..472. Replaced only the prepare flag 11, start flag 383, and loaded flags 469/11 writes; cold zeroing, flag-18 rejection, queue order, record layout and phases are unchanged. `hal_smoke.c` tests all 472 IDs on patterned bytes for clear, set, idempotent repeats and `$0100`, comparing the whole initialized struct after every write (also proving neighbor-byte preservation), zero-byte success, null/0/473/`$FFFF` rejection without writes, and a rejected alternate-map branch leaving the full prepared state unchanged.
+
+Tests: `make`, `make -C port contracts`, `git diff --check` passed. `make -C port menu-check reset-thumb-check menu-probe-check` passed: both reset/file-menu traces, all Thumb party/intro/save/menu checks, Beginnings 29 crops with 835 one-step differences (unchanged), Onett 24 crops and custom six-byte caption matched, both-choice restart/exit and unchanged-SRAM checks. No struct/ABI size change; no ledger changes. Open gaps: no hardware run; the lifted write targets the queued EBGSB `$C2:165E` contract, and its bounds guard is native-only (EBBR `$C2:165E` differs).
 
 ## flint
 

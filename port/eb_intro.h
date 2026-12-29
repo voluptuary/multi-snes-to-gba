@@ -28,6 +28,11 @@ enum {
 };
 
 void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script);
+/* $C2:165E event flag write. IDs are one-based over flags[59] (1..472):
+ * value 0 clears the bit and any nonzero 16-bit value sets it ($0100 sets).
+ * Returns 1 after writing, even when the byte becomes zero; returns 0 for a
+ * null intro or an ID outside 1..sizeof(flags)*8. The bounds guard is native. */
+uint32_t eb_intro_set_flag(eb_intro_t *intro, uint16_t id, uint16_t value);
 /* New game only. Stops before interpreting the first foreground script. */
 uint32_t eb_intro_prepare(eb_intro_t *intro, uint32_t game, uint32_t speed);
 uint32_t eb_intro_start(eb_intro_t *intro);

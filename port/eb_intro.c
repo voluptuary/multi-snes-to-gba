@@ -15,6 +15,29 @@ void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
     queue->pending = 1;
 }
 
+// SRC: $C2:165E | ENTRY M=16 X=16 | DBR=$7E PBR=$C2
+uint32_t eb_intro_set_flag(eb_intro_t *intro, uint16_t id, uint16_t value)
+{
+    /* A=id (one-based), X=value. DEC makes the ID zero-based; three LSRs
+     * select the byte at $9C08 and $C0:9231 reduces A modulo 8 for the
+     * $C4:562F masks (01,02,04,08,10,20,40,80). SEP #$20 narrows only A,
+     * so LDY/BEQ tests the full 16-bit value: zero clears via EOR #$FF
+     * and AND, while any nonzero value (including $0100) sets via ORA.
+     * One byte is written; REP #$20 and AND #$00FF leave it in A.
+     * The source has no range check; rejecting null and IDs outside
+     * 1..sizeof(flags)*8 is a native safety guard. Return success, not A. */
+    if (!intro || id == 0 || id > sizeof(intro->flags) * 8u)
+        return 0;
+    const uint16_t index = (uint16_t)(id - 1u);
+    uint8_t *flag = &intro->flags[index >> 3];
+    const uint8_t mask = (uint8_t)(1u << (index & 7u));
+    if (value != 0)
+        *flag |= mask;
+    else
+        *flag &= (uint8_t)~mask;
+    return 1;
+}
+
 // SRC: $C0:64D4 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 uint32_t eb_intro_prepare(eb_intro_t *intro, uint32_t game, uint32_t speed)
 {
@@ -55,7 +78,7 @@ uint32_t eb_intro_prepare(eb_intro_t *intro, uint32_t game, uint32_t speed)
 
     // SRC: $C2:165E | ENTRY M=16 X=16 | DBR=$7E PBR=$C2
     /* A=11, X=1. One-based flag, SEP limits ORA and STA to a byte. */
-    intro->flags[1] |= 1u << 2;
+    eb_intro_set_flag(intro, 11, 1);
     intro->intro_mode = 1;
     // SRC: $C1:FEC9 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
     /* $C3:FB1F arithmetic progression. CMP #3 uses Z; shifts on
@@ -91,7 +114,7 @@ uint32_t eb_intro_start(eb_intro_t *intro)
     // SRC: $C2:165E | ENTRY M=16 X=16 | DBR=$7E PBR=$C2
     /* 05 7F 01: X=0 selects EOR/AND, SEP restricts STA to a byte.
      * 02 returns to $C1:FF2A without consuming the queued event. */
-    intro->flags[(383-1)/8] &= (uint8_t)~(1u << ((383-1)%8));
+    eb_intro_set_flag(intro, 383, 0);
     intro->phase = EB_INTRO_WORLD_LOAD;
     return 1;
 }
@@ -121,8 +144,8 @@ uint32_t eb_intro_loaded(eb_intro_t *intro)
     q->current = q->kinds[slot];
     q->read = (slot+1) & 3;
     /* $C5:E70B: 04 D5 01, 04 0B 00. Stop before 1F EB FF 06. */
-    intro->flags[(469-1)/8] |= 1u << ((469-1)%8);
-    intro->flags[1] |= 4;
+    eb_intro_set_flag(intro, 469, 1);
+    eb_intro_set_flag(intro, 11, 1);
     intro->resume = q->scripts[slot]+6;
     intro->phase = EB_INTRO_FADE;
     return 1;

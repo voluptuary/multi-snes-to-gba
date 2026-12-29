@@ -1,6 +1,7 @@
 #include <assert.h>
 #include <string.h>
 #include "eb_file_menu.h"
+#include "eb_intro.h"
 
 /* Set one blank record's unique occupied byte and checksum words.
  * EBBR places the byte at record offset $4A (an even payload offset,
@@ -32,6 +33,104 @@ static void blank_records(uint8_t *pair, const uint8_t *prefix, uint32_t stride)
             uint8_t value = (i < EB_PREFIX_BYTES) ? prefix[i] : 0;
             pair[copy * stride + i] = value;
         }
+}
+
+/* Fill every byte, including padding and unrelated fields, so an
+ * accidental write outside the selected flag bit is observable. */
+static void pattern_intro(eb_intro_t *intro)
+{
+    memset(intro, 0x5a, sizeof *intro);
+    for (uint32_t i = 0; i < sizeof intro->flags; ++i)
+        intro->flags[i] = (uint8_t)(0x81u + i * 37u);
+}
+
+/* Exercise every one-based event flag on patterned bytes. Full-struct
+ * comparison after each call also covers both neighboring flag bytes. */
+static void check_intro_flag_writes(void)
+{
+    eb_intro_t intro, expected;
+    const uint32_t count = (uint32_t)(sizeof intro.flags * 8u);
+    for (uint32_t id = 1; id <= count; ++id) {
+        const uint32_t index = id - 1u;
+        const uint32_t byte = index >> 3;
+        const uint8_t mask = (uint8_t)(1u << (index & 7u));
+        pattern_intro(&intro);
+        intro.flags[byte] |= mask; /* clear must observe a set bit */
+        expected = intro;
+        expected.flags[byte] &= (uint8_t)~mask;
+        assert(eb_intro_set_flag(&intro, (uint16_t)id, 0) == 1);
+        assert(!memcmp(&intro, &expected, sizeof intro));
+        assert(eb_intro_set_flag(&intro, (uint16_t)id, 0) == 1);
+        assert(!memcmp(&intro, &expected, sizeof intro));
+        expected.flags[byte] |= mask;
+        assert(eb_intro_set_flag(&intro, (uint16_t)id, 1) == 1);
+        assert(!memcmp(&intro, &expected, sizeof intro));
+        assert(eb_intro_set_flag(&intro, (uint16_t)id, 1) == 1);
+        assert(!memcmp(&intro, &expected, sizeof intro));
+        expected.flags[byte] &= (uint8_t)~mask;
+        assert(eb_intro_set_flag(&intro, (uint16_t)id, 0) == 1);
+        assert(!memcmp(&intro, &expected, sizeof intro));
+        expected.flags[byte] |= mask;
+        /* $0100 is nonzero even though its low byte is zero. */
+        assert(eb_intro_set_flag(&intro, (uint16_t)id, 0x0100) == 1);
+        assert(!memcmp(&intro, &expected, sizeof intro));
+    }
+    /* Clearing the last set bit still reports success. */
+    pattern_intro(&intro);
+    const uint16_t zero_id = 17; /* byte 2, bit 0 */
+    const uint32_t zero_byte = (uint32_t)(zero_id - 1u) >> 3;
+    const uint8_t zero_mask = (uint8_t)(1u << ((zero_id - 1u) & 7u));
+    intro.flags[zero_byte] = zero_mask;
+    expected = intro;
+    expected.flags[zero_byte] = 0;
+    assert(eb_intro_set_flag(&intro, zero_id, 0) == 1);
+    assert(!memcmp(&intro, &expected, sizeof intro));
+    assert(intro.flags[zero_byte] == 0);
+}
+
+/* Native bounds guard rejects invalid IDs without touching the struct. */
+static void check_intro_flag_guards(void)
+{
+    eb_intro_t intro, saved;
+    pattern_intro(&intro);
+    saved = intro;
+    assert(eb_intro_set_flag(NULL, 1, 1) == 0);
+    assert(eb_intro_set_flag(NULL, 0, 0) == 0);
+    assert(eb_intro_set_flag(&intro, 0, 1) == 0);
+    assert(eb_intro_set_flag(&intro, 0, 0) == 0);
+    assert(eb_intro_set_flag(&intro, 473, 1) == 0);
+    assert(eb_intro_set_flag(&intro, 473, 0) == 0);
+    assert(eb_intro_set_flag(&intro, 0xffff, 1) == 0);
+    assert(eb_intro_set_flag(&intro, 0xffff, 0) == 0);
+    assert(!memcmp(&intro, &saved, sizeof intro));
+}
+
+/* Flag 18 selects EBGSB's alternate map branch; rejection must leave
+ * the complete prepared state untouched. */
+static void check_intro_alternate_map(void)
+{
+    eb_intro_t intro, expected;
+    memset(&intro, 0, sizeof intro);
+    assert(eb_intro_prepare(&intro, EB_GAME_EBGSB, 2) == 1);
+    assert(eb_intro_start(&intro) == 1);
+    assert(eb_intro_set_flag(&intro, 18, 1) == 1);
+    expected = intro;
+    assert(!eb_intro_loaded(&intro));
+    assert(!memcmp(&intro, &expected, sizeof intro));
+
+    /* Clearing the alternate-map flag lets the same state consume the
+     * queued cold-map event; updates below are written independently. */
+    assert(eb_intro_set_flag(&intro, 18, 0) == 1);
+    expected = intro;
+    expected.queue.pending = 0;
+    expected.queue.current = expected.queue.kinds[0];
+    expected.queue.read = 1;
+    expected.flags[58] |= 0x10; /* flag 469 */
+    expected.flags[1] |= 0x04; /* flag 11 */
+    expected.resume = expected.queue.scripts[0] + 6;
+    expected.phase = EB_INTRO_FADE;
+    assert(eb_intro_loaded(&intro) == 1);
+    assert(!memcmp(&intro, &expected, sizeof intro));
 }
 
 /* Synthetic SRAM only: check the linked host HAL, not patch fidelity. */
@@ -246,5 +345,8 @@ int main(void)
             }
         }
     }
+    check_intro_flag_writes();
+    check_intro_flag_guards();
+    check_intro_alternate_map();
     return 0;
 }
