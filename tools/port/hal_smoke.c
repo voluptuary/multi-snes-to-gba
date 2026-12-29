@@ -27,5 +27,28 @@ int main(void)
         }
         assert(!memcmp(cart, before, sizeof cart));
     }
+    /* Compare staging with the independent physical-pair reader. */
+    for (uint32_t game = 0; game < 2; ++game) {
+        const uint32_t stride = game == EB_GAME_EBBR ? 0x550 : 0x500;
+        for (uint32_t slot = 0; slot < EB_SAVE_SLOTS; ++slot) {
+            uint8_t *pair = cart + game * EB_SAVE_BYTES + 2 * slot * stride;
+            for (uint32_t i = 0; i < 2 * stride; ++i)
+                pair[i] = (uint8_t)(i + i / 256 + 13 * slot + 73 * game);
+            memcpy(before, cart, sizeof cart);
+            assert(eb_slot_load(cart, game, slot, &scratch));
+            const uint8_t *body = scratch.records[0] + 0x20;
+            eb_load_slot_t load;
+            memset(&load, 0xa5, sizeof load);
+            assert(eb_load_slot(cart, game, slot, &load));
+            assert(!memcmp(load.first, body, sizeof load.first));
+            assert(!memcmp(load.second, body + 0x1d9, sizeof load.second));
+            assert(!memcmp(load.third, body + 0x493, stride - 0x4b3));
+            for (uint32_t i = stride - 0x4b3; i < sizeof load.third; ++i)
+                assert(load.third[i] == 0xa5);
+            assert(load.pointer[0] == (body[0x1d4] | body[0x1d5] << 8));
+            assert(load.pointer[1] == (body[0x1d6] | body[0x1d7] << 8));
+            assert(!memcmp(cart, before, sizeof cart));
+        }
+    }
     return 0;
 }

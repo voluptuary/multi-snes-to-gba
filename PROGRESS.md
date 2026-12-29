@@ -691,3 +691,5 @@ Routing blocker: inherited untracked tools/dispatcher.sh uses unset LOG_BEFORE u
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host HAL entry link gate passed; review next ledger-backed menu routine. Dispatcher blocker above.
 Astra: ROM-free make passed linked HAL smoke checks for synthetic SRAM formatting, neighbor preservation, repeat startup and all six empty-slot selections without writes. No hardware power-cycle test. Dispatcher now defaults LOG_BEFORE to zero; stale full-log scanning remains in the inherited untracked script.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host HAL smoke gate passed; next review ledger-backed menu work.
+Astra: ROM-free make passed synthetic $EF:0A68 checks across six slots (primary regions, pointer words, untouched EBGSB tail and SRAM). No hardware power-cycle coverage. Inherited dispatcher already scans only RUN_LOG; no routing edits.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Six-slot host staging passed; review next ledger-backed menu routine.

@@ -69,3 +69,4 @@ $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # Host HAL link and export checks only; no new 65816 entry evidence.
 # Host linker now requires reset/save/menu entry symbols; no new 65816 width or bank evidence.
 # Host HAL smoke gate only: synthetic SRAM and menu input, no new entry-state evidence.
+# $EF:0A68 host HAL smoke compares all six staged primary payloads with pair reads; entry evidence unchanged.
