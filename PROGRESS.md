@@ -1101,3 +1101,7 @@ lit landing and bedroom return matched all four BGR555 references. All
 32 KiB of SRAM stayed unchanged from review through return. No overlay,
 injected save, hardware or power-cycle claim. `make`, diff checks and
 `cmp` against the existing `TEBC-Upstairs-Test.gba` passed.
+
+`reset-thumb-check` also passed 32 D-pad cases and both upstairs door
+probes, checking that transitions preserve position and unrelated world
+doors sharing a collision-ring index do not activate. `make` passed.

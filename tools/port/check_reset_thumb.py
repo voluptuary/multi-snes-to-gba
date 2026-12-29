@@ -90,6 +90,32 @@ def main():
                     raise ValueError(f"{fn}: wrong step {direction} from {pos:#x}")
     print("Thumb: EBGSB 64 normal walk axis and wrap checks passed")
 
+    # Every D-pad combination, both alone and with all non-direction
+    # buttons held. Idle and opposing directions must not move the leader.
+    directions = (0x40, 0x50, 0x10, 0x90, 0x80, 0xa0, 0x20, 0x60)
+    for pad in range(0, 256, 16):
+        expected_dir = directions.index(pad) if pad in directions else 0xffff
+        for extra in (0, 0x30f):
+            if call("eb_walk_direction", pad | extra) != expected_dir:
+                raise ValueError(f"Thumb: wrong direction for keys {pad | extra:#x}")
+
+    # The west door is found by the four-pixel lookahead, the east
+    # return by direct contact. A ring alias is not the same world door.
+    ring, door = RAM + 256, RAM + 16
+    for x, y, direction, tx, ty in ((7988, 1106, 6, 996, 138), (7656, 1000, 2, 958, 125)):
+        cells = bytearray(4096)
+        cells[(ty & 63)*64 + (tx & 63)] = 0x90
+        cpu.mem_write(ring, bytes(cells))
+        origin = pack("<HHHH", 0x9fe0, x, 0x8000, y)
+        cpu.mem_write(RAM, origin)
+        cpu.mem_write(door, pack("<HH", tx, ty))
+        if call("eb_walk_to_door", RAM, ring, direction, door) != 2 or cpu.mem_read(RAM, 8) != origin:
+            raise ValueError("Thumb: missed door or committed a step during transition")
+        cpu.mem_write(door, pack("<HH", tx-64, ty))
+        if call("eb_walk_to_door", RAM, ring, direction, door) == 2:
+            raise ValueError("Thumb: wrapped collision tile triggered an unrelated door")
+    print("Thumb: 32 D-pad combinations and both upstairs door contacts/aliases passed")
+
     state, sprites = State(), SpriteLists()
     host = CDLL(str(build / "eb-reset-test.so"))
     host.eb_reset_prepare.argtypes = [POINTER(State), POINTER(SpriteLists)]
