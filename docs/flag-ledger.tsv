@@ -62,3 +62,4 @@ $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # 46e3c0b: ROM-free make and contracts passed; no new M/X/DBR/PBR evidence.
 # b957c1e: ROM-free make and contracts passed; M/X/DBR/PBR evidence unchanged.
 # 05dc945: ROM-free host build and contracts passed; no new M/X/DBR/PBR evidence.
+# f0ca2ac: ROM-free baseline and contracts passed; no change to M/X/DBR/PBR evidence.
