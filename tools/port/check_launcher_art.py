@@ -50,8 +50,8 @@ def main():
                 if screen.getpixel((48+x, 8+y)) != expected:
                     raise ValueError(f"choice {game}: wrong prompt pixel at {x},{y}")
         panel, colors, _ = label(game)
-        for y in range(3, 62):
-            index = {0: 3, 1: 5}.get((y-13) % 12, 4)
+        for y in range(1, 62):
+            index = 14 if y < 3 else {0: 3, 1: 5}.get((y-13) % 12, 4)
             expected = tuple(c & 248 for c in colors[index-1])
             for left in (3, 95):
                 for x in range(left, left+14):

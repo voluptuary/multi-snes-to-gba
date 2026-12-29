@@ -64,7 +64,7 @@ def question():
     image = Image.new("P", (144, 16))
     for x, y, color in ((0, 0, 15), (72, 0, 5), (0, 8, 11), (72, 8, 4)):
         image.paste(color, (x, y, x+72, y+8))
-    ImageDraw.Draw(image).rounded_rectangle((0, 0, 143, 15), radius=5, fill=1)
+    ImageDraw.Draw(image).rounded_rectangle((0, 0, 143, 15), radius=7, fill=1)
     x = (145-sum(len(g[0])+1 for g in glyphs))//2
     for glyph in glyphs:
         for y, row in enumerate(glyph, 2 if len(glyph) == 9 else 5):
@@ -235,6 +235,9 @@ def cartridges(rom):
                     c = (source[addr+i//2] >> (4*(i%2))) & 15
                     if 22 <= u < 90 and 1 <= v < 33:
                         pixels.append(panel.getpixel((u, v)) or 1)
+                    elif (3 <= u < 17 or 95 <= u < 109) and 1 <= v < 3:
+                        # Soft gray top lip, just below the grip's base shade.
+                        pixels.append(14)
                     elif (3 <= u < 17 or 95 <= u < 109) and 3 <= v < 62:
                         # Five identical 12px ribs, one shadow and one
                         # highlight per seam. Preserve screws and side bevels.
