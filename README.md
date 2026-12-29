@@ -32,6 +32,24 @@ With the opening already built, `make -C port launcher-art-check` refreshes
 the artwork and file-menu cartridge and captures both selections in mGBA
 at `build/native/launcher-preview.png`.
 
+### Collection development previews
+
+See [docs/collection-intros.md](docs/collection-intros.md) for the manual smoke checklist, source-to-native map, and gaps.
+The local opening input is `build/native/The EarthBound Collection - Opening.gba` (built by the collection flow); the standalone development image is `build/native/The EarthBound Collection - File Menu.gba` (from `make -C port menu-cart`).
+That development image is not the reserved release name `The EarthBound Collection.gba`.
+
+Local prerequisites for these checks: Python 3, `arm-none-eabi-gcc`/`arm-none-eabi-objcopy`/`arm-none-eabi-nm`, Pillow, the existing mGBA test library (`make build/test.so`), and the local opening/assets/art inputs above.
+Verified commands (repo root):
+
+```sh
+make -C port contracts
+make -C port menu-check reset-thumb-check menu-probe-check
+make -C port menu-cart menu-probe-check
+make -C port launcher-art-check
+```
+
+Generated local previews (not committed): `build/native/launcher-preview.png`, `build/native/intro-preview.png`, `build/native/onett-preview.png`.
+
 ## Super Mario All-Stars + Super Mario World — reference disassembly
 
 A work-in-progress disassembly of the SNES cartridge *Super Mario All-Stars + Super Mario World*,
