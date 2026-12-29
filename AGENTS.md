@@ -38,6 +38,38 @@ Build one selectable cartridge with an English launcher and North American cartr
 - **Viewport & timing:** Account for SNES (`256x224`) vs. GBA (`240x160`) viewport offsets and VBlank timing so frame pacing remains deterministic.
 - **Progress tracking:** Record verified source addresses, recovered routines, and test coverage in `PROGRESS.md` (or `progress/`) only after compilation and verification pass.
 
+## Per-agent queue — `Check QUEUED.md`
+
+This is a separate manual trigger, not an automated dispatcher. When the
+user says `Check QUEUED.md`, the selected worker (`deepseek`, `flint` or
+`iceman`) must:
+
+1. Read `AGENTS.md`, `QUEUED.md`, `PROGRESS.md`, `docs/flag-ledger.tsv` and
+   `HANDOFF.md`. Use your actual agent name, not the provider/model or the
+   last handoff target. Read the shared instructions and execute **only your
+   named section** of `QUEUED.md`. These are explicit assignments even if
+   `HANDOFF.md` is IDLE, DONE or names another agent. Leave it unchanged.
+2. For PENDING work, check the baseline before edits, mark your section
+   IN PROGRESS, then complete all its tasks and tests without another prompt.
+   Resume your own interrupted work from its notes after checking the tree;
+   never duplicate a live run. If identity is unclear, no assignment exists,
+   or your section is DONE or BLOCKED, report that and stop. Astra reviews
+   queue status on this trigger rather than taking a worker's tasks.
+3. Respect the queue's file boundaries and shared-checkout safeguards. On
+   green, record evidence in your result slot, mark only your section DONE,
+   and commit only your own hunks. Queue result slots serve as worker progress
+   notes; Astra consolidates them into `PROGRESS.md` on the next `Work on The
+   EarthBound Collection` trigger. No ledger changes unless explicitly assigned.
+   Report `Work done!`, tests, commit and limitations.
+4. Apply the same two-strike and quota stops. For this trigger only, record
+   blockers in your own QUEUED result slot instead of `HANDOFF.md` or
+   `PROGRESS.md`, mark BLOCKED after two failures and leave other sections
+   untouched. Never edit routing files, launch another agent or self-assign.
+
+`Finish your tasks.` continues to use `HANDOFF.md` only. Astra also reads
+`QUEUED.md` at the start of regular collection work to avoid collisions and
+review finished or blocked assignments. Only Astra may add or reassign work.
+
 ## OpenCode model role assignments
 
 Follow the role matching your active agent/model identity (or `[ROLE: ...]` prompt tag) to optimize token and rate-limit usage:
