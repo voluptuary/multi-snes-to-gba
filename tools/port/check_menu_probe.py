@@ -1,5 +1,7 @@
 """Run the linked menu in a host-only mGBA overlay. Never write a ROM/save."""
 from ctypes import CDLL, c_uint8
+import subprocess
+import sys
 
 from tools.port.menu_probe import BUILD, ROOT
 
@@ -8,7 +10,7 @@ SAVE = 0x0e000000
 MAP = 0x06008000
 
 
-def run():
+def run(retained=None):
     rom = BUILD / "The EarthBound Collection - Opening.gba"
     original = (BUILD / "engine.bin").read_bytes()
     probe = (BUILD / "menu-probe.bin").read_bytes()
@@ -58,17 +60,25 @@ def run():
         occupied[0x1e + (offset & 1)] = 1
         fixture[start:start+6*stride] = occupied*2 + prefix.ljust(stride, b"\0")*4
         fixture[start+8190:start+8192] = (0x493 if game else 0x530).to_bytes(2, "little")
+    if retained is not None:
+        if len(retained) != len(fixture):
+            raise ValueError("incomplete SRAM snapshot")
+        fixture[:] = retained
     for i, byte in enumerate(fixture):
         gba.gba_write8(SAVE+i, byte)
-    for game, stride in enumerate((0x550, 0x500)):
+    seen = set()
+    for attempt in range(2):
         advance(0, 520)
-        if game:
+        if attempt:
             advance(64, 3)
             advance(0, 70)
         advance(1, 3)
         advance(0, 290)
-        if gba.gba_read(0x0300039c) != game:
+        game = gba.gba_read(0x0300039c)
+        if game not in (0, 1) or game in seen:
             raise ValueError("wrong launcher choice")
+        seen.add(game)
+        stride = (0x550, 0x500)[game]
         blank = prefix.ljust(stride, b"\0")
         start = game*8192
         # The original launcher writes its own 32-byte selection block
@@ -82,6 +92,15 @@ def run():
         advance(8, 4)
         advance(0, 60)
         label(2, 1, "GIYGAS STRIKES BACK" if game else "EARTHBOUND BEGINNINGS")
+        label(7, 10, "EMPTY")
+        if retained is not None:
+            label(7, 6, "EMPTY")
+            label(7, 8, "SAVED")
+            if read(SAVE, 32768) != fixture:
+                raise ValueError("retained records changed on restart")
+            press(2)
+            print(f"choice {game}: fresh mGBA process retained all three rows")
+            continue
         label(7, 6, "SAVED")
         label(7, 8, "EMPTY")
         press(1)
@@ -104,7 +123,12 @@ def run():
             raise ValueError("unexpected changes after Delete")
         press(2)
         print(f"choice {game}: opening, rendered file rows, copy, delete and exit input passed")
+    if retained is None:
+        # Fresh process: carry over only the cartridge bus snapshot. No
+        # machine state, EWRAM or on-disk save can supply menu contents.
+        subprocess.run([sys.executable, "-m", "tools.port.check_menu_probe", "--restart"],
+                       input=read(SAVE, 32768), check=True, cwd=ROOT)
 
 
 if __name__ == "__main__":
-    run()
+    run(sys.stdin.buffer.read() if sys.argv[1:] == ["--restart"] else None)
