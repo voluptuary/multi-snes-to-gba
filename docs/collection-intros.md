@@ -75,7 +75,7 @@ The SNES source frames are 256x224; the GBA viewport is 240x160. Checks crop sou
 
 - Mode 0 BG0/BG1/BG2. `DISPCNT` enables BG0/BG1/BG2 during the scene (`0x0700` while active).
 - VRAM: stars tiles at `0x06000000` (`intro_stars`), clouds at `0x06001000` (`intro_clouds`), BG0 text map at `0x0600E000` (screen block 28), BG1/BG2 maps at `0x0600E800` (blocks 29/30, 2048 halfwords).
-- Text tiles: 8 slots of 64 tiles at `0x06004000` (512-tile window, tile 512 used for gaps). Complete 32-tile-wide, two-tile-high rows are DMA'd into the rolling slot for the next line.
+- Text tiles: 8 slots of 64 tiles at `0x06004000` (512-tile window, tile 512 used for gaps). Complete 32-tile-wide, two-tile-high rows are DMA'd into the rolling slot for the next line. The 30 text rows are deduplicated in first-use order (17 unique rows, 14 shared blank rows; blank VBlank DMA copies still run), saving 26,556 bytes in each development binary (commit `3f5f23f`).
 - BG control: `BG0CNT=0x1C04`, `BG1CNT=0x1D01`, `BG2CNT=0x1E02`.
 - Blend: `BLDCNT=0x0442` (additive BG1+BG2, BG0 opaque text), `BLDALPHA=0x1010`.
 - Scroll: BG0 VOFS follows `32+y`; BG1/BG2 centered at `(8,32)` with BG1 HOFS/VOFS `8+y`/`33-y/2`, BG2 `8+y`/`33-y`. Star layer moves vertically at half nebula speed; both wrap at 256.
@@ -122,7 +122,7 @@ M/X widths are 8/16-bit register widths at the verified entry state.
 | `$C4:9D6A` `eb_intro_scene_ebbr` | 16 | 16 | `$7E` | `$C4` | `eb_intro_start` records EBBR BG pair; `beginnings` loads BG tiles/maps | `A=1` selects the nonzero background pair (`bg_a=0x0122`, `bg_b=0x0121`). Scene load is an explicit barrier (`eb_intro_loaded`). |
 | `$C4:9D1E` `eb_intro_scroll_ebbr` | 16 | 16 | `$7E` | `$C4` | `eb_intro_scroll` | 8.8 fixed-point `+0x40` scroll, high-byte change increments `scroll_y`, wraps at `0x2000` for the 32px segment, advances to `EB_INTRO_TEXT` at segment end. |
 | `$C0:75DD` `eb_intro_dequeue_ebgsb` | 16 | 16 | `$7E` | `$C0` | `eb_intro_loaded` (WORLD_LOAD path) | Consumes one kind-8 queued event only for the cold EBGSB map case (`script==0xC5E70B`, flag 18 clear, expected slot). Sets flags 469 and 11, records resume, enters `EB_INTRO_FADE`. |
-| `$C2:165E` `eb_intro_flag` | 16 | 16 | `$7E` | `$C2` | `eb_intro_set_flag` | One-based flag ID over 59-byte prefix (1..472). Value 0 clears; any nonzero 16-bit value sets. Native bounds/null guard is a safety check, not a claimed SNES branch. |
+| `$C2:165E` `eb_intro_flag` | 16 | 16 | `$7E` | `$C2` | `eb_intro_set_flag` | One-based flag ID over 59-byte prefix (1..472). Value 0 clears; any nonzero 16-bit value sets. Native bounds/null guard is a safety check, not a claimed SNES branch. Extracted and unit-tested across all 472 one-based IDs including `$0100`, zero-byte success, null/out-of-range guards, and rejected alternate-map branch preservation (commit `cb606df`). |
 
 Data/script addresses (not CPU entry-state contracts):
 
