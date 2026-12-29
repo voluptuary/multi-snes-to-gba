@@ -3,6 +3,7 @@
 This guide documents the current native development previews in *The EarthBound Collection*.
 It is a developer/test reference, not a statement that either game is playable.
 The previews are local development artifacts; do not distribute ROMs or patched images.
+For module-by-module exported functions and verified `// SRC:` ledger entries, see [docs/port-inventory.md](port-inventory.md).
 
 ## Images and inputs
 
@@ -34,6 +35,8 @@ Generated previews/captures (local, not committed):
 - `build/native/launcher-preview.png` (and `selection.png`) from `make -C port launcher-art-check`.
 - `build/native/intro-preview.png` from `make -C port menu-probe-check` (Beginnings path).
 - `build/native/onett-preview.png` from `make -C port menu-probe-check` (Onett path).
+
+Build-time note: `eb_font` in `build/native/eb_menu_art.h` is packed into `eb_font_pts` (2,483 halfwords: 1,242 EBBR + 1,241 EBGSB) plus `eb_font_offsets[2][97]`, saving 19,208 B in `menu-cart.bin` and 19,196 B in `menu-probe.bin` (commit `23ccb85`).
 
 ## Manual smoke checklist
 
