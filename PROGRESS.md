@@ -665,7 +665,9 @@ HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=05dc945 passed ROM-free m
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=f0ca2ac passed ROM-free make and contracts without repairs. Separate port-check blocked by missing baserom_usa.sfc.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=c0b482c passed ROM-free make and contracts without repairs. Dispatcher and probe generator syntax passed; ARM runtime and probe not tested.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=130b704 passed ROM-free make and port contracts without repairs. Dispatcher and probe generator parsed; probe and ARM runtime untested.
+BASELINE GREEN — dispatcher switched to steady-prompt.txt
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=flint | NOTE=ROM-free make now gates SRC contracts and strict host syntax of reset/save/menu HAL; passed. Next: check inherited menu_probe.py dependencies without extracting media. ARM runtime untested.
+HANDOFF | FROM=flint | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=flint | NOTE=ROM-free make now rejects unresolved HAL links; host CDLL resolved reset/menu/save exports. Probe Pillow/font available but arm-none-eabi-gcc and objcopy absent from PATH. Next: validate font generator in a temporary directory without media.
 
 ### `$EF:0A68` primary-payload load lift
@@ -685,6 +687,8 @@ invalid-argument handling are checked. `make -C port reset-thumb-check`
 (Thumb compile and Unicorn run) and plain `make` pass.
 
 HANDOFF | FROM=deepseek | STATUS=DONE | NEXT=flint | NOTE=Lifted $EF:0A68 eb_load_slot and $C1:ED5B staging; menu-check full payload trace, reset-thumb-check and make passed.
+HANDOFF | FROM=flint | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
+HANDOFF | FROM=flint | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
 
 Astra: ROM-free make passed with required reset, save startup and menu entry symbols. Negative link without menu: `required symbol eb_menu_keys not defined`. No ARM runtime test.
 Routing blocker: inherited untracked tools/dispatcher.sh uses unset LOG_BEFORE under set -u (`LOG_BEFORE: unbound variable`) before handoff processing. Preserve inherited script; remove redundant RUN_SLICE_LOG block once tracked, retaining byte-offset RUN_LOG scan.
@@ -901,6 +905,22 @@ checked cursor-only updates within two mGBA frames, all suggestions and
 wrap, lowercase, review, cancellation, SRAM isolation and restart.
 `make`, `menu-cart` and `reset-thumb-check` passed. No generated assets
 tracked. Names remain RAM-only; gameplay still stops at party preview.
+
+### BLOCKED — foreground script execution (astra)
+
+Source address & symbol: `$C1:86B1` foreground dispatch, proposed
+`eb_intro_start` / `trace_intro`. Files touched and reverted after two
+attempts: `port/eb_intro.c`, `port/eb_intro.h`, `port/eb_file_menu.c`,
+`tools/port/check_file_menu.py`, `tools/port/check_reset_thumb.py`.
+`make -C port menu-check` first failed `ValueError: unexpected foreground call`
+because emulator `read` maps ROM as LoROM; use the verified HiROM image.
+Second error at check_file_menu.py:377:
+`ValueError: ebgsb: unexpected foreground transition {'pb': 0, 'pc': 33095, 'pbpc': 33095, 'a': 196, 'x': 39991, 'y': 0, 's': 8166, 'd': 7824, 'db': 126, 'p': 4, 'e': 0, 'm8': False, 'x8': False, 'vcount': 225, 'cycles': 92}`.
+Suspected cause: speed 1 crosses a frame boundary between the `$C2:165E`
+flag 383 clear and `$C1:FF2A` return. Allow bounded no-hit frames without
+consuming expected events. EBBR follow-up path: `$F3:FEBE` calls
+`$F3:FED0`, special event 2 requests `$C4:9D6A` variant 1.
+No execution lift retained. Plain `make` passed after rollback.
 
 ### Resolved — first foreground script and post-load transitions
 

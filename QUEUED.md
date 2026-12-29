@@ -34,6 +34,43 @@ output paths. Do not start another worker yourself.
   files, exact error and suspected cause here. On quota stop immediately
   with a resume note. Do not move on to another worker's section.
 
+## Completed queue log (for Astra consolidation)
+
+The five commits below, iceman's `874e7a1` and the Onett palette
+follow-up are summarized in `PROGRESS.md`. No hardware runs or ledger edits.
+
+- `cb606df` (**deepseek**): Extracted `eb_intro_set_flag` (`$C2:165E`,
+  M=16 X=16 DBR=`$7E` PBR=`$C2`) in `port/eb_intro.{c,h}` and replaced
+  prepare/start/loaded flag writes (11, 383, 469/11). Added 472-ID,
+  `$0100`, zero-byte-success, null/out-of-range guard, and rejected
+  alternate-map tests in `tools/port/hal_smoke.c`. Passed `make`,
+  `contracts`, `menu-check`, `reset-thumb-check`, `menu-probe-check`.
+  Open gap: native-only bounds guard; EBBR `$C2:165E` differs.
+- `3f5f23f` (**flint**): Deduplicated Beginnings 30 text rows in
+  `tools/port/intro_art.py` (17 unique rows, 14 shared blank rows;
+  `intro_lines` + `intro_line_offsets`) and updated only the DMA source
+  in `port/gba/eb_intro_video.c`. `menu-cart.bin`: 279,054 → 252,498 B;
+  `menu-probe.bin`: 278,542 → 251,986 B (**26,556 B saved each**).
+  All 29 Beginnings crops (835 one-step diffs), 24 Onett crops, launcher,
+  choice and restart tests unchanged.
+- `23ccb85` (**flint**): Packed `eb_font[2][6144]` (24,576 B) in
+  `tools/port/menu_art.py` into `eb_font_pts[]` (2,483 halfwords:
+  1,242 EBBR + 1,241 EBGSB, max 26/glyph) + `eb_font_offsets[2][97]`,
+  and updated `glyph()` in `port/gba/eb_menu_probe.c`.
+  `menu-cart.bin`: 252,498 → 233,290 B (**19,208 B saved**);
+  `menu-probe.bin`: 251,986 → 232,790 B (**19,196 B saved**).
+  Cumulative `flint` savings: **45,764 B** (`menu-cart.bin`) /
+  **45,752 B** (`menu-probe.bin`). All visual, caption, launcher,
+  choice and restart tests unchanged.
+- `80eeaa6` (**iceman**): Added `docs/collection-intros.md` and the
+  preview section in `README.md` (manual smoke checklist, viewport crop,
+  BG/VRAM layout, source-to-native contracts, and unimplemented gaps).
+- `f5522bd` (**iceman**): Created `docs/port-inventory.md` mapping the
+  5 `port/eb_*.{c,h}` and 2 `port/gba/eb_*.c` modules (all `// SRC:`
+  citations cross-checked verbatim against `docs/flag-ledger.tsv`, zero
+  discrepancies) and refreshed `docs/collection-intros.md` for `cb606df`
+  and `3f5f23f`.
+
 ## deepseek
 
 **Status:** DONE
@@ -46,34 +83,14 @@ Read `port/eb_reset_contracts.h`, `tools/port/check_file_menu.py`,
 `build/collection/ebgsb/bankC2.asm` `$C2:165E..16AC`. Edit only
 `port/eb_intro.c`, `port/eb_intro.h`, `tools/port/hal_smoke.c` and your slot.
 
-1. Extract `uint32_t eb_intro_set_flag(eb_intro_t *intro, uint16_t id,
-   uint16_t value)` using the existing `eb_intro_flag` ledger contract:
-   `$C2:165E`, M=16 X=16 DBR=$7E PBR=$C2. Preserve the exact SRC comment.
-   A=id, X=value. DEC makes the ID zero-based; three LSRs select byte;
-   `$C4:562F` masks are 01,02,04,08,10,20,40,80. SEP #$20 narrows only A.
-   LDY/BEQ on the full 16-bit value selects clear (EOR #$FF then AND)
-   or set (ORA); write one byte. REP #$20 and AND #$00FF leave the
-   updated byte in A. Document flag effects; don't expose CPU state.
-   Native wrapper returns **1 on success**, even when the byte becomes
-   zero, 0 on null or ID outside 1..`sizeof(intro->flags)*8` (currently
-   472). Bounds are a native safety guard, not an inferred SNES branch.
-2. Replace only existing writes of 11, 383 and 469 in prepare/start/loaded
-   with this helper. Keep cold zeroing, flag 18 alternate-branch rejection,
-   queue order, record layout and all phase behavior unchanged. No new
-   opcode handling or expansion of the flag buffer.
-3. In `hal_smoke.c`, test every valid ID on patterned bytes for clear, set,
-   idempotent repeats and nonzero `$0100`; compare the entire initialized
-   struct against an independent expected copy after each write. Include
-   null, 0, 473, `$FFFF` and neighbor-byte preservation. Test that a
-   rejected alternate map branch leaves the full prepared state unchanged.
-
-Run `make && make -C port menu-check reset-thumb-check menu-probe-check`.
-Acceptance: all green, no ABI size change, unchanged scene comparisons
-and no premature save. Report which source behavior the tests establish.
-
-**Result:** Extracted `eb_intro_set_flag` in `port/eb_intro.c`/`.h` with the exact `$C2:165E` M=16 X=16 DBR=$7E PBR=$C2 SRC contract: one-based ID maps to byte `(id-1)>>3` and `$C4:562F` mask `(id-1)&7`; the full 16-bit value selects clear (`0`) versus set (any nonzero, including `$0100`); one byte is written and success is 1 even when it becomes zero. Native guard returns 0 for null or IDs outside 1..472. Replaced only the prepare flag 11, start flag 383, and loaded flags 469/11 writes; cold zeroing, flag-18 rejection, queue order, record layout and phases are unchanged. `hal_smoke.c` tests all 472 IDs on patterned bytes for clear, set, idempotent repeats and `$0100`, comparing the whole initialized struct after every write (also proving neighbor-byte preservation), zero-byte success, null/0/473/`$FFFF` rejection without writes, and a rejected alternate-map branch leaving the full prepared state unchanged.
-
-Tests: `make`, `make -C port contracts`, `git diff --check` passed. `make -C port menu-check reset-thumb-check menu-probe-check` passed: both reset/file-menu traces, all Thumb party/intro/save/menu checks, Beginnings 29 crops with 835 one-step differences (unchanged), Onett 24 crops and custom six-byte caption matched, both-choice restart/exit and unchanged-SRAM checks. No struct/ABI size change; no ledger changes. Open gaps: no hardware run; the lifted write targets the queued EBGSB `$C2:165E` contract, and its bounds guard is native-only (EBBR `$C2:165E` differs).
+**Result:** Committed in `cb606df`. Extracted `eb_intro_set_flag` in
+`port/eb_intro.c`/`.h` with the exact `$C2:165E` M=16 X=16 DBR=`$7E`
+PBR=`$C2` SRC contract; replaced only prepare/start/loaded writes of
+11, 383, and 469/11; added 472-ID, `$0100`, zero-byte-success,
+null/out-of-range guard, and rejected alternate-map branch tests in
+`tools/port/hal_smoke.c`. `make`, `contracts`, `git diff --check`,
+`menu-check`, `reset-thumb-check`, and `menu-probe-check` passed.
+No ABI size change; no ledger changes; no hardware run.
 
 ## flint
 
@@ -149,42 +166,57 @@ differences), launcher, both choices and restarts. No hardware run.
 
 ## iceman
 
-**Status:** PENDING
+**Status:** DONE
 
-**Goal:** Document the actual cartridge experience and precise next
-handoffs so testers and future lifters don't mistake previews for gameplay.
+**Goal:** Add an EarthBound Collection acceptance/hardware checklist modeled
+on upstream `docs/gba-hardware.md`, and cross-link `docs/port-inventory.md`
+plus commit `23ccb85` in `docs/collection-intros.md`.
 
-Read `port/eb_intro.{c,h}`, `port/gba/eb_intro_video.c`,
-`port/gba/eb_menu_probe.c`, `tools/port/{intro_art,onett_art,menu_probe,
-check_menu_probe,check_file_menu}.py` and `docs/flag-ledger.tsv`. Edit
-only `README.md`, new `docs/collection-intros.md`, and your slot. No code,
-generated assembly, progress-history rewrites or ledger edits.
+Read `AGENTS.md` (Acceptance + Runtime boundary), `docs/gba-hardware.md`,
+`docs/collection-intros.md`, `docs/port-inventory.md`, and
+`port/gba/eb_intro_video.c` (DMA fixed-source comment around line 139)
+and `port/gba/eb_menu_probe.c` (Mode 4 VRAM comment around line 9).
+Edit only new `docs/collection-checklist.md`, `docs/collection-intros.md`,
+and your `## iceman` slot. Do NOT modify `docs/gba-hardware.md` (upstream
+Mario doc), any C/Python/Makefile, `docs/flag-ledger.tsv`, `PROGRESS.md`,
+or agent configs.
 
-1. Add a concise collection development section near the launcher artwork
-   in `README.md`, linked to the new guide. Distinguish local opening input
-   from `build/native/The EarthBound Collection - File Menu.gba`, and that
-   development image from the reserved release name. List verified build
-   commands, existing local prerequisites and both preview filenames.
-   Do not modify Mario instructions or suggest distributing ROMs.
-2. In the guide provide a manual smoke checklist for both choices, empty
-   slot → setup → naming (Up, A for Don't Care; repeated A cycles; Start
-   accepts) → review → intro → preview → B. Explain settings writes versus
-   RAM-only names, scene B exit versus preview B, and what is not saved.
-   Include the viewport crop, native BG/VRAM layout and per-title test
-   coverage. Distinguish the default-name caption test from custom names.
-3. Add a source-to-native table: `$C1:86B1` M16/X16 and nested EBBR
-   M16/X8, DBR=$7E PBR=$C1; `$C4:9D6A`, `$C4:9D1E` M16/X16 DBR=$7E
-   PBR=$C4; `$C0:75DD` M16/X16 DBR=$7E PBR=$C0; `$C2:165E` M16/X16
-   DBR=$7E PBR=$C2. Separate script/data addresses from CPU contracts.
-   Note EBBR `$F3:FED3`/`$F3:FEC3` continuations, map reload gap, and
-   EBGSB's `$C5:E711` state versus specialized flyover display. Explicitly
-   identify the unimplemented bedroom, controls, audio and hardware checks.
-   Do not claim the queued script has executed past the verified state.
+1. Create `docs/collection-checklist.md`: a concise, factual release and
+   hardware acceptance checklist specifically for *The EarthBound Collection*
+   (using `docs/gba-hardware.md` as structural inspiration, without copying
+   Mario's test results as EarthBound results). Include status columns
+   showing only what is actually verified (`host/mGBA PASS`, `DEV ONLY`,
+   `NOT IMPLEMENTED`, or `NOT TESTED`) across:
+   - **Six independent save slots** (3 EBBR + 3 EBGSB, paired records,
+     copy/erase/setup/repair isolation, host Unicorn + mGBA restart vs
+     untested real power cycles).
+   - **Runtime boundary** (native ARM/Thumb AOT `port/eb_*.c` +
+     `port/gba/eb_*.c`; no 65816/SPC700 interpreter/ROM loop in the
+     native build; clearly note preview specializations vs lifted logic).
+   - **Launcher & packaging** (English launcher, North American artwork,
+     `build/native/The EarthBound Collection - File Menu.gba` dev image
+     vs reserved `The EarthBound Collection.gba`).
+   - **GBA hardware & timing checks** (Mode 4 halfword-only VRAM via
+     EWRAM scratch, Game Pak fixed-source DMA ROM caveat from
+     `eb_intro_video.c`, viewport crop `(8,32,248,192)`, `SRAM_V113`/byte
+     SRAM, cartridge speed/interrupts/sound/timers/real GBA/flash carts).
+   Link to `docs/collection-intros.md`, `docs/port-inventory.md`, and
+   `docs/gba-hardware.md`. Do not claim hardware tests or gameplay pass.
+2. Update `docs/collection-intros.md` minimally (preserve existing
+   structure and wording):
+   - Add a short link to `docs/port-inventory.md` for module-by-module
+     exported functions and verified `// SRC:` ledger entries.
+   - Note that `eb_font` in `build/native/eb_menu_art.h` is now packed
+     into `eb_font_pts` (2,483 halfwords: 1,242 EBBR + 1,241 EBGSB) plus
+     `eb_font_offsets[2][97]`, saving 19,208 B in `menu-cart.bin` and
+     19,196 B in `menu-probe.bin` (commit `23ccb85`).
+3. Run `test -s docs/collection-checklist.md`, `make -C port contracts`,
+   `git diff --check`, and `make` (ROM-free baseline). Confirm zero
+   changes to `docs/gba-hardware.md`, code, Makefiles, `docs/flag-ledger.tsv`,
+   or `PROGRESS.md`.
 
-Run `make -C port contracts`, `git diff --check`, and
-`test -s docs/collection-intros.md && grep -F 'docs/collection-intros.md' README.md`.
-Cross-check all listed targets against the makefiles and paths against
-the actual scripts; no cartridge rebuild required. Report any discrepancy
-instead of guessing at behavior or editing source code.
+**Result:** Added `docs/collection-checklist.md` (EarthBound-specific, modeled structurally on `docs/gba-hardware.md` without copying Mario test results). It includes status columns (`HOST PASS`, `mGBA PASS` development evidence only, `DEV ONLY`, `NOT IMPLEMENTED`, `NOT TESTED`) for six independent save slots (3 EBBR + 3 EBGSB paired records, copy/erase/setup/repair isolation, host/Thumb + mGBA restart evidence vs untested real power cycles), runtime boundary (native ARM/Thumb AOT `port/eb_*.c` + `port/gba/eb_*.c`, no 65816/SPC700 interpreter/ROM loop in native build; preview specializations vs lifted logic noted), launcher/packaging (dev `The EarthBound Collection - File Menu.gba` vs reserved `The EarthBound Collection.gba`), and GBA hardware/timing checks (Mode 4 halfword-only VRAM via EWRAM scratch per `eb_menu_probe.c`, Game Pak fixed-source DMA ROM caveat per `eb_intro_video.c`, viewport crop `(8,32,248,192)`, SRAM_V113/byte-SRAM/cart-speed/interrupts/sound/timers/real-GBA/flash-cart all marked untested/unimplemented as appropriate). Links to `docs/collection-intros.md`, `docs/port-inventory.md`, and `docs/gba-hardware.md`; no hardware/gameplay pass claims.
 
-**Result:** —
+Updated `docs/collection-intros.md` minimally: added short link to `docs/port-inventory.md` for module-by-module exported functions and verified `// SRC:` ledger entries; added build-time note that `eb_font` in `build/native/eb_menu_art.h` is packed into `eb_font_pts` (2,483 halfwords: 1,242 EBBR + 1,241 EBGSB) plus `eb_font_offsets[2][97]`, saving 19,208 B in `menu-cart.bin` and 19,196 B in `menu-probe.bin` (commit `23ccb85`). Existing structure/wording preserved.
+
+Tests: `test -s docs/collection-checklist.md` PASS; `make -C port contracts` PASS; `git diff --check` PASS; `make` PASS (ROM-free baseline). Confirmed zero changes to `docs/gba-hardware.md`, code, Makefiles, `docs/flag-ledger.tsv`, or `PROGRESS.md`.
