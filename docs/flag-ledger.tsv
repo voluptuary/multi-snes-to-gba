@@ -53,3 +53,4 @@ $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # Neither check establishes new // SRC: entry values for M/X/DBR/PBR.
 # dcc99a8 recheck: port contracts passed; no changes to verified entry states.
 # 255088c: ROM-free build and contracts passed; no new M/X/DBR/PBR evidence.
+# d1a8f2f: baseline and contracts passed; verified M/X/DBR/PBR entries unchanged.

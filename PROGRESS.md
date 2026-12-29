@@ -646,9 +646,11 @@ HANDOFF | FROM=flint | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
 
 Baseline recheck after watchdog recovery: `make` passed (ROM-free host link, GBA syntax checks and generator compilation). `make -C port contracts` passed. No code repairs needed; the pending menu probe remains outside baseline coverage.
 HANDOFF | FROM=astra | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
+HANDOFF | FROM=astra | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and port contracts passed without repairs; dispatcher and Python syntax checks passed. Menu probe and ARM runtime untested.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=Baseline already green; make and port contracts passed. No source repairs or entry-state changes.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and port contracts passed without edits to code. Dispatcher and menu-probe Python syntax passed; probe not run.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and contracts passed at 39a2717 without source changes; no ARM runtime verification.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and port contracts passed at dcc99a8 without repairs. Dispatcher and probe Python syntax passed; probe not run.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and contracts passed at 255088c without repairs. Dispatcher and Python syntax passed; menu probe not run.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and contracts passed at d1a8f2f without repairs. Dispatcher and probe generator parsed; no ARM runtime test.
