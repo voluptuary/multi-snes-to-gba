@@ -962,3 +962,22 @@ Normal finish, replay, B exit, both titles' SRAM and restart checks passed.
 Preview: `build/native/intro-preview.png`. Fades are approximate; no
 audio or hardware timing claim. Completion and B lead to the development
 party preview until the map reload and script continuation are ported.
+
+### EBGSB native Onett flyover
+
+After review, the cold `$C5:E70B` route displays three camera pans
+and captions. Build-time conversion unwraps the visible map strips,
+combines fixed signs/lights/mailbox with terrain and packs 8bpp tiles.
+The native renderer streams rows into a 64×32 tile ring, uses 16.16
+displacements checked against the source, and renders the `$E1:0B86`
+caption data with the large font and the player's RAM name. The
+viewport crops at (8,32). This specializes the visual sequence, not a
+general map loader or script executor. Music, playable world, dynamic
+objects, complete transition timing and physical hardware remain open.
+
+`make`, `make -C port launcher-art-check menu-probe-check` passed.
+All 24 full-brightness mGBA crops matched the verified SNES reference
+in 5-bit color, including three default-name-route captions. Replay,
+B exit, SRAM isolation and process restart passed for both titles.
+Preview: `build/native/onett-preview.png`. The development build stops
+at party preview after the house caption, before the bedroom sequence.

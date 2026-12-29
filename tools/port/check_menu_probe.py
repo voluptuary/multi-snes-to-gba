@@ -82,6 +82,37 @@ def run(retained=None):
         advance(0, timing[-1]-timing[0]+24-elapsed)
         print(f"Beginnings: 29 source crops, {different} one-step color differences")
 
+    def onett():
+        from PIL import Image
+        from tools.port.onett_art import SHOTS
+
+        for i in range(12):
+            advance(int(i < 3), 1)
+            if gba.gba_read(0x04000000) & 0xffff == 0x100:
+                break
+        else:
+            raise ValueError("Onett camera did not start")
+        preview = Image.new("RGB", (720, 320))
+        pixels = (c_uint16 * 38400)()
+        # The first visible Mode 0 frame is the first camera sample.
+        frame = SHOTS[0][0]
+        for shot, (_, _, samples, caption) in enumerate(SHOTS):
+            for target in (*samples, caption):
+                advance(0, target-frame)
+                frame = target
+                gba.gba_picture(pixels)
+                ref = Image.open(BUILD / f"onett-ref-{target}.png")
+                for pos, (p, (r, g, b)) in enumerate(zip(pixels, ref.getdata())):
+                    if p != ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)):
+                        raise ValueError(f"Onett frame {target}: mismatch at {pos%240},{pos//240}")
+                if target in (samples[-2], caption):
+                    screen = Image.new("RGB", (240, 160))
+                    screen.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
+                    preview.paste(screen, (shot*240, 160 if target == caption else 0))
+        preview.save(BUILD / "onett-preview.png")
+        advance(0, 2888-frame)
+        print("Onett: three pans and captions matched 24 source crops")
+
     images = list(verified_images())
 
     def label(x, y, text):
@@ -246,7 +277,7 @@ def run(retained=None):
             press(8)
         label(32, 134, "Are you sure?")
         if game:
-            press(1)
+            onett()
         else:
             intro()
         label(21, 128, "Gameplay not ported.")
@@ -257,15 +288,14 @@ def run(retained=None):
         label(106, 93, "3")
         label(200, 93, "42")
         press(2)
-        if not game:
-            # A second confirmation after completing the roll must reset
-            # the scene, and a held B must not dismiss the preview too.
-            press(1)
-            if gba.gba_read(0x04000000) & 0xffff != 0x700:
-                raise ValueError("scene restart failed")
-            press(2)
-            label(21, 128, "Gameplay not ported.")
-            press(2)
+        # A second confirmation after completion must reset the scene,
+        # and a held B must not dismiss the preview too.
+        press(1)
+        if gba.gba_read(0x04000000) & 0xffff != (0x100 if game else 0x700):
+            raise ValueError("scene restart failed")
+        press(2)
+        label(21, 128, "Gameplay not ported.")
+        press(2)
         for i, value in enumerate(names[:4]):
             label(49, 12+29*i, value)
         label(148, 56 if game else 27, names[5 if game else 4])

@@ -112,11 +112,15 @@ def art(game, image, scene=None):
 
 def menu_header(path):
     from tools.port.intro_art import scene_header
+    from tools.port.onett_art import onett_header
     games = []
     for game, image in verified_images():
         def scene(emu):
-            scene_header(emu, image, path.with_name("eb_intro_art.h"))
-        games.append(art(game, image, scene if game == "ebbr" else None))
+            if game == "ebbr":
+                scene_header(emu, image, path.with_name("eb_intro_art.h"))
+            else:
+                onett_header(emu, image, path.with_name("eb_onett.h"))
+        games.append(art(game, image, scene))
     with path.open("w") as out:
         for key in games[0]:
             kind = "uint16_t" if key in ("palette", "font") else "uint8_t"
