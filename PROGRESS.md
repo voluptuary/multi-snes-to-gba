@@ -1033,3 +1033,15 @@ Up→NW and Right→SE retries beside the bed. `reset-thumb-check` passed
 contracts and diff checks passed. The source still chooses the retry:
 map/NPC collision, accepted-step timing and interactive rendering remain
 to be lifted before enabling D-pad movement in the development cartridge.
+
+### Native title screens before file selection
+
+The development menu cartridge now shows both patch titles after credits.
+Beginnings scales only the 256×96 logo band to 232×87 so the glow fits
+with four spare pixels on either side. Small lettering stays 1:1. BG0
+updates 38 globe cells every ten VBlanks across six phases. Giygas Strikes
+Back uses the unscaled (8,48) crop; all non-background pixels fit.
+`make`, `menu-probe-check`, `launcher-art-check` and diff checks passed.
+mGBA verified margins, all phases, A/Start, and both restart paths. See
+`build/native/{beginnings,giygas}-title-preview.png`. Title reveals, idle
+demos, audio and original input timing are not implemented here.

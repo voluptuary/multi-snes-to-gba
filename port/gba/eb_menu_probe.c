@@ -390,10 +390,50 @@ static uint32_t recognized(const volatile uint8_t *save, uint32_t game)
 }
 #endif
 
+static void title_screen(uint32_t game)
+{
+    /* Opening returns in forced blank. BG0 block 24 follows the shared
+     * 8bpp tiles; only the rotating globe's cells change during VBlank. */
+    volatile uint16_t *tiles = (volatile uint16_t *)0x06000000;
+    volatile uint16_t *map = (volatile uint16_t *)0x0600c000;
+    volatile uint16_t *palette = (volatile uint16_t *)0x05000000;
+    const uint16_t *gfx = game ? gsb_title_tiles : eb_title_tiles;
+    const uint16_t *cells = game ? gsb_title_map : eb_title_map;
+    const uint16_t *colors = game ? gsb_title_colors : eb_title_colors;
+    uint16_t size = game ? sizeof(gsb_title_tiles)/2 : sizeof(eb_title_tiles)/2;
+    uint16_t inks = game ? sizeof(gsb_title_colors)/2 : sizeof(eb_title_colors)/2;
+    for (uint16_t i = 0; i < size; ++i) tiles[i] = gfx[i];
+    for (uint16_t i = 0; i < 640; ++i) map[i] = cells[i];
+    for (uint16_t i = 0; i < inks; ++i) palette[i] = colors[i];
+    IO(8) = 0x1880;
+    IO(0x10) = IO(0x12) = 0;
+    uint16_t held = ~IO(0x130) & 9;
+    uint16_t phase = 0, ticks = 0;
+    const uint16_t count = sizeof(eb_title_cells)/2;
+    for (;;) {
+        while (IO(6) >= 160) {}
+        while (IO(6) < 160) {}
+        IO(0) = 0x100;
+        uint16_t keys = ~IO(0x130) & 9;
+        if (keys & ~held) break;
+        held = keys;
+        if (game == EB_GAME_EBGSB) continue;
+        if (ticks == 10) {
+            ticks = 0;
+            if (++phase == 6) phase = 0;
+            for (uint16_t i = 0; i < count; ++i)
+                map[eb_title_cells[i]] = eb_title_globe[phase*count+i];
+        }
+        ++ticks;
+    }
+    IO(0) = 128;
+}
+
 void __wrap_opening(uint32_t game)
 {
     if (game > EB_GAME_EBGSB) return;
     __real_opening(game);
+    title_screen(game);
     volatile uint8_t *cart = (volatile uint8_t *)0x0e000000;
 #ifdef EB_MENU_CART
     const uint8_t *prefix = eb_prefix[game];

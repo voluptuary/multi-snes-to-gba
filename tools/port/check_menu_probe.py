@@ -74,6 +74,31 @@ def run(retained=None):
         advance(key, 3)
         advance(0, 5)
 
+    def title_screen(game):
+        from PIL import Image
+
+        pixels = (c_uint16 * 38400)()
+        phases = []
+        name = "giygas" if game else "beginnings"
+        for i in range(1 if game else 6):
+            ref = Image.open(BUILD / f"{name}-title-{i}.png")
+            phases.append([(r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)
+                           for r, g, b in ref.getdata()])
+        for i in range(len(phases)+1):
+            gba.gba_picture(pixels)
+            if not i:
+                start = phases.index(list(pixels))
+                if any(pixels[y*240+x] != pixels[0] for y in range(160)
+                       for x in (0, 1, 2, 3, 236, 237, 238, 239)):
+                    raise ValueError(f"{name} title glow touches screen edge")
+                preview = Image.new("RGB", (240, 160))
+                preview.putdata([(p >> 10 << 3, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
+                preview.save(BUILD / f"{name}-title-preview.png")
+            if list(pixels) != phases[(start+i)%len(phases)]:
+                raise ValueError(f"{name} title phase mismatch")
+            advance(0, 10)
+        print(f"{name}: title margins and {len(phases)} phase(s) verified")
+
     def intro():
         from PIL import Image
 
@@ -230,6 +255,9 @@ def run(retained=None):
         gba.gba_write(0x02034020, 0x45424d50)
         advance(8, 4)
         advance(0, 60)
+        title_screen(game)
+        press(1 if retained is not None else 8)
+        advance(0, 30)
         label(28, 41, "Start New Game")
         if retained is not None:
             label(28, 11, "Start New Game")
