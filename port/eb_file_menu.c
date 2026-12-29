@@ -175,33 +175,6 @@ const char eb_name_keys[EB_KEY_ROWS][EB_KEY_COLUMNS+1] = {
     "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz"
 };
 
-static uint16_t seed_word(const uint8_t *p)
-{
-    return (uint16_t)(p[0] | (p[1] << 8));
-}
-
-// SRC: $C1:FD0E | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
-void eb_game_seed(eb_game_seed_t *out, const uint8_t table[80])
-{
-    /* Four 20-byte entries at $D5:F5F5. Capture the arguments for the
-     * pending stat routines, not their outputs. The bounded index never
-     * carries out of the shift/add product. */
-    for (uint16_t i = 0; i < 4; ++i) {
-        const uint8_t *row = table + 20*i;
-        eb_member_seed_t *member = &out->party[i];
-        member->level_input = seed_word(row+6);
-        member->experience_input = seed_word(row+8);
-        for (uint16_t j = 0; j < 14; ++j)
-            member->items[j] = j < 10 ? row[10+j] : 0;
-        member->scale = 0x400;
-    }
-    // SRC: $C1:FDF6 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
-    /* Three ASLs wrap to 16 bits. No C/N/Z/V output is consumed here. */
-    out->cash = seed_word(table+4);
-    out->x = (uint16_t)(seed_word(table) << 3);
-    out->y = (uint16_t)(seed_word(table+2) << 3);
-}
-
 // SRC: $C1:EC04 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 // SRC: $C1:E57F | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 static void naming_keys(eb_file_menu_t *menu, uint16_t pressed)

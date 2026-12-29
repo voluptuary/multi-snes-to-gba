@@ -46,6 +46,11 @@ $C1:FAC0	eb_name_review	16	16	$7E	$C1	verified
 $C1:FD0E	eb_new_member	16	16	$7E	$C1	verified
 $C1:D8D0	eb_member_stats	16	16	$7E	$C1	verified
 $C1:D9E9	eb_member_experience	16	16	$7E	$C1	verified
+# Fourth member, silent new-game levels only. Both patches: menu-check.
+$C1:D109	eb_silent_level	16	16	$7E	$C1	verified
+$C1:D08B	eb_stat_growth	16	16	$7E	$C1	verified
+$C4:5F7B	eb_growth_roll	16	16	$7E	$C4	verified
+$C0:8E9A	eb_random_byte	16	16	$7E	$C0	verified
 $C1:FDF6	eb_new_world	16	16	$7E	$C1	verified
 $C0:B65F	eb_initial_position	16	16	$7E	$C0	verified
 $C0:64D4	eb_party_ready	16	16	$7E	$C0	verified

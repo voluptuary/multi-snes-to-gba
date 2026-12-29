@@ -37,7 +37,7 @@ baseline:
 	$(CC) -std=c11 -Wall -Wextra -Werror -shared -fPIC -Wl,-z,defs \
 		-Wl,--require-defined=eb_reset_prepare,--require-defined=eb_save_startup \
 		-Wl,--require-defined=eb_menu_open,--require-defined=eb_menu_keys \
-		port/eb_reset_state.c port/eb_save.c port/eb_file_menu.c -o build/eb-hal-baseline.so
+		port/eb_reset_state.c port/eb_save.c port/eb_file_menu.c port/eb_party.c -o build/eb-hal-baseline.so
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iport tools/port/hal_smoke.c \
 		-Lbuild -l:eb-hal-baseline.so -Wl,-rpath,'$$ORIGIN' -o build/hal-smoke
 	./build/hal-smoke

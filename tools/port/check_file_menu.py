@@ -3,6 +3,7 @@ from ctypes import (CDLL, POINTER, Structure, byref, c_uint8, c_uint16, c_uint32
                     memset, sizeof)
 
 from tools.emu.frontend import Emulator
+from tools.port.menu_probe import growth_data
 from tools.port.reset_contracts import ROOT, verified_images
 
 
@@ -217,6 +218,38 @@ class GameSeed(Structure):
                 ("party", MemberSeed * 4)]
 
 
+class Member(Structure):
+    _fields_ = [("experience", c_uint32), ("hp", c_uint16), ("pp", c_uint16),
+                ("level", c_uint8), ("stats", c_uint8 * 7)]
+
+
+class Party(Structure):
+    _fields_ = [("random", c_uint16), ("auxiliary", c_uint16), ("members", Member * 4)]
+
+
+def check_growth(lib, game, image, seed, levels):
+    trial = GameSeed.from_buffer_copy(seed)
+    trial.party[3].experience = 0
+    data = growth_data(image)
+    for level, (rng, record) in enumerate(levels, 1):
+        party = Party()
+        party.random = int.from_bytes(levels[0][0][:2], "little")
+        party.auxiliary = int.from_bytes(levels[0][0][2:], "little")
+        trial.party[3].level = level
+        if not lib.eb_party_init(byref(party), byref(trial), data, int(game == "ebgsb")):
+            raise ValueError(f"{game}: rejected level {level}")
+        member = party.members[3]
+        if (bytes(party)[:4] != rng or member.level != record[5]
+                or bytes(member)[4:8] != record[10:14]
+                or bytes(member.stats) != record[28:35]):
+            raise ValueError(f"{game}: growth mismatch at level {level}")
+    party.random = int.from_bytes(levels[0][0][:2], "little")
+    party.auxiliary = int.from_bytes(levels[0][0][2:], "little")
+    if not lib.eb_party_init(byref(party), byref(seed), data, int(game == "ebgsb")):
+        raise ValueError(f"{game}: rejected new game")
+    return party
+
+
 def check_names(game, image):
     """Exercise each field to saturation before accepting with Start."""
     ebb = game == "ebbr"
@@ -230,13 +263,17 @@ def check_names(game, image):
         page, edit, result, review = 0xc1ec04, 0xc1e57f, 0xc1ec80, 0xc1fac0
         accept, member, world, position, ready = 0xc1fcd0, 0xc1fd0e, 0xc1fdf6, 0xc0b65f, 0xc064d4
         stats, experience = 0xc1d8d0, 0xc1d9e9
+        level, growth, bounded, random = 0xc1d109, 0xc1d08b, 0xc45f7b, 0xc08e9a
+        helpers = {level, growth, bounded, random}
+        seen = set()
+        levels = []
         sequence = [review, accept] + [member, stats]*4 + [experience, world, position, ready]
         lib = CDLL(str(ROOT / "build/eb-reset-test.so"))
         lib.eb_game_seed.restype = None
         seed = GameSeed()
         lib.eb_game_seed(byref(seed), image[0x15f5f5:0x15f645])
         number = 0
-        for pc in {page, edit, result, *sequence}:
+        for pc in {page, edit, result, *sequence, *helpers}:
             emu.watch(pc)
         expected = [page, edit, result]*len(fields) + sequence
         for _ in range(7000):
@@ -245,6 +282,17 @@ def check_names(game, image):
                 continue
             r = emu.regs()
             if emu.frame < 1110:
+                continue
+            if hit.pc in helpers:
+                if number != 4:
+                    continue
+                if r["db"] != 0x7e or r["m8"] or r["x8"] or r["e"]:
+                    raise ValueError(f"{game}: unexpected growth entry {r}")
+                seen.add(hit.pc)
+                if hit.pc == level:
+                    if (r["a"], r["x"]) != (4, 0):
+                        raise ValueError(f"{game}: unexpected level-up arguments {r}")
+                    levels.append((emu.read(0x7e0024, 4), emu.read(0x7e99ce+285, 35)))
                 continue
             if (r["pbpc"] != expected.pop(0) or r["db"] != 0x7e or r["m8"] or r["x8"] or r["e"]):
                 raise ValueError(f"{game}: unexpected naming entry {r}")
@@ -258,6 +306,11 @@ def check_names(game, image):
                     raise ValueError(f"{game}: wrong member seed {r}")
                 continue
             if hit.pc == experience:
+                if seen != helpers or len(levels) != seed.party[3].level-1:
+                    raise ValueError(f"{game}: incomplete level progression")
+                levels.append((emu.read(0x7e0024, 4), emu.read(0x7e99ce+285, 35)))
+                number = 0
+                native = check_growth(lib, game, image, seed, levels)
                 amount = int.from_bytes(emu.read(r["d"]+14, 4), "little")
                 if (r["a"], r["x"], amount) != (4, 0, seed.party[3].experience):
                     raise ValueError(f"{game}: wrong experience seed {r} {amount}")
@@ -277,10 +330,16 @@ def check_names(game, image):
                     raise ValueError(f"{game}: wrong initial position or cash")
                 for i, member_seed in enumerate(seed.party):
                     base = 0x7e99d8 + i*95
+                    m = native.members[i]
+                    if (emu.read(base-5, 9) != bytes([m.level])+bytes(m)[:8]
+                            or emu.read(base+11, 14) != bytes(m.stats)*2
+                            or emu.read(base+59, 4) != m.hp.to_bytes(2, "little")*2
+                            or emu.read(base+65, 4) != m.pp.to_bytes(2, "little")*2):
+                        raise ValueError(f"{game}: member {i} stats or experience")
                     if (emu.read(base+25, 14) != bytes(member_seed.items)
                             or emu.read(base+69, 2) != member_seed.scale.to_bytes(2, "little")):
                         raise ValueError(f"{game}: member {i} initial state")
-                print(f"{game}: naming order, widths, review and initial party verified")
+                print(f"{game}: naming, review, all {len(levels)} levels, RNG and party verified")
                 return
             index, dest, width, length = fields[0]
             if hit.pc == page:

@@ -122,6 +122,18 @@ static const snes_flag_contract_t eb_member_stats = {0xc1d8d0, 16, 16, 0x7e, 0xc
 // SRC: $C1:D9E9 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 static const snes_flag_contract_t eb_member_experience = {0xc1d9e9, 16, 16, 0x7e, 0xc1};
 
+// SRC: $C1:D109 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_silent_level = {0xc1d109, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:D08B | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_stat_growth = {0xc1d08b, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C4:5F7B | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
+static const snes_flag_contract_t eb_growth_roll = {0xc45f7b, 16, 16, 0x7e, 0xc4};
+
+// SRC: $C0:8E9A | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_random_byte = {0xc08e9a, 16, 16, 0x7e, 0xc0};
+
 // SRC: $C1:FDF6 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 static const snes_flag_contract_t eb_new_world = {0xc1fdf6, 16, 16, 0x7e, 0xc1};
 

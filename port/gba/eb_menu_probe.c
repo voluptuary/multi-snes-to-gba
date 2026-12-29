@@ -22,12 +22,35 @@ static void name_text(uint16_t x, uint16_t y, const uint8_t *name)
         map[32*y+x+i] = name[i] - 0x30 - ' ';
 }
 
+static void number(uint16_t right, uint16_t y, uint32_t value)
+{
+    do {
+        map[32*y+right--] = '0' - ' ' + value%10;
+        value /= 10;
+    } while (value);
+}
+
 static void draw_names(const eb_file_menu_t *m)
 {
     static const char *const labels[] = {
         "HERO", "GIRL", "FRIEND", "OTHER FRIEND", "PET", "FAVORITE FOOD", "FAVORITE THING"
     };
-    if (m->screen == EB_REVIEW || m->screen == EB_INITIALIZED) {
+    if (m->screen == EB_INITIALIZED) {
+        text(2, 5, "PARTY    LV   HP  PP    XP");
+        for (uint16_t i = 0; i < 4; ++i) {
+            const eb_member_t *member = &m->party.members[i];
+            uint16_t y = 7+2*i;
+            name_text(2, y, m->names[i]);
+            number(12, y, member->level);
+            number(17, y, member->hp);
+            number(21, y, member->pp);
+            number(27, y, member->experience);
+        }
+        text(2, 15, "GAMEPLAY NOT PORTED");
+        text(2, 18, "B REVIEW   NAMES NOT SAVED");
+        return;
+    }
+    if (m->screen == EB_REVIEW) {
         uint16_t y = 5;
         for (uint16_t i = 0; i < 7; ++i) {
             if (!m->names[i][0])
@@ -35,9 +58,9 @@ static void draw_names(const eb_file_menu_t *m)
             text(2, y, labels[i]);
             name_text(19, y++, m->names[i]);
         }
-        text(2, 14, m->screen == EB_REVIEW ? "A CONFIRM" : "GAMEPLAY NOT PORTED");
+        text(2, 14, "A CONFIRM");
         text(2, 16, "NAMES NOT SAVED");
-        text(2, 18, m->screen == EB_REVIEW ? "B EDIT" : "B REVIEW");
+        text(2, 18, "B EDIT");
         return;
     }
     text(2, 5, labels[m->field]);
@@ -68,6 +91,8 @@ static void draw(const eb_file_menu_t *m, uint32_t result)
         };
         if (m->screen >= EB_NAMING) {
             draw_names(m);
+            if (result == EB_MENU_ERROR)
+                text(2, 14, "INVALID PARTY DATA");
             return;
         }
         const char *const *items = m->screen == EB_SPEED ? speed :
@@ -148,6 +173,7 @@ void __wrap_opening(uint32_t game)
 #ifdef EB_MENU_CART
     const uint8_t *prefix = eb_prefix[game];
     const uint8_t *seed = eb_seed_table[game];
+    const uint8_t *growth = eb_growth[game];
     if (!recognized(cart + game * EB_SAVE_BYTES, game)) {
         setup_text();
         for (uint16_t i = 0; i < 32 * 20; ++i)
@@ -168,6 +194,7 @@ void __wrap_opening(uint32_t game)
     *arm = 0;
     const uint8_t *prefix = (const uint8_t *)0x02034000;
     const uint8_t *seed = (const uint8_t *)0x02034040;
+    const uint8_t *growth = seed + 80;
 #endif
     eb_slot_image_t *scratch = (eb_slot_image_t *)0x02030000;
     eb_file_menu_t menu;
@@ -189,7 +216,14 @@ void __wrap_opening(uint32_t game)
         uint32_t result = eb_menu_keys(&menu, keys);
         if (review && menu.screen == EB_REVIEW && (pressed & 1)) {
             eb_game_seed(&menu.seed, seed);
-            menu.screen = EB_INITIALIZED;
+            /* Cold-reset words at $C0:8121/8127. Pre-menu RNG consumers
+             * aren't ported yet; keep the preview reproducible. */
+            menu.party.random = 0x1234;
+            menu.party.auxiliary = 0x5678;
+            if (eb_party_init(&menu.party, &menu.seed, growth, game))
+                menu.screen = EB_INITIALIZED;
+            else
+                result = EB_MENU_ERROR;
         }
         if (result == EB_MENU_NEW || result == EB_MENU_SETUP)
             result = eb_menu_begin_setup(&menu, scratch);

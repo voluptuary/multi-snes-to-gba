@@ -1,5 +1,5 @@
 """Execute the freestanding Thumb reset HAL on the host, never on real saves."""
-from ctypes import CDLL, POINTER, sizeof
+from ctypes import CDLL, POINTER, byref, sizeof
 from functools import reduce
 from operator import xor
 from struct import iter_unpack, pack
@@ -10,10 +10,12 @@ from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_A
                                UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC)
 
 from tools.port.check_reset_state import State, SpriteLists
+from tools.port.check_file_menu import GameSeed, Party
+from tools.port.menu_probe import growth_data
 from tools.port.reset_contracts import ROOT, verified_images
 
 ROM, RAM, SAVE = 0x08000000, 0x02000000, 0x0e000000
-STOP = ROM + 0xff0
+STOP = ROM + 0xfff0
 
 
 def test_record(size, seed):
@@ -58,7 +60,7 @@ def main():
 
     def boot():
         machine = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
-        machine.mem_map(ROM, 4096)
+        machine.mem_map(ROM, 65536)
         machine.mem_write(ROM, (build / "eb-reset.bin").read_bytes())
         machine.mem_map(RAM, 8192)
         machine.mem_map(SAVE, 32768)
@@ -92,6 +94,23 @@ def main():
     sizes = []
     for game, image in verified_images():
         choice = {"ebbr": 0, "ebgsb": 1}[game]
+        seed = GameSeed()
+        rows = image[0x15f5f5:0x15f645]
+        growth = growth_data(image)
+        host.eb_game_seed.restype = None
+        host.eb_game_seed(byref(seed), rows)
+        cpu.mem_write(RAM+256, rows+growth)
+        call("eb_game_seed", RAM, RAM+256)
+        if cpu.mem_read(RAM, sizeof(seed)) != bytes(seed):
+            raise ValueError(f"{game}: Thumb party seed mismatch")
+        for rng in (0x56781234, 0x00000000, 0xffffffff):
+            party = Party(rng & 65535, rng >> 16)
+            cpu.mem_write(RAM+128, bytes(party))
+            if (not host.eb_party_init(byref(party), byref(seed), growth, choice)
+                    or not call("eb_party_init", RAM+128, RAM, RAM+336, choice)
+                    or cpu.mem_read(RAM+128, sizeof(party)) != bytes(party)):
+                raise ValueError(f"{game}: Thumb growth mismatch for {rng:x}")
+        print(f"{game}: Thumb party initialization matched three RNG states")
         base = SAVE + choice * 8192
         cpu.mem_write(SAVE, b"\xff" * 32768)
         writes.clear()

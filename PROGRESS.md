@@ -823,3 +823,20 @@ extracts the table locally; the overlay injects synthetic bytes.
 `make`, `menu-cart`, `menu-probe-check`, `reset-thumb-check`, `menu-check`
 and Thumb header syntax passed. A on review stages the seed only. Stat
 calculation, experience application, intro and playable world remain open.
+
+### Native new-game party growth
+
+`port/eb_party.c` now handles initial stats, fourth-member silent levels
+and the below-threshold XP grant. Both traces verified `$C1:D109/D08B`,
+`$C4:5F7B`, `$C0:8E9A` at 16/16, DBR `$7E`, PBR as addressed. The
+`$C1:D8D0` CPX branch and `$C1:D6AB` PP gate differ by patch. Tables
+come from `$D5:EA70`, `$C3:F2B1` and the fourth `$D5:8F49` block.
+`menu-check` compared RNG, HP, PP and seven stats at every level using
+the observed starting RNG and compared all four members at `$C0:64D4`.
+EBBR reached level 27, EBGSB 15. Not general battle leveling or PSI.
+
+`make`, strict Thumb header syntax, `menu-cart`, `menu-probe-check` and
+`reset-thumb-check` passed. Thumb matched host for three seeds per title;
+mGBA displayed the synthetic party after confirmation and retained SRAM.
+The preview starts at cold RNG words pending menu draw accounting. No
+gameplay, persisted names or physical hardware claim.

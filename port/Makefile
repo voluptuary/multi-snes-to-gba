@@ -15,7 +15,7 @@ OBJS   := $(patsubst $(GEN)/%.c,$(OBJ)/%.o,$(SRC)) $(patsubst core/%.c,$(OBJ)/co
 $(GEN)/libsmas.so: $(OBJS)
 	$(CC) -shared -o $@ $^
 
-EB_HAL := eb_reset_state.c eb_save.c eb_file_menu.c
+EB_HAL := eb_reset_state.c eb_save.c eb_file_menu.c eb_party.c
 .PHONY: contracts reset-check reset-thumb-check menu-check menu-probe menu-probe-check
 contracts:
 	$(PYTHON) ../tools/port/contracts.py
@@ -46,7 +46,7 @@ reset-check: contracts
 reset-thumb-check: reset-check
 	arm-none-eabi-gcc -mcpu=arm7tdmi -mthumb -Os -std=c11 -Wall -Wextra -Werror \
 		-ffreestanding -nostdlib -fno-jump-tables -Wl,-Ttext=0x08000000,-e,eb_reset_prepare \
-		$(EB_HAL) -o ../build/eb-reset.elf
+		$(EB_HAL) -lgcc -o ../build/eb-reset.elf
 	arm-none-eabi-objcopy -O binary ../build/eb-reset.elf ../build/eb-reset.bin
 	cd .. && $(PYTHON) -m tools.port.check_reset_thumb
 

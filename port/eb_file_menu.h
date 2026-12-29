@@ -2,23 +2,12 @@
 #define EB_FILE_MENU_H
 
 #include "eb_save.h"
+#include "eb_party.h"
 
 enum { EB_FILES, EB_ACTIONS, EB_COPY_TO, EB_CONFIRM_ERASE,
        EB_SPEED, EB_SOUND, EB_WINDOW, EB_NAMING, EB_REVIEW, EB_INITIALIZED };
 enum { EB_CANCEL, EB_CONTINUE, EB_COPY, EB_DELETE, EB_SETUP };
 
-/* Partial new-game projection, not a save record. */
-typedef struct {
-    uint16_t level_input, experience_input, scale;
-    uint8_t items[14];
-} eb_member_seed_t;
-
-typedef struct {
-    uint16_t x, y, cash;
-    eb_member_seed_t party[4];
-} eb_game_seed_t;
-
-void eb_game_seed(eb_game_seed_t *out, const uint8_t table[80]);
 enum { EB_MENU_STAY, EB_MENU_NEW, EB_MENU_LOAD, EB_MENU_SETUP, EB_MENU_ERROR };
 
 typedef struct {
@@ -34,6 +23,7 @@ typedef struct {
     uint8_t names[7][10];
     uint8_t field, column, line;
     eb_game_seed_t seed;
+    eb_party_t party;
 } eb_file_menu_t;
 
 /* Caller retains the initialized cartridge and patch prefix. */
