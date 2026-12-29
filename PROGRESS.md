@@ -647,3 +647,4 @@ HANDOFF | FROM=flint | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
 Baseline recheck after watchdog recovery: `make` passed (ROM-free host link, GBA syntax checks and generator compilation). `make -C port contracts` passed. No code repairs needed; the pending menu probe remains outside baseline coverage.
 HANDOFF | FROM=astra | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and port contracts passed without repairs; dispatcher and Python syntax checks passed. Menu probe and ARM runtime untested.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=Baseline already green; make and port contracts passed. No source repairs or entry-state changes.
