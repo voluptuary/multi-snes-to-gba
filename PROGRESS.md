@@ -663,3 +663,4 @@ HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free baseline and con
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and contracts passed at b957c1e without repairs. Dispatcher and probe generator parsed; ARM runtime and menu probe untested.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=05dc945 passed ROM-free make and port contracts without repairs. Dispatcher and probe generator syntax passed; probe and ARM runtime untested.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=f0ca2ac passed ROM-free make and contracts without repairs. Separate port-check blocked by missing baserom_usa.sfc.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=c0b482c passed ROM-free make and contracts without repairs. Dispatcher and probe generator syntax passed; ARM runtime and probe not tested.
