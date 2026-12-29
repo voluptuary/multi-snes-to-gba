@@ -1,6 +1,24 @@
 #include "eb_intro.h"
 #include "eb_save.h"
 
+/* EBGSB: style zero, no water or speed boost. A=direction, X=surface
+ * flags, caller D+14 holds the coordinate. The two CLC/ADC chains at
+ * $C0:3000 and $C0:3288 each propagate low-word carry to the high word.
+ * Unsigned addition wraps both words; N/Z/V and final C are not consumed.
+ * The source tables are at DBR:4DD6 and DBR:4F96 (vertical rotated by 6). */
+// SRC: $C0:2D8F | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+uint32_t eb_walk_x(uint32_t x, uint16_t direction)
+{
+    static const int32_t speed[8] = {0, 63718, 90112, 63718, 0, -63718, -90112, -63718};
+    return direction < 8 ? x + (uint32_t)speed[direction] : x;
+}
+
+// SRC: $C0:3017 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+uint32_t eb_walk_y(uint32_t y, uint16_t direction)
+{
+    return direction < 8 ? eb_walk_x(y, (direction+6) & 7) : y;
+}
+
 // SRC: $C0:64E3 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
 {

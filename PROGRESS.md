@@ -1020,3 +1020,16 @@ through 3950 exactly, plus prior intro, menu and restart checks. `make`,
 `menu-cart`, `launcher-art-check` and diff checks passed. This specializes
 the display, not the event interpreter or movement routines. Development
 preview resumes after 3950; no playable movement, audio or hardware test.
+
+### EBGSB first player-directed coordinate candidates
+
+Held D-pad first entered `$C0:2D8F` (X) and `$C0:3017` (Y) at frame
+3925 in the default-name trace. Native `eb_walk_x/y` implement only the
+normal dry-floor 16.16 path: cardinal 90112, diagonal 63718 per axis.
+`menu-check` forked the same post-dismount state eight ways and matched
+20 candidate coordinates at `$C0:3015/329D`, including the source's
+Up→NW and Right→SE retries beside the bed. `reset-thumb-check` passed
+64 axis/wrap cases. `make`, `menu-probe-check`, `launcher-art-check`,
+contracts and diff checks passed. The source still chooses the retry:
+map/NPC collision, accepted-step timing and interactive rendering remain
+to be lifted before enabling D-pad movement in the development cartridge.

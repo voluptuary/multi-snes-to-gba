@@ -111,3 +111,6 @@ $C0:75DD	eb_intro_dequeue_ebgsb	16	16	$7E	$C0	verified
 # $EF:0BFA host erase isolation checked across six synthetic pairs; entry contract unchanged.
 # Host eb_slot_copy occupied-to-empty and rejection fixtures only; no new entry evidence.
 # $EF:0683/$EF:0825 host startup: single and double payload damage on six blank pairs; entry contracts unchanged.
+# EBGSB only: normal dry-floor candidate steps; no water, boost or collision decision.
+$C0:2D8F	eb_walk_x	16	16	$7E	$C0	lifted
+$C0:3017	eb_walk_y	16	16	$7E	$C0	lifted

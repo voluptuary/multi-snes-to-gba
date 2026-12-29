@@ -80,6 +80,16 @@ def main():
             raise RuntimeError(f"{name} did not return")
         return cpu.reg_read(UC_ARM_REG_R0)
 
+    # EBGSB normal walking, including both low-word and 32-bit wrap.
+    dx = (0, 63718, 90112, 63718, 0, -63718, -90112, -63718)
+    dy = (-90112, -63718, 0, 63718, 90112, 63718, 0, -63718)
+    for pos in (0, 0x1fb89fe0, 0x04528000, 0xffffffff):
+        for direction in range(8):
+            for fn, steps in (("eb_walk_x", dx), ("eb_walk_y", dy)):
+                if call(fn, pos, direction) != (pos+steps[direction]) & 0xffffffff:
+                    raise ValueError(f"{fn}: wrong step {direction} from {pos:#x}")
+    print("Thumb: EBGSB 64 normal walk axis and wrap checks passed")
+
     state, sprites = State(), SpriteLists()
     host = CDLL(str(build / "eb-reset-test.so"))
     host.eb_reset_prepare.argtypes = [POINTER(State), POINTER(SpriteLists)]

@@ -446,6 +446,59 @@ def trace_intro(emu, game, lib, selected_speed, image):
     raise ValueError(f"{game}: intro script not reached")
 
 
+def check_first_walk(emu, lib):
+    """Branch from the same dismount and compare candidate steps before collision."""
+    emu.unwatch()
+    for _ in range(4100):
+        emu.step(0)
+        if emu.read(0x7e0031, 4) == bytes.fromhex("38 1f e2 03"):
+            break
+    else:
+        raise ValueError("bedroom dismount not reached")
+    state = emu.save_state()
+    axes = {0xc02d8f: (lib.eb_walk_x, 0xc03015), 0xc03017: (lib.eb_walk_y, 0xc0329d)}
+    for entry, (fn, exit_pc) in axes.items():
+        fn.argtypes = [c_uint32, c_uint16]
+        fn.restype = c_uint32
+        emu.watch(entry)
+        emu.watch(exit_pc)
+    count = 0
+    for direction, keys in enumerate(("up", "up+right", "right", "down+right",
+                                      "down", "down+left", "left", "up+left")):
+        emu.load_state(state)
+        expected = [direction]
+        if direction in (0, 2):
+            expected.append(7 if direction == 0 else 3)  # slide around the bed
+        pending = None
+        for _ in range(128):
+            hit = emu.step(keys)
+            if not hit:
+                continue
+            r = emu.regs()
+            if hit.pc in axes:
+                if (pending or r["db"] != 0x7e or r["m8"] or r["x8"] or r["e"]
+                        or r["x"] & 12 or emu.read(0x7e9883, 2) != b"\0\0"):
+                    raise ValueError(f"unexpected bedroom walk contract: {r}")
+                if r["a"] != expected[0]:
+                    raise ValueError(f"wrong candidate direction: {keys}, {r}")
+                fn, exit_pc = axes[hit.pc]
+                pos = int.from_bytes(emu.read(r["d"]+14, 4), "little")
+                pending = (exit_pc, fn(pos, r["a"]))
+            else:
+                result = int.from_bytes(emu.read(r["d"]+26, 4), "little")
+                if pending != (hit.pc, result):
+                    raise ValueError(f"wrong walk coordinate: {keys}, {pending}, {result}")
+                pending = None
+                count += 1
+                if hit.pc == 0xc0329d:
+                    expected.pop(0)
+                    if not expected:
+                        break
+        else:
+            raise ValueError(f"walk timeout: {keys}")
+    print(f"ebgsb: {count} dry-floor candidate coordinates matched across eight directions")
+
+
 def check_names(game, image, presses, speed=2):
     """First A wakes the editor; zero manual presses uses Don't Care."""
     ebb = game == "ebbr"
@@ -539,6 +592,8 @@ def check_names(game, image, presses, speed=2):
                             or emu.read(base+69, 2) != member_seed.scale.to_bytes(2, "little")):
                         raise ValueError(f"{game}: member {i} initial state")
                 foreground = trace_intro(emu, game, lib, speed, image)
+                if not ebb and not presses:
+                    check_first_walk(emu, lib)
                 print(f"{game}: speed {speed}, {presses} A/field, {len(levels)} levels, RNG, party and "
                       f"intro ${int.from_bytes(foreground, 'little'):06X} verified")
                 return

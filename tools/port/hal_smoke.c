@@ -348,5 +348,9 @@ int main(void)
     check_intro_flag_writes();
     check_intro_flag_guards();
     check_intro_alternate_map();
+    assert(eb_walk_x(0xffff0000u, 2) == 0x6000);
+    assert(eb_walk_y(0x6000, 0) == 0xffff0000u);
+    assert(eb_walk_x(0, 3) == 63718 && eb_walk_y(0, 3) == 63718);
+    assert(eb_walk_x(42, 8) == 42 && eb_walk_y(42, 0xffff) == 42);
     return 0;
 }

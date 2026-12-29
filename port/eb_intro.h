@@ -28,6 +28,10 @@ enum {
 };
 
 void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script);
+/* EBGSB dry floor, normal walking style only. Direction 0=N, clockwise.
+ * These return candidate 16.16 positions, not collision-approved moves. */
+uint32_t eb_walk_x(uint32_t x, uint16_t direction);
+uint32_t eb_walk_y(uint32_t y, uint16_t direction);
 /* $C2:165E event flag write. IDs are one-based over flags[59] (1..472):
  * value 0 clears the bit and any nonzero 16-bit value sets it ($0100 sets).
  * Returns 1 after writing, even when the byte becomes zero; returns 0 for a
