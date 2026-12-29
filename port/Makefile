@@ -16,7 +16,7 @@ $(GEN)/libsmas.so: $(OBJS)
 	$(CC) -shared -o $@ $^
 
 EB_HAL := eb_reset_state.c eb_save.c eb_file_menu.c
-.PHONY: contracts reset-check reset-thumb-check menu-check menu-probe
+.PHONY: contracts reset-check reset-thumb-check menu-check menu-probe menu-probe-check
 contracts:
 	$(PYTHON) ../tools/port/contracts.py
 
@@ -27,6 +27,10 @@ menu-check: reset-check
 # Relink the local opening with a test-only file menu, never a cartridge.
 menu-probe: contracts
 	cd .. && $(PYTHON) -m tools.port.menu_probe
+
+menu-probe-check: menu-probe
+	$(MAKE) -C .. build/test.so
+	cd .. && $(PYTHON) -m tools.port.check_menu_probe
 
 # Host evidence only; no legacy core or cartridge generation.
 reset-check: contracts

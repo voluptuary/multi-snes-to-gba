@@ -718,3 +718,13 @@ local opening, a native 4bpp text view and file actions at `$08C00000`.
 `eb_menu_keys`, copy and erase. Plain `make` passed. This development
 wrapper expects synthetic EWRAM records, not hardware saves. No new
 cartridge or extracted game content was produced.
+
+### Launcher integration in mGBA
+
+`PATH="$PWD/build/usr/bin:$PATH" make -C port menu-probe-check` passed
+both choices in the existing opening image with a host-only memory
+overlay. Verified the linked bytes, file menu title and row tile IDs,
+button-driven Copy and confirmed Delete, all 16 KiB of synthetic
+EWRAM after each operation and return from the first title to the
+launcher for the second. Plain `make` passed. No on-disk cartridge
+changed. This is a development view, not the source art or gameplay.

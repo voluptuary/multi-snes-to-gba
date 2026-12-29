@@ -1,0 +1,97 @@
+"""Run the linked menu in a host-only mGBA overlay. Never write a ROM/save."""
+from ctypes import CDLL, c_uint8
+
+from tools.port.menu_probe import BUILD, ROOT
+
+ENGINE = 0x08c00000
+RAM = 0x02030000
+MAP = 0x06008000
+
+
+def run():
+    rom = BUILD / "The EarthBound Collection - Opening.gba"
+    original = (BUILD / "engine.bin").read_bytes()
+    probe = (BUILD / "menu-probe.bin").read_bytes()
+    if len(probe) < len(original) or len(probe) > 0x300000:
+        raise ValueError("invalid menu link extent")
+    with rom.open("rb") as source:
+        source.seek(ENGINE - 0x08000000)
+        before = source.read(len(probe))
+    if before != original.ljust(len(probe), b"\xff"):
+        raise ValueError("opening engine mismatch or occupied link space")
+    gba = CDLL(str(ROOT / "build/test.so"))
+    if gba.gba_open(bytes(rom)):
+        raise RuntimeError("mGBA could not open the development image")
+    for i, byte in enumerate(probe):
+        if before[i] != byte:
+            gba.gba_change_rom(ENGINE+i, byte)
+
+    def read(address, size):
+        buf = (c_uint8 * size)()
+        gba.gba_block(address, size, buf)
+        return bytes(buf)
+
+    def advance(keys, frames):
+        gba.gba_keys(keys)
+        for _ in range(frames):
+            gba.gba_frame()
+
+    def press(key):
+        advance(key, 3)
+        advance(0, 5)
+
+    def label(x, y, text):
+        raw = read(MAP + 2*(32*y+x), 2*len(text))
+        if raw != b"".join((ord(c)-32).to_bytes(2, "little") for c in text):
+            raise ValueError(f"expected {text!r} at {x},{y}; got {raw.hex()}")
+
+    if read(ENGINE, len(probe)) != probe:
+        raise ValueError("memory overlay differs from link")
+    for game, stride in enumerate((0x550, 0x500)):
+        advance(0, 520)
+        if game:
+            advance(64, 3)
+            advance(0, 70)
+        advance(1, 3)
+        advance(0, 290)
+        if gba.gba_read(0x0300039c) != game:
+            raise ValueError("wrong launcher choice")
+        prefix = bytes(range(1, 21))
+        blank = prefix.ljust(stride, b"\0")
+        occupied = bytearray(blank)
+        occupied[0x51 if game else 0x4a] = 1
+        fixture = bytearray(b"\xa5" * 16384)
+        start = game*8192
+        fixture[start:start+6*stride] = occupied*2 + blank*4
+        fixture[start+8190:start+8192] = (0x493 if game else 0x530).to_bytes(2, "little")
+        for i, byte in enumerate(fixture + prefix):
+            gba.gba_write8(RAM+i, byte)
+        advance(8, 4)
+        advance(0, 60)
+        label(2, 1, "GIYGAS STRIKES BACK" if game else "EARTHBOUND BEGINNINGS")
+        label(7, 6, "SAVED")
+        label(7, 8, "EMPTY")
+        press(1)
+        press(16)
+        label(2, 15, "COPY")
+        press(1)
+        press(1)
+        fixture[start+2*stride:start+4*stride] = occupied*2
+        label(7, 8, "SAVED")
+        if read(RAM, 16384) != fixture:
+            raise ValueError("unexpected changes after Copy")
+        for key in (1, 16, 16, 1):
+            press(key)
+        label(2, 13, "DELETE THIS FILE?")
+        press(128)
+        press(1)
+        fixture[start:start+2*stride] = blank*2
+        label(7, 6, "EMPTY")
+        if read(RAM, 16384) != fixture:
+            raise ValueError("unexpected changes after Delete")
+        press(2)
+        print(f"choice {game}: opening, rendered file rows, copy, delete and exit input passed")
+
+
+if __name__ == "__main__":
+    run()
