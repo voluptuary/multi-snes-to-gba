@@ -872,3 +872,13 @@ matched the host and checked synthetic queue wrap and current-kind
 suppression. `make`, Thumb header syntax, `reset-thumb-check`, `menu-cart`
 and `menu-probe-check` passed. Intro state is staged at party preview;
 no script execution, scene rendering or playable world yet.
+
+### Collection splash and cartridge labels
+
+The local `tebc-start.jpg` is packed at 240×160 into the existing title
+map and two palette banks. Both 112×72 shells retain the animated launcher
+layout, with contrasting labels derived from the supplied references and
+pixel lettering. `make -C port launcher-art-check menu-probe-check`,
+`python3 collection/test_native.py` and `make` passed. Actual mGBA frames
+verified title colors, every selected label pixel, both credits and return.
+Generated preview: `build/native/launcher-preview.png`. No media tracked.

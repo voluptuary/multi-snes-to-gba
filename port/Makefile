@@ -28,9 +28,16 @@ menu-check: reset-check
 menu-probe: contracts
 	cd .. && $(PYTHON) -m tools.port.menu_probe
 
-.PHONY: menu-cart
-menu-cart: contracts
+.PHONY: menu-cart launcher-art launcher-art-check
+launcher-art:
+	cd .. && $(PYTHON) -m tools.port.launcher_art
+
+menu-cart: contracts launcher-art
 	cd .. && $(PYTHON) -m tools.port.menu_probe --cart
+
+launcher-art-check: menu-cart
+	$(MAKE) -C .. build/test.so
+	cd .. && $(PYTHON) -m tools.port.check_launcher_art
 
 menu-probe-check: menu-probe
 	$(MAKE) -C .. build/test.so

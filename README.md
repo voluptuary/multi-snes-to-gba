@@ -16,6 +16,17 @@ interpreter, or fallback to the Japanese games.
 See the [native port policy](AGENTS.md) and [collection build and status](collection/README.md).
 The collection is incomplete. The progress figures below apply only to Mario.
 
+### Native launcher artwork
+
+Keep the supplied 240×160 `tebc-start.jpg` in `build/` or set
+`TEBC_PASSWORD` and provide `port/tebc.zip` or `build/tebc.zip` locally.
+The cartridge references are `build/cart-ref.png` (266×172, Beginnings)
+and `build/reference.webp` (600×381, Giygas Strikes Back!). Do not commit
+these inputs. `make collection-rom` packs the art after linking the opening.
+With the opening already built, `make -C port launcher-art-check` refreshes
+the artwork and file-menu cartridge and captures both selections in mGBA
+at `build/native/launcher-preview.png`.
+
 ## Super Mario All-Stars + Super Mario World — reference disassembly
 
 A work-in-progress disassembly of the SNES cartridge *Super Mario All-Stars + Super Mario World*,

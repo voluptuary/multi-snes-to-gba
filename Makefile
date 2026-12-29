@@ -54,6 +54,7 @@ build/test.so: port/gba/emulate.c
 collection-rom: $(ASAR)
 	$(PYTHON) -m collection.disasm
 	$(PYTHON) collection/native.py
+	$(PYTHON) -m tools.port.launcher_art
 
 collection-check: collection-rom build/test.so
 	$(PYTHON) -m unittest collection.test_hirom
