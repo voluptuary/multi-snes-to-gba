@@ -16,13 +16,17 @@ $(GEN)/libsmas.so: $(OBJS)
 	$(CC) -shared -o $@ $^
 
 EB_HAL := eb_reset_state.c eb_save.c eb_file_menu.c
-.PHONY: contracts reset-check reset-thumb-check menu-check
+.PHONY: contracts reset-check reset-thumb-check menu-check menu-probe
 contracts:
 	$(PYTHON) ../tools/port/contracts.py
 
 # Host reference trace only. No SRAM file is loaded or saved.
 menu-check: reset-check
 	cd .. && $(PYTHON) -m tools.port.check_file_menu
+
+# Relink the local opening with a test-only file menu, never a cartridge.
+menu-probe: contracts
+	cd .. && $(PYTHON) -m tools.port.menu_probe
 
 # Host evidence only; no legacy core or cartridge generation.
 reset-check: contracts

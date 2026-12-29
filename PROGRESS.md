@@ -709,3 +709,12 @@ slot restored an empty destination for a second occupied-to-empty copy.
 Synthetic SRAM only; no hardware power-cycle test.
 Astra: ROM-free make passed 18 startup repair cases on formatted blank slots. Either damaged payload recovered without loss; damaging both reported only the affected slot. Full SRAM matched the clean snapshot. Hardware persistence untested.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host startup repair passed; next verify occupied save recovery with valid checksums.
+
+### Opening to file menu development link
+
+`PATH="$PWD/build/usr/bin:$PATH" make -C port menu-probe` linked the
+local opening, a native 4bpp text view and file actions at `$08C00000`.
+`arm-none-eabi-nm` found `enter_game`, `opening`, `__wrap_opening`,
+`eb_menu_keys`, copy and erase. Plain `make` passed. This development
+wrapper expects synthetic EWRAM records, not hardware saves. No new
+cartridge or extracted game content was produced.
