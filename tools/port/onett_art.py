@@ -12,6 +12,8 @@ SHOTS = (
 
 ROOM_SAMPLES = (3034, 3047, 3095, 3695, 3700, 3704, 3723, 3751, 3761,
                 3833, 3893, 3894, 3895, 3902, 3910, 3912, 3915, 3950)
+WALK_SAMPLES = (1, 4, 8, 12, 16, 26, 41, 60, 78, 92)
+RETURN_SAMPLES = (2, 4, 9, 12, 18, 23, 31, 37)
 
 
 def camera(shot, frame):
@@ -123,6 +125,13 @@ def bedroom(emu, path, table):
             if xy != (8008-min(16, frame-3893), 984+10*(frame >= 3914)):
                 raise ValueError(f"unexpected dismount camera at {frame}")
     table("quake", shake, 8)
+    state = emu.save_state()
+    table("collision", emu.wram[0xe000:0xf000], 8)
+    if unpack_from("<II", emu.wram, 0x9875) != (0x1fb89fe0, 0x04528000):
+        raise ValueError("unexpected bedroom initial position")
+    # The west wall and door stream in beyond the original viewport.
+    emu.run(65, "left")
+    west = bytes(emu.vram)
 
     # World origin (8000,985). Reconstruct the empty bed after dismount,
     # replacing the standing actor with the previously unobstructed floor.
@@ -145,21 +154,25 @@ def bedroom(emu, path, table):
         return unique.setdefault(data, len(unique))
 
     def room(x, y):
+        bank = west if x < 0 else vram
         u, v = 8000+x, 985+y
         addr = 0x7000 + ((u >> 3 & 32) << 6) + (v >> 3 & 31)*64 + (u >> 3 & 31)*2
-        word = unpack_from("<H", vram, addr)[0]
+        word = unpack_from("<H", bank, addr)[0]
         row = (word & 1023)*32 + 2*((v & 7) ^ (7 if word & 0x8000 else 0))
         bit = (7-u%8) ^ (7 if word & 0x4000 else 0)
-        index = sum(((vram[row+d] >> bit) & 1) << j for j, d in enumerate((0, 1, 16, 17)))
+        index = sum(((bank[row+d] >> bit) & 1) << j for j, d in enumerate((0, 1, 16, 17)))
         c = palette[index+16*((word >> 10) & 7)]
         # Only the furniture and bed region contains map objects.
-        if x < 192 and 48 <= y < 128:
+        if 0 <= x < 192 and 48 <= y < 128:
             obj = ink(empty.getpixel((x, y)))
             if obj != c:
                 c = obj
         return pixel(c)
 
-    cells = [tile(room, x, y) for y in range(0, 224, 8) for x in range(0, 256, 8)]
+    cells = [0]*2048
+    for y in range(0, 224, 8):
+        for x in range(-64, 256, 8):
+            cells[(1024 if x < 0 else 0)+y*4+(x//8 & 31)] = tile(room, x, y)
     table("room_map", cells)
     beds = []
     for frame in (3045, 3047, 3095, 3893):
@@ -173,6 +186,34 @@ def bedroom(emu, path, table):
             rgb = poses[frame].getpixel((x, y))
             return 0 if rgb == empty.getpixel((x+8-min(16, frame-3894), y)) else pixel(ink(rgb))
         actors.extend(tile(actor, x, y) for y in range(88, 120, 8) for x in (120, 128))
+    # Separate the 16x32 player plane from the known floor. The camera
+    # shows the previous WRAM position. NE needs a run-up away from bed.
+    directions = ("up", "up+right", "right", "down+right",
+                  "down", "down+left", "left", "up+left")
+    for direction, keys in enumerate(directions):
+        emu.load_state(state)
+        if direction == 1:
+            emu.run(32, "left")
+        for tick in range(93 if direction == 6 else 11):
+            ox, oy = unpack_from("<HH", emu.wram, 0x31)
+            emu.step(keys)
+            if direction == 6 and tick in WALK_SAMPLES:
+                emu.image().crop((8, 32, 248, 192)).save(path.with_name(f"walk-ref-{tick}.png"))
+            if tick not in (4, 10):
+                continue
+            im = emu.image()
+
+            def walking(x, y):
+                c = ink(im.getpixel((x, y)))
+                return 0 if c == colors[room(ox-8000+x, oy-984+y)] else pixel(c)
+
+            actors.extend(tile(walking, x, y) for y in range(88, 120, 8) for x in (120, 128))
+        if direction == 6:
+            emu.run(6, 0)
+            for tick in range(RETURN_SAMPLES[-1]+1):
+                emu.step("right")
+                if tick in RETURN_SAMPLES:
+                    emu.image().crop((8, 32, 248, 192)).save(path.with_name(f"return-ref-{tick}.png"))
     if len(unique) > 768 or len(colors) > 256:
         raise ValueError("bedroom tile or palette overflow")
     table("actors", actors)

@@ -141,7 +141,7 @@ def run(retained=None):
 
     def onett():
         from PIL import Image
-        from tools.port.onett_art import SHOTS, ROOM_SAMPLES
+        from tools.port.onett_art import SHOTS, ROOM_SAMPLES, WALK_SAMPLES, RETURN_SAMPLES
 
         for i in range(12):
             advance(int(i < 3), 1)
@@ -177,7 +177,28 @@ def run(retained=None):
                     screen.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
                     preview.paste(screen, (shot*240, 160 if target == caption else 0))
         preview.save(BUILD / "onett-preview.png")
-        advance(0, 3962-frame)
+        # Branch from idle, cross the wrapped west screen block, stop,
+        # and reverse. No injected coordinates or forced camera movement.
+        walk = Image.new("RGB", (720, 160))
+        for key, route, targets in ((32, "walk", WALK_SAMPLES), (16, "return", RETURN_SAMPLES)):
+            elapsed = -1
+            for target in targets:
+                advance(key, target-elapsed)
+                elapsed = target
+                gba.gba_picture(pixels)
+                ref = Image.open(BUILD / f"{route}-ref-{target}.png")
+                for pos, (p, (r, g, b)) in enumerate(zip(pixels, ref.getdata())):
+                    if p != ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)):
+                        raise ValueError(f"{route} tick {target}: mismatch at {pos%240},{pos//240}")
+                if (route, target) in (("walk", 8), ("walk", 92), ("return", 37)):
+                    screen = Image.new("RGB", (240, 160))
+                    screen.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
+                    walk.paste(screen, (480 if key == 16 else 240 if target == 92 else 0, 0))
+            advance(0, 6)
+        walk.save(BUILD / "bedroom-preview.png")
+        press(2)
+        advance(0, 12)
+        print("Bedroom: D-pad west, stop and reverse matched 18 source crops")
         print(f"Bedroom: {len(ROOM_SAMPLES)} sleep, impact and dismount crops matched")
         print("Onett: 16 palette levels and 24 pan/caption crops matched")
 

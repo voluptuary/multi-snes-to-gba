@@ -1059,3 +1059,17 @@ and movement call timing supplied by trace; no NPC overlaps in these runs.
 No ladder, water, event, NPC or other walking style support. `make`,
 contracts and `reset-thumb-check` passed. Launcher prompt and cartridge
 edge revisions `a9a1e5a`/`505081e` passed `launcher-art-check`.
+
+### First D-pad-controlled EBGSB bedroom
+
+`menu-cart` now stays in the bedroom after dismount instead of timing
+out to the party preview. D-pad input begins at 3925; B exits to preview.
+The build converts the bedroom collision ring, west wall/door tiles and
+two transparent poses for each direction. BG0 remains centered over a
+64×32 BG1. `menu-probe-check` drove left for 93 frames, stopped for six
+and reversed for 38: all 18 sampled 240×160 crops matched live SNES
+references in BGR555 (also all 18 scripted room samples). See local
+`build/native/bedroom-preview.png`. `make`, `launcher-art-check` and
+diff checks passed. This is a room milestone, not general gameplay.
+Door scripting, NPC collisions, furniture occlusion, arbitrary turn
+animation timing, field menu, audio and real hardware pacing remain open.

@@ -35,6 +35,7 @@ Generated previews/captures (local, not committed):
 - `build/native/launcher-preview.png` (and `selection.png`) from `make -C port launcher-art-check`.
 - `build/native/intro-preview.png` from `make -C port menu-probe-check` (Beginnings path).
 - `build/native/onett-preview.png` from `make -C port menu-probe-check` (Onett path).
+- `build/native/bedroom-preview.png` from the same run (walking west, reaching the door and reversing).
 
 Build-time note: `eb_font` in `build/native/eb_menu_art.h` is packed into `eb_font_pts` (2,483 halfwords: 1,242 EBBR + 1,241 EBGSB) plus `eb_font_offsets[2][97]`, saving 19,208 B in `menu-cart.bin` and 19,196 B in `menu-probe.bin` (commit `23ccb85`).
 
@@ -56,7 +57,7 @@ for manual smoke, start from the state you intend to inspect and do not assume s
    `Nope` returns to naming; `Yep` continues.
 5. **Intro / preview.** After confirmation, the selected title enters its native intro preview:
    - **Beginnings:** the opening roll (Mode 0 BG layers/text window) plays, then the party preview appears.
-   - **Onett / Giygas Strikes Back:** the three-shot flyover plays with captions, then the party preview appears.
+   - **Onett / Giygas Strikes Back:** let all three pans and captions finish. After the earthquake and automatic dismount, use the D-pad to walk around the bedroom. The door does not yet load the next room.
 6. **Exit behavior.** During the scene, `B` exits the scene and returns to the party preview.
    On the party preview, `B` returns to review. A second confirmation after completion restarts the scene;
    holding `B` must not dismiss the preview unexpectedly (covered by the automated probe path).
@@ -105,6 +106,7 @@ The SNES source frames are 256x224; the GBA viewport is 240x160. Checks crop sou
   - exercises setup choices (speed/sound/window) and naming flow;
   - **Beginnings:** 29 source crops compared, reports one-step additive-color differences (835 in the current baseline), then preview/B/restart behavior.
   - **Onett:** three pans and captions matched against 24 source crops; then custom six-byte house-caption test (replaces the default name with `AAAAAA`, replays confirmation, compares the house-caption frame to a source capture made through actual inputs).
+  - **Bedroom:** 18 scripted crops and 18 D-pad-driven crops. The static 64×64 collision ring feeds one native step per VBlank. BG1 wraps through two screen blocks; BG0 displays a centered actor. Only the westward walk, stop and reversal are visually checked; `menu-check` separately compares map decisions in all eight directions.
 
 ### Manual / not automated
 
@@ -137,7 +139,7 @@ Data/script addresses (not CPU entry-state contracts):
 
 - **EBBR scene command/map reload gap:** `eb_intro_start`/`eb_intro_loaded` handle the verified scene-load and first scroll command setup only. The `08` call to `$F3:FED0` and `1F 41 02` behavior is represented by fixed continuations/state, not by executing script bytes. No map-reload or post-command script execution is implemented beyond the verified state.
 - **EBGSB state versus display:** the native path verifies/advances the cold-map `$C5:E70B` queue/flag state (`$C0:75DD` dequeue contract, flags 469/11, resume) and then renders a specialized three-shot Onett flyover display. It does **not** execute the queued script past the verified state and does **not** implement the full `$C5:E711` flyover/state machine or general world/display interaction.
-- **Not implemented:** bedroom scene, player controls, gameplay movement/collision, audio/SPC playback, save/load of post-intro gameplay, object/NPC/world simulation, and general event-script execution.
+- **Not implemented:** bedroom exit, field commands, general movement outside this room, audio playback, save/load of post-intro gameplay, object/NPC/world simulation, and general event-script execution.
 - **Hardware checks not done here:** no real GBA hardware run, no hardware audio/timing/joypad latency validation, no power-cycle save test on hardware. mGBA checks are development evidence only.
 
 Do not claim the queued EBGSB script has executed past the verified state.

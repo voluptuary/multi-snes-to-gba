@@ -178,6 +178,38 @@ static void onett_brightness(uint16_t level)
     scale_palette(onett_colors, sizeof(onett_colors)/2, level);
 }
 
+static void bedroom_pose(uint16_t pose)
+{
+    volatile uint16_t *actor = (volatile uint16_t *)0x0600c000;
+    for (uint16_t i = 0; i < 8; ++i)
+        actor[(7+i/2)*32+14+i%2] = onett_actors[pose*8+i];
+}
+
+/* Development boundary: no room transition or field menu yet. B returns
+ * to the party preview. The D-pad drives one dry-floor step per VBlank. */
+static void bedroom_control(void)
+{
+    eb_walk_position_t pos = {0x1fb89fe0, 0x04528000};
+    uint16_t facing = 6, pose = 12, ticks = 1;
+    while (wait_frame()) {
+        /* World origin (8000,985); leader anchor (128,112), crop (8,32).
+         * Present the previous position before sampling the next move. */
+        IO(0x14) = (pos.x >> 16)-8120;
+        IO(0x16) = (pos.y >> 16)-1064;
+        bedroom_pose(3+pose);
+        uint16_t dir = eb_walk_direction(~IO(0x130));
+        uint16_t moved = eb_walk_step(&pos, onett_collision, dir);
+        if (dir < 8 && facing != dir) {
+            facing = dir;
+            continue;
+        }
+        /* Rest returns to the standing pose without losing the fractional
+         * progress toward the next eight-step animation boundary. */
+        ticks = moved ? (ticks+1) & 15 : ticks & 7;
+        pose = facing*2+(ticks >> 3);
+    }
+}
+
 /* $C5:E70B route after the house caption. BG0 is the centered actor;
  * BG1 scrolls the room independently, including the scripted dismount.
  * Both share the same 8bpp tile pool. No player input drives this walk. */
@@ -189,14 +221,14 @@ static void bedroom(uint16_t frame)
     copy16(0x0600c800, onett_room_map, sizeof(onett_room_map)/2);
     for (uint16_t i = 0; i < 1024; ++i) actor[i] = 0;
     IO(8) = 0x1880;
-    IO(10) = 0x1981;
+    IO(10) = 0x5981; /* 64x32, west wall wraps through block 26 */
     IO(0x10) = IO(0x12) = 0;
     uint16_t quake = 0, y = 32, bed = 0xffff;
     while (frame < 3006) {
         if (!wait_frame()) return;
         ++frame;
     }
-    for (; frame <= 3950; ++frame) {
+    for (; frame < 3925; ++frame) {
         if (!wait_frame()) return;
         if (frame <= 3034 && !(frame & 1))
             scale_palette(onett_room_colors, sizeof(onett_room_colors)/2, 1+(frame-3006)/2);
@@ -227,14 +259,13 @@ static void bedroom(uint16_t frame)
             x = frame < 3910 ? 3910-frame : 0;
             y = frame < 3915 ? 32 : 42;
             uint16_t pose = frame == 3895 ? 1 : frame == 3910 || frame == 3911 ? 2 : 0;
-            for (uint16_t i = 0; i < 8; ++i)
-                actor[(7+i/2)*32+14+i%2] = onett_actors[pose*8+i];
+            bedroom_pose(pose);
         }
         IO(0x14) = x;
         IO(0x16) = y;
         IO(0) = 0x300;
     }
-    wait_frame();
+    bedroom_control();
 }
 
 static void onett(eb_intro_t *intro, const uint8_t *name)
