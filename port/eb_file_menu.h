@@ -24,6 +24,7 @@ typedef struct {
     uint8_t field, column, line;
     eb_game_seed_t seed;
     eb_party_t party;
+    uint16_t review_random, review_auxiliary;
 } eb_file_menu_t;
 
 /* Caller retains the initialized cartridge and patch prefix. */
@@ -35,6 +36,9 @@ uint32_t eb_menu_choose(eb_file_menu_t *menu, uint32_t option);
 
 /* Consume a NEW or SETUP handoff. Keep scratch available through setup. */
 uint32_t eb_menu_begin_setup(eb_file_menu_t *menu, eb_slot_image_t *scratch);
+/* RAM-only review confirmation. The menu owns the returned preview. */
+const eb_party_t *eb_menu_confirm(eb_file_menu_t *menu, const uint8_t seed[80],
+                                  const uint8_t growth[15]);
 
 enum { EB_KEY_ROWS = 4, EB_KEY_COLUMNS = 13 };
 extern const char eb_name_keys[EB_KEY_ROWS][EB_KEY_COLUMNS+1];

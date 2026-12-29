@@ -214,17 +214,9 @@ void __wrap_opening(uint32_t game)
             break;
         uint8_t review = menu.screen == EB_REVIEW;
         uint32_t result = eb_menu_keys(&menu, keys);
-        if (review && menu.screen == EB_REVIEW && (pressed & 1)) {
-            eb_game_seed(&menu.seed, seed);
-            /* Cold-reset words at $C0:8121/8127. Pre-menu RNG consumers
-             * aren't ported yet; keep the preview reproducible. */
-            menu.party.random = 0x1234;
-            menu.party.auxiliary = 0x5678;
-            if (eb_party_init(&menu.party, &menu.seed, growth, game))
-                menu.screen = EB_INITIALIZED;
-            else
-                result = EB_MENU_ERROR;
-        }
+        if (review && menu.screen == EB_REVIEW && (pressed & 1) &&
+            !eb_menu_confirm(&menu, seed, growth))
+            result = EB_MENU_ERROR;
         if (result == EB_MENU_NEW || result == EB_MENU_SETUP)
             result = eb_menu_begin_setup(&menu, scratch);
         if (pressed)

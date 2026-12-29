@@ -840,3 +840,15 @@ EBBR reached level 27, EBGSB 15. Not general battle leveling or PSI.
 mGBA displayed the synthetic party after confirmation and retained SRAM.
 The preview starts at cold RNG words pending menu draw accounting. No
 gameplay, persisted names or physical hardware claim.
+
+### Menu-driven RNG into party confirmation
+
+The preview now starts from `$C0:8121/8127` and consumes draws for the
+direct blank-file route, editor redraws and accepted letters, then review.
+`$C1:2DD7` was the pre-growth caller of `$C0:8E9A` on these paths.
+`menu-check` replayed one and eleven A actions per field, all four title
+and input combinations, from formatted SRAM with no injected RNG. Native
+final RNG and party matched the level-by-level reference, including after
+preview back/reconfirm. No writes after setup. Arbitrary navigation,
+cancellation and re-entry draw counts remain unverified. `make`,
+`reset-thumb-check`, `menu-cart` and `menu-probe-check` passed.

@@ -41,6 +41,12 @@ static uint8_t random_byte(eb_party_t *p)
     return (uint8_t)(product >> 4);
 }
 
+void eb_party_draws(eb_party_t *party, uint16_t count)
+{
+    while (count--)
+        (void)random_byte(party);
+}
+
 // SRC: $C4:5F7B | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
 static uint16_t roll(eb_party_t *p, uint16_t maximum)
 {

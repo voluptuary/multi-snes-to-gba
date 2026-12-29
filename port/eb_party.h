@@ -26,6 +26,7 @@ typedef struct {
 } eb_party_t;
 
 void eb_game_seed(eb_game_seed_t *out, const uint8_t table[80]);
+void eb_party_draws(eb_party_t *party, uint16_t count);
 /* Caller supplies the two RNG words. Growth data: fourth member's seven
  * rates, four cycle weights, little-endian next-level XP threshold. */
 uint32_t eb_party_init(eb_party_t *party, const eb_game_seed_t *seed,

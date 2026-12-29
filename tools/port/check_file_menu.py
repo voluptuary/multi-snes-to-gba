@@ -250,8 +250,41 @@ def check_growth(lib, game, image, seed, levels):
     return party
 
 
-def check_names(game, image):
-    """Exercise each field to saturation before accepting with Start."""
+def replay_new_game(lib, game, image, presses, expected):
+    """Replay accepted keys, starting from blank SRAM, without injecting RNG."""
+    choice = int(game == "ebgsb")
+    prefix = image[0x2f0591:0x2f05a5]
+    cart = (c_uint8 * 16384)()
+    scratch = (c_uint8 * (2*0x550))()
+    menu = (c_uint32 * 256)()
+    if (lib.eb_save_startup(cart, choice, prefix, scratch) == 8
+            or lib.eb_menu_open(menu, cart, choice, prefix)):
+        raise ValueError("native menu startup failed")
+
+    def tap(key, result=0):
+        if lib.eb_menu_keys(menu, key) != result or lib.eb_menu_keys(menu, 0):
+            raise ValueError(f"unexpected native menu result for {key}")
+
+    tap(1, 1)
+    if lib.eb_menu_begin_setup(menu, scratch):
+        raise ValueError("native setup failed")
+    for _ in range(3):
+        tap(1)
+    saved = bytes(cart)
+    for _ in range(7 if choice else 5):
+        for _ in range(presses):
+            tap(1)
+        tap(8)
+    lib.eb_menu_confirm.restype = POINTER(Party)
+    for _ in range(2):
+        party = lib.eb_menu_confirm(menu, image[0x15f5f5:0x15f645], growth_data(image))
+        if not party or bytes(party.contents) != bytes(expected) or bytes(cart) != saved:
+            raise ValueError(f"{game}: menu-to-party mismatch after {presses} presses")
+        tap(2)
+
+
+def check_names(game, image, presses):
+    """First A wakes the editor; subsequent A presses enter letters."""
     ebb = game == "ebbr"
     party = 0xb680 if ebb else 0xb630
     fields = [(i, party+7*i, 6, 5 if ebb else 6) for i in range(4)]
@@ -311,6 +344,7 @@ def check_names(game, image):
                 levels.append((emu.read(0x7e0024, 4), emu.read(0x7e99ce+285, 35)))
                 number = 0
                 native = check_growth(lib, game, image, seed, levels)
+                replay_new_game(lib, game, image, presses, native)
                 amount = int.from_bytes(emu.read(r["d"]+14, 4), "little")
                 if (r["a"], r["x"], amount) != (4, 0, seed.party[3].experience):
                     raise ValueError(f"{game}: wrong experience seed {r} {amount}")
@@ -339,17 +373,18 @@ def check_names(game, image):
                     if (emu.read(base+25, 14) != bytes(member_seed.items)
                             or emu.read(base+69, 2) != member_seed.scale.to_bytes(2, "little")):
                         raise ValueError(f"{game}: member {i} initial state")
-                print(f"{game}: naming, review, all {len(levels)} levels, RNG and party verified")
+                print(f"{game}: {presses} A presses/field, {len(levels)} levels, RNG and party verified")
                 return
             index, dest, width, length = fields[0]
             if hit.pc == page:
                 args = (width, dest, index)
-                keys.update({emu.frame+140+i*30: "a" for i in range(12)})
+                keys.update({emu.frame+140+i*30: "a" for i in range(presses+1)})
                 keys[emu.frame+520] = "start"
             elif hit.pc == edit:
                 args = (0x1a, width, dest)
             else:
-                if r["a"] or emu.read(0x7e0000+dest, width) != (b"q"*length).ljust(width, b"\0"):
+                name = (b"q"*min(presses, length)).ljust(width, b"\0")
+                if r["a"] or emu.read(0x7e0000+dest, width) != name:
                     raise ValueError(f"{game}: unexpected name {index}")
                 fields.pop(0)
                 continue
@@ -365,4 +400,5 @@ if __name__ == "__main__":
         check(game, image)
         check_setup(game, image, False)
         check_setup(game, image, True)
-        check_names(game, image)
+        check_names(game, image, 11)
+        check_names(game, image, 1)

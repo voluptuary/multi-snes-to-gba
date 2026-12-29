@@ -91,6 +91,11 @@ static uint32_t setup_choose(eb_file_menu_t *menu, uint32_t option)
             return refresh(menu);
         menu->screen = EB_NAMING;
         menu->field = menu->line = menu->column = 0;
+        /* Cold words $C0:8121/8127. Direct blank-file path to the first
+         * editor: four selectors, one close, then five page draws. */
+        menu->party.random = 0x1234;
+        menu->party.auxiliary = 0x5678;
+        eb_party_draws(&menu->party, 10);
     } else {
         setup_page(menu, option ? menu->screen + 1 : menu->screen - 1);
     }
@@ -175,6 +180,25 @@ const char eb_name_keys[EB_KEY_ROWS][EB_KEY_COLUMNS+1] = {
     "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz"
 };
 
+const eb_party_t *eb_menu_confirm(eb_file_menu_t *menu, const uint8_t seed[80],
+                                  const uint8_t growth[15])
+{
+    if (!menu || menu->screen != EB_REVIEW || !seed || !growth)
+        return 0;
+    eb_game_seed(&menu->seed, seed);
+    menu->review_random = menu->party.random;
+    menu->review_auxiliary = menu->party.auxiliary;
+    /* Close, review selection and acceptance ($C1:FCE1). */
+    eb_party_draws(&menu->party, 3);
+    if (!eb_party_init(&menu->party, &menu->seed, growth, menu->game)) {
+        menu->party.random = menu->review_random;
+        menu->party.auxiliary = menu->review_auxiliary;
+        return 0;
+    }
+    menu->screen = EB_INITIALIZED;
+    return &menu->party;
+}
+
 // SRC: $C1:EC04 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 // SRC: $C1:E57F | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 static void naming_keys(eb_file_menu_t *menu, uint16_t pressed)
@@ -192,8 +216,11 @@ static void naming_keys(eb_file_menu_t *menu, uint16_t pressed)
         return;
     }
     if (menu->screen == EB_INITIALIZED) {
-        if (pressed & 2)
+        if (pressed & 2) {
+            menu->party.random = menu->review_random;
+            menu->party.auxiliary = menu->review_auxiliary;
             menu->screen = EB_REVIEW;
+        }
         return;
     }
     uint8_t *name = menu->names[menu->field];
@@ -204,6 +231,7 @@ static void naming_keys(eb_file_menu_t *menu, uint16_t pressed)
     if (pressed & 2) {
         if (length) {
             name[length-1] = 0;
+            eb_party_draws(&menu->party, 1);
             return;
         }
         if (!menu->field)
@@ -216,8 +244,13 @@ static void naming_keys(eb_file_menu_t *menu, uint16_t pressed)
         else
             menu->field += ebb && menu->field == 3 ? 2 : 1;
     } else {
-        if ((pressed & 1) && length < limit)
+        /* $C4:44EB on insertion, $C1:E754 on keyboard redraw. */
+        if ((pressed & 1) && length < limit) {
             name[length] = (uint8_t)(eb_name_keys[menu->line][menu->column] + 0x30);
+            eb_party_draws(&menu->party, 1);
+        }
+        if (pressed & (1|8|16|32|64|128))
+            eb_party_draws(&menu->party, 1);
         if (pressed & 16)
             menu->column = menu->column+1 == EB_KEY_COLUMNS ? 0 : menu->column+1;
         if (pressed & 32)
@@ -229,6 +262,9 @@ static void naming_keys(eb_file_menu_t *menu, uint16_t pressed)
         return;
     }
     menu->line = menu->column = 0;
+    /* Three window updates, editor setup and the initial keyboard draw. */
+    if (menu->screen == EB_NAMING)
+        eb_party_draws(&menu->party, 5);
 }
 
 /* Native GBA key adapter, not a lifted SNES input scanner.
