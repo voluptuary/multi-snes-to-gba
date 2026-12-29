@@ -1092,3 +1092,12 @@ left exit and right return matched both destination crops exactly.
 Release target recorded in README/checklist: one BPS against the user's
 clean US EarthBound SNES source (both input BPS files specify CRC32
 `DC9BB451`). No release patch generated from the donor-based dev build.
+
+### Automated standalone upstairs smoke test
+
+`make -C port launcher-art-check` now continues from the second launcher
+choice using only buttons in mGBA. The packaged EBGSB title, idle bedroom,
+lit landing and bedroom return matched all four BGR555 references. All
+32 KiB of SRAM stayed unchanged from review through return. No overlay,
+injected save, hardware or power-cycle claim. `make`, diff checks and
+`cmp` against the existing `TEBC-Upstairs-Test.gba` passed.

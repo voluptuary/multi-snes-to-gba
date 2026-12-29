@@ -1,5 +1,5 @@
-"""Check the actual standalone launcher's splash and both animated labels in mGBA."""
-from ctypes import CDLL, c_uint16
+"""Check launcher art and a standalone new game through the upstairs return."""
+from ctypes import CDLL, c_uint8, c_uint16
 
 from PIL import Image, ImageChops, ImageStat
 
@@ -17,10 +17,13 @@ def main():
     if gba.gba_open(bytes(MENU_CART)):
         raise RuntimeError("could not open the standalone development cartridge")
 
-    def capture(frames, keys=0):
+    def advance(frames, keys=0):
         gba.gba_keys(keys)
         for _ in range(frames):
             gba.gba_frame()
+
+    def capture(frames, keys=0):
+        advance(frames, keys)
         pixels = (c_uint16 * 38400)()
         gba.gba_picture(pixels)
         image = Image.new("RGB", (240, 160))
@@ -68,6 +71,46 @@ def main():
     preview.crop((240, 0, 720, 160)).save(path.with_name("selection.png"))
     preview.resize((1440, 320), Image.Resampling.NEAREST).save(path)
     print(f"mGBA: splash, prompt, side ribs and both selected labels verified; {path}")
+
+    # The second cartridge is selected. Unlike menu-probe-check, use
+    # only buttons: no overlay, injected menu state or synthetic records.
+    def press(key):
+        advance(3, key)
+        advance(6)
+
+    def save_bytes():
+        data = (c_uint8 * 32768)()
+        gba.gba_block(0x0e000000, len(data), data)
+        return bytes(data)
+
+    def compare(screen, reference):
+        with Image.open(MENU_CART.with_name(reference)) as source:
+            expected = source.convert("RGB").point(lambda c: c & 248)
+        diff = ImageChops.difference(screen, expected).getbbox()
+        if diff:
+            raise ValueError(f"standalone cartridge: {reference} mismatch in {diff}")
+
+    press(1)
+    advance(292)
+    press(8)  # dismiss credits
+    compare(capture(62), "giygas-title-0.png")
+    press(8)
+    advance(40)
+    for _ in range(4):  # first empty slot and default settings
+        press(1)
+    for _ in range(7):
+        for key in (64, 1, 8):  # Up, Don't Care, accept
+            press(key)
+    before = save_bytes()
+    press(1)
+    compare(capture(3880), "onett-ref-3950.png")
+    advance(130, 32)
+    compare(capture(171), "door-ref-300.png")
+    advance(4, 16)
+    compare(capture(140), "door-ref-444.png")
+    if save_bytes() != before:
+        raise ValueError("standalone new game changed SRAM after review")
+    print("mGBA: standalone EBGSB title, bedroom, landing, return and unchanged SRAM verified")
 
 
 if __name__ == "__main__":
