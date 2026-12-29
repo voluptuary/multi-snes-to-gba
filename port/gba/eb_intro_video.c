@@ -185,20 +185,83 @@ static void bedroom_pose(uint16_t pose)
         actor[(7+i/2)*32+14+i%2] = onett_actors[pose*8+i];
 }
 
-/* Development boundary: no room transition or field menu yet. B returns
- * to the party preview. The D-pad drives one dry-floor step per VBlank. */
+enum { BED_NIGHT, LANDING, BED_DAY };
+
+static void house_camera(const eb_walk_position_t *pos, uint16_t room)
+{
+    /* World origins (8000,985), (7424,896), (7936,1024), plus
+     * leader anchor (128,112) minus the centered (8,32) crop. */
+    static const uint16_t x[] = {8120, 7544, 8056};
+    static const uint16_t y[] = {1064, 975, 1103};
+    IO(0x14) = (pos->x >> 16)-x[room];
+    IO(0x16) = (pos->y >> 16)-y[room];
+}
+
+/* Style 7, specialized to $CF:0615 and $CF:04DA. The first traversal
+ * runs the $C9:9930 light change; later trips keep the lights on. */
+static uint16_t house_door(eb_walk_position_t *pos, const uint16_t *door,
+                           uint16_t from, uint16_t to)
+{
+    const uint16_t inks = sizeof(onett_day_colors)/2;
+    uint16_t first = from == BED_NIGHT;
+    uint16_t start = first ? 107 : to == BED_DAY ? 105 : 104;
+    uint16_t end = first ? 192 : start+28;
+    uint16_t black = to == BED_DAY ? 43 : 44;
+    for (uint16_t t = 1; t <= end; ++t) {
+        if (!wait_frame()) return 0;
+        if (t == 2) bedroom_pose(3+2*door[4]);
+        if (t >= black-19 && t < black) {
+            IO(0x50) = 0xc3;
+            IO(0x54) = (t+20-black)*16/20;
+        }
+        if (t == black) {
+            /* Forced blank is white on GBA. Show the black backdrop
+             * while swapping out the two tilemap blocks instead. */
+            IO(0) = 0;
+            IO(0x50) = IO(0x54) = 0;
+            /* The 256x128 room occupies the first half of block 25;
+             * the remaining cells are transparent outside its walls. */
+            volatile uint16_t *map = (volatile uint16_t *)0x0600c800;
+            for (uint16_t i = 512; i < 2048; ++i) map[i] = 0;
+            copy16(0x0600c800, to == LANDING ? onett_hall_map : onett_lit_map, 512);
+            pos->x = ((uint32_t)door[2] << 16) | (pos->x & 0xffff);
+            pos->y = ((uint32_t)door[3] << 16) | (pos->y & 0xffff);
+            house_camera(pos, to);
+        }
+        if (t >= start && t <= start+28 && !((t-start) & 1)) {
+            scale_palette(first ? onett_lighting : onett_day_colors, inks, 1+(t-start)/2);
+            IO(0) = 0x300;
+        }
+        if (first && t >= 162)
+            copy16(0x05000000, onett_lighting+(t-161)*inks, inks);
+    }
+    return 1;
+}
+
+/* B returns to the development preview. One dry-floor step per VBlank. */
 static void bedroom_control(void)
 {
     eb_walk_position_t pos = {0x1fb89fe0, 0x04528000};
     uint16_t facing = 6, pose = 12, ticks = 1;
+    uint16_t room = BED_NIGHT;
+    static const uint8_t *const rings[] = {
+        onett_collision, onett_hall_collision, onett_lit_collision
+    };
     while (wait_frame()) {
-        /* World origin (8000,985); leader anchor (128,112), crop (8,32).
-         * Present the previous position before sampling the next move. */
-        IO(0x14) = (pos.x >> 16)-8120;
-        IO(0x16) = (pos.y >> 16)-1064;
+        house_camera(&pos, room);
         bedroom_pose(3+pose);
         uint16_t dir = eb_walk_direction(~IO(0x130));
-        uint16_t moved = eb_walk_step(&pos, onett_collision, dir);
+        const uint16_t *door = onett_doors+(room == LANDING ? 5 : 0);
+        uint16_t moved = eb_walk_to_door(&pos, rings[room], dir, door);
+        if (moved == 2) {
+            uint16_t next = room == LANDING ? BED_DAY : LANDING;
+            if (!house_door(&pos, door, room, next)) return;
+            room = next;
+            facing = door[4];
+            pose = 2*facing;
+            ticks = 0;
+            continue;
+        }
         if (dir < 8 && facing != dir) {
             facing = dir;
             continue;

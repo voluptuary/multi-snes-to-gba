@@ -34,6 +34,9 @@ Do not read any `PASS` row as real-hardware or gameplay-complete acceptance.
 | North American cartridge artwork packaging | NOT IMPLEMENTED | Final packaging/artwork acceptance not complete; local art inputs are development-only and not committed. |
 | `build/native/The EarthBound Collection - File Menu.gba` treated as development image | DEV ONLY | Local standalone development cartridge produced by `make -C port menu-cart`; used by mGBA checks. |
 | `The EarthBound Collection.gba` reserved for finished port | NOT IMPLEMENTED | Reserved release name only; no finished release cartridge. |
+| Single `The EarthBound Collection.bps` distribution | NOT IMPLEMENTED | Source: clean unheadered North American `EarthBound (USA).sfc`, 3,145,728 bytes, CRC32 `DC9BB451`. Output: the finished `.gba`. No ROM files in the release. |
+| Standalone patch content audit | NOT IMPLEMENTED | Replace the Mother 1+2-based development shell before generating a patch. Do not include the donor cartridge, unused ROM data or unrelated assets in the target or patch. |
+| Clean-room patch application | NOT TESTED | With only the US source and BPS, verify source checks, apply using an independent BPS patcher, byte-compare against the final GBA build and boot both games. Reject wrong regions, headered or modified inputs. |
 
 ## GBA hardware and timing checks
 

@@ -43,6 +43,9 @@ typedef struct {
 /* Active-high GBA D-pad. Opposing directions and idle return 0xffff. */
 uint16_t eb_walk_direction(uint16_t keys);
 uint16_t eb_walk_step(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir);
+/* Returns 2 on a matching type-2 door, without committing the step. */
+uint16_t eb_walk_to_door(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir,
+                         const uint16_t *door);
 /* $C2:165E event flag write. IDs are one-based over flags[59] (1..472):
  * value 0 clears the bit and any nonzero 16-bit value sets it ($0100 sets).
  * Returns 1 after writing, even when the byte becomes zero; returns 0 for a

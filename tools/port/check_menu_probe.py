@@ -99,6 +99,32 @@ def run(retained=None):
             advance(0, 10)
         print(f"{name}: title margins and {len(phases)} phase(s) verified")
 
+    def upstairs():
+        from PIL import Image
+        from tools.port.onett_art import DOOR_SAMPLES
+
+        # The custom-name run is still on the house caption. Wait for
+        # control, then drive the actual D-pad through both doorways.
+        advance(0, 1250)
+        pixels = (c_uint16 * 38400)()
+        preview = Image.new("RGB", (720, 160))
+        for tick in range(DOOR_SAMPLES[-1]+1):
+            advance(32 if tick < 130 else 16 if 301 <= tick < 305 else 0, 1)
+            if tick not in DOOR_SAMPLES:
+                continue
+            gba.gba_picture(pixels)
+            ref = Image.open(BUILD / f"door-ref-{tick}.png")
+            for pos, (p, (r, g, b)) in enumerate(zip(pixels, ref.getdata())):
+                if p != ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)):
+                    raise ValueError(f"upstairs tick {tick}: mismatch at {pos%240},{pos//240}")
+            shots = (238, 300, 444)
+            if tick in shots:
+                screen = Image.new("RGB", (240, 160))
+                screen.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
+                preview.paste(screen, (240*shots.index(tick), 0))
+        preview.save(BUILD / "upstairs-preview.png")
+        print("Upstairs: bedroom exit, lights and return matched eight source crops")
+
     def intro():
         from PIL import Image
 
@@ -414,6 +440,7 @@ def run(retained=None):
             for pos, (p, (r, g, b)) in enumerate(zip(pixels, ref.getdata())):
                 if p != ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)):
                     raise ValueError(f"custom house caption mismatch at {pos%240},{pos//240}")
+            upstairs()
             press(2)
             label(24, 36, names[0])
             press(2)

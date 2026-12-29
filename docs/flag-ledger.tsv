@@ -118,3 +118,6 @@ $C0:3017	eb_walk_y	16	16	$7E	$C0	lifted
 $C0:5B7B	eb_walk_collision	16	16	$7E	$C0	lifted
 $C0:404F	eb_walk_direction	16	16	$7E	$C0	lifted
 $C0:449B	eb_walk_step	16	16	$7E	$C0	lifted
+# EBGSB bedroom <-> landing. Tile X/Y in A/X, then A=$0615 or $04DA.
+$C0:7526	map_object_dispatch	16	16	$7E	$C0	verified
+$C0:6ACA	interact_door	16	16	$7E	$C0	verified

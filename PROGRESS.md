@@ -1073,3 +1073,22 @@ references in BGR555 (also all 18 scripted room samples). See local
 diff checks passed. This is a room milestone, not general gameplay.
 Door scripting, NPC collisions, furniture occlusion, arbitrary turn
 animation timing, field menu, audio and real hardware pacing remain open.
+
+### Upstairs door pair and first light change
+
+EBGSB `$C0:7526`/`$C0:6ACA` traced type 2 contacts at (996,138) and
+(958,125). `$C0:64E3` queues `$CF:0615` and `$CF:04DA` respectively.
+Build-time sector lookup verifies both and converts destinations. Native
+contact probes now preserve the object tile, including horizontal lookahead.
+The first exit changes the landing palette; the return room remains lit.
+These two transitions are specialized, not general door/script execution.
+Other exits, NPCs, sound, exact fade timing and hardware checks remain open.
+
+`make`, `menu-check`, `reset-thumb-check`, `menu-probe-check` and
+`launcher-art-check` passed, including 696 collision decisions and eight
+new transition crops. Fresh standalone mGBA boot of the local 16 MiB
+`build/native/TEBC-Upstairs-Test.gba` (no overlay) through default naming,
+left exit and right return matched both destination crops exactly.
+Release target recorded in README/checklist: one BPS against the user's
+clean US EarthBound SNES source (both input BPS files specify CRC32
+`DC9BB451`). No release patch generated from the donor-based dev build.

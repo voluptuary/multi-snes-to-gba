@@ -7,6 +7,13 @@ ARM7TDMI code for the Game Boy Advance.** The current target is *The EarthBound
 Collection*, a single GBA cartridge containing *EarthBound Beginnings* and
 *EarthBound: Giygas Strikes Back* with an English game selector.
 
+**Planned release: `The EarthBound Collection.bps` only.** Apply it to
+your own clean, unheadered North American SNES `EarthBound (USA).sfc`
+(3,145,728 bytes, CRC32 `DC9BB451`) and save the output as
+`The EarthBound Collection.gba`. The input stays unchanged. No Japanese
+GBA ROM or separately patched SNES games should be needed by players.
+This patch is not ready yet. Local development cartridges are not releases.
+
 Every port aims for a **one-to-one rebuild** of its SNES source. Change
 only what GBA hardware, screen dimensions or controls require. Preserve
 the original menus, artwork, gameplay and character progression. Target

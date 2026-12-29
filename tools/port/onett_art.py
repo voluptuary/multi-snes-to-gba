@@ -14,6 +14,7 @@ ROOM_SAMPLES = (3034, 3047, 3095, 3695, 3700, 3704, 3723, 3751, 3761,
                 3833, 3893, 3894, 3895, 3902, 3910, 3912, 3915, 3950)
 WALK_SAMPLES = (1, 4, 8, 12, 16, 26, 41, 60, 78, 92)
 RETURN_SAMPLES = (2, 4, 9, 12, 18, 23, 31, 37)
+DOOR_SAMPLES = (110, 154, 238, 264, 275, 300, 366, 444)
 
 
 def camera(shot, frame):
@@ -98,7 +99,88 @@ def terrain(tiles, word, x, y):
     return tiles[word & 1023][dy*8+dx] + ((word >> 10) & 7)*16
 
 
-def bedroom(emu, path, table):
+def upstairs(emu, path, table, image, state, tile, ink, actors, colors, unique):
+    """Cold bedroom exit, upstairs landing and the lit return room."""
+    # $C0:7477 searches the sector list for (row, column, type, offset).
+    destinations = []
+    for x, y, expected in ((996, 138, 0x615), (958, 125, 0x4da)):
+        ptr = 0x100000+4*((y & ~31)+x//32)
+        base = unpack_from("<I", image, ptr)[0] & 0x3fffff
+        count = unpack_from("<H", image, base)[0]
+        records = [unpack_from("<BBBH", image, base+2+5*i) for i in range(count)]
+        if (y % 32, x % 32, 2, expected) not in records:
+            raise ValueError("unexpected upstairs door")
+        text, flag, dy, dx, style = unpack_from("<IHHHB", image, 0xf0000+expected)
+        if flag or style != 7 or text != (0xc99930 if expected == 0x615 else 0):
+            raise ValueError("unexpected door event")
+        facing = {3: 6, 2: 2}[dy >> 14]
+        destinations.extend((x, y, dx*8+(8 if facing != 2 else 0), (dy & 0x3fff)*8, facing))
+    table("doors", destinations)
+    emu.load_state(state)
+    night = unpack_from("<128H", emu.wram, 0x300)
+    light = []
+    for tick in range(445):
+        emu.step("left" if tick < 130 else "right" if 301 <= tick < 305 else 0)
+        if tick in DOOR_SAMPLES:
+            emu.image().crop((8, 32, 248, 192)).save(path.with_name(f"door-ref-{tick}.png"))
+        if tick == 232 or 258 <= tick <= 288:
+            light.append(emu.image())
+        if tick in (300, 444):
+            n = 2 if tick == 300 else 7
+            if tuple(destinations[n:n+3]) != tuple(unpack_from("<5H", emu.wram, 0x9877)[::2]):
+                raise ValueError("upstairs arrival mismatch")
+            if tick == 300:
+                hall = emu.save_state()
+    day = unpack_from("<128H", emu.wram, 0x300)
+    tiles = list(unique)
+    actor_inks = {i for index in actors[24:] for i in tiles[index] if i}
+    daylight = colors.copy()
+    for i in actor_inks:
+        daylight[i] = day[night.index(colors[i])]
+
+    def daylight_pixel(c):
+        if c not in daylight[1:]:
+            daylight.append(c)
+        return daylight.index(c, 1)
+
+    for name, origin, key in (("lit", (7936, 1024), "right"), ("hall", (7424, 896), "left")):
+        if name == "hall":
+            emu.load_state(hall)
+        table(name+"_collision", emu.wram[0xe000:0xf000], 8)
+        # Unwrap fixed room cells across the camera corridor. Omit the
+        # centered player and require every overlapping sample to agree.
+        fixed = {}
+        for i in range(97):
+            x, y = unpack_from("<HH", emu.wram, 0x31)
+            emu.step(key)
+            if i not in (0, 32, 65, 96):
+                continue
+            im = emu.image()
+            for v in range(128):
+                sy = origin[1]+v-y-1
+                for u in range(256):
+                    sx = origin[0]+u-x
+                    if not 0 <= sx < 256 or (120 <= sx < 136 and 88 <= sy < 120):
+                        continue
+                    c = ink(im.getpixel((sx, sy)))
+                    if fixed.setdefault((u, v), c) != c:
+                        raise ValueError(f"moving {name} object at {u},{v}")
+        def background(u, v):
+            return daylight_pixel(fixed[u, v])
+        table(name+"_map", [tile(background, x, y) for y in range(0, 128, 8)
+                            for x in range(0, 256, 8)])
+    if len(daylight) > 256:
+        raise ValueError("upstairs palette overflow")
+    table("day_colors", daylight)
+    # Only palette changes are needed for the first light switch.
+    samples = {}
+    for i, rgb in enumerate(light[-1].getdata()):
+        samples.setdefault(ink(rgb), (i % 256, i // 256))
+    table("lighting", [ink(im.getpixel(samples[c])) if c in samples else c
+                       for im in light for c in daylight])
+
+
+def bedroom(emu, path, table, image):
     """Convert the bedroom tile plane, bed variants and transparent actor."""
     poses, shake = {}, []
     for frame in range(SHOTS[-1][-1]+1, 3951):
@@ -214,6 +296,7 @@ def bedroom(emu, path, table):
                 emu.step("right")
                 if tick in RETURN_SAMPLES:
                     emu.image().crop((8, 32, 248, 192)).save(path.with_name(f"return-ref-{tick}.png"))
+    upstairs(emu, path, table, image, state, tile, ink, actors, colors, unique)
     if len(unique) > 768 or len(colors) > 256:
         raise ValueError("bedroom tile or palette overflow")
     table("actors", actors)
@@ -288,4 +371,4 @@ def onett_header(emu, image, path):
         table("width", image[widths:widths+96], 8)
         table("font", image[font:font+96*32], 8)
         table("captions", b"".join(c[3:].ljust(36, b"\0") for c in captions), 8)
-        bedroom(emu, path, table)
+        bedroom(emu, path, table, image)
