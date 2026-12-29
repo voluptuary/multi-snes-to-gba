@@ -81,7 +81,7 @@ static void beginnings(eb_intro_t *intro)
         }
         uint16_t y = intro->scroll_y;
         if (next < 30 && y == 64+32*next) {
-            copy16(0x06004000+(next & 7)*2048, intro_lines+next*1024, 1024);
+            copy16(0x06004000+(next & 7)*2048, intro_lines+intro_line_offsets[next], 1024);
             ++next;
         }
         /* Center the 240x160 viewport at (8,32). The star layer moves

@@ -127,7 +127,27 @@ def scene_header(emu, image, path):
         raise ValueError("intro command offsets differ from patch")
     path.with_name("intro-timing.txt").write_text(" ".join(map(str, starts)))
     # Remaining blank rows flush the rolling eight-line cache.
-    data.update(lines=rows+[0]*(5*1024), starts=starts, offsets=offsets, double=double)
+    text = rows + [0]*(5*1024)
+    if len(text) != 30*1024:
+        raise ValueError("intro text must be 30 rows of 1024 halfwords")
+    line_rows = [text[i:i+1024] for i in range(0, len(text), 1024)]
+    # Deduplicate complete rows deterministically in first-use order.
+    unique, line_offsets, first = [], [], {}
+    for row in line_rows:
+        key = tuple(row)
+        if key not in first:
+            first[key] = len(unique)*1024
+            unique.append(row)
+        line_offsets.append(first[key])
+    pool = [value for row in unique for value in row]
+    for off in line_offsets:
+        if off % 1024 or off > 0xFFFF or off + 1024 > len(pool):
+            raise ValueError("invalid intro line offset")
+    for i, row in enumerate(line_rows):
+        if pool[line_offsets[i]:line_offsets[i]+1024] != row:
+            raise ValueError("intro line reconstruction mismatch")
+    data.update(lines=pool, line_offsets=line_offsets, starts=starts,
+                offsets=offsets, double=double)
     with path.open("w") as out:
         for key, values in data.items():
             out.write(f"static const uint16_t intro_{key}[] = {{")

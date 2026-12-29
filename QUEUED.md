@@ -75,7 +75,7 @@ and no premature save. Report which source behavior the tests establish.
 
 ## flint
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Reduce the Beginnings text tile footprint without changing any
 rendered pixels, cadence, or VRAM allocation.
@@ -106,7 +106,25 @@ M=16 X=16 DBR=$7E PBR=$C4. Do not alter the scroll routine or contracts.
    differences), all 24 Onett crops, restart and launcher tests unchanged.
    Report before/after sizes, unique rows and comparison results.
 
-**Result:** —
+**Result:** Reduced the Beginnings text tile footprint without changing
+any rendered pixel, cadence or VRAM allocation. `tools/port/intro_art.py`
+now splits the 30 text rows (each 1,024 halfwords), deduplicates complete
+rows deterministically in first-use order (17 unique rows; the all-zero
+blank row is shared by 14 rows), emits the compact `intro_lines` pool
+(17,408 halfwords instead of 30,720) plus a 30-entry halfword offset
+table `intro_line_offsets`, asserts uint16 offset range, 1,024-halfword
+row alignment and bounds, and reconstructs all 30 rows byte-exactly;
+malformed input is rejected. `port/gba/eb_intro_video.c` changes only the
+source address of the existing 1,024-halfword VBlank DMA to
+`intro_lines+intro_line_offsets[next]`; blank copies are still
+transferred. Baseline `make -C port menu-cart menu-probe-check`:
+menu-cart.bin 279,054 bytes, menu-probe.bin 278,542 bytes. After:
+252,498 and 251,986 bytes (26,556 bytes saved each, at least 16 KiB).
+`python3 -m py_compile tools/port/intro_art.py`, `make -C port
+launcher-art-check menu-probe-check`, `make`, `make -C port contracts`
+and `git diff --check` passed; Beginnings 29 crops with 835 one-step
+differences (baseline unchanged), Onett 24 crops matched, launcher,
+choice and restart tests unchanged. Open gaps: no hardware run.
 
 ## iceman
 
