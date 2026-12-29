@@ -27,7 +27,7 @@ static void draw_names(const eb_file_menu_t *m)
     static const char *const labels[] = {
         "HERO", "GIRL", "FRIEND", "OTHER FRIEND", "PET", "FAVORITE FOOD", "FAVORITE THING"
     };
-    if (m->screen == EB_REVIEW) {
+    if (m->screen == EB_REVIEW || m->screen == EB_INITIALIZED) {
         uint16_t y = 5;
         for (uint16_t i = 0; i < 7; ++i) {
             if (!m->names[i][0])
@@ -35,9 +35,9 @@ static void draw_names(const eb_file_menu_t *m)
             text(2, y, labels[i]);
             name_text(19, y++, m->names[i]);
         }
-        text(2, 14, "GAMEPLAY NOT PORTED");
+        text(2, 14, m->screen == EB_REVIEW ? "A CONFIRM" : "GAMEPLAY NOT PORTED");
         text(2, 16, "NAMES NOT SAVED");
-        text(2, 18, "B EDIT");
+        text(2, 18, m->screen == EB_REVIEW ? "B EDIT" : "B REVIEW");
         return;
     }
     text(2, 5, labels[m->field]);
@@ -66,7 +66,7 @@ static void draw(const eb_file_menu_t *m, uint32_t result)
             {"PLAIN", "SPEARMINT", "TUNA", "MAYO", "GRAPE"},
             {"PLAIN", "MINT", "STRAWBERRY", "BANANA", "PEANUT"}
         };
-        if (m->screen == EB_NAMING || m->screen == EB_REVIEW) {
+        if (m->screen >= EB_NAMING) {
             draw_names(m);
             return;
         }
@@ -147,6 +147,7 @@ void __wrap_opening(uint32_t game)
     volatile uint8_t *cart = (volatile uint8_t *)0x0e000000;
 #ifdef EB_MENU_CART
     const uint8_t *prefix = eb_prefix[game];
+    const uint8_t *seed = eb_seed_table[game];
     if (!recognized(cart + game * EB_SAVE_BYTES, game)) {
         setup_text();
         for (uint16_t i = 0; i < 32 * 20; ++i)
@@ -166,6 +167,7 @@ void __wrap_opening(uint32_t game)
         return;
     *arm = 0;
     const uint8_t *prefix = (const uint8_t *)0x02034000;
+    const uint8_t *seed = (const uint8_t *)0x02034040;
 #endif
     eb_slot_image_t *scratch = (eb_slot_image_t *)0x02030000;
     eb_file_menu_t menu;
@@ -183,7 +185,12 @@ void __wrap_opening(uint32_t game)
         uint16_t pressed = keys & ~menu.held;
         if ((pressed & 2) && menu.screen == EB_FILES)
             break;
+        uint8_t review = menu.screen == EB_REVIEW;
         uint32_t result = eb_menu_keys(&menu, keys);
+        if (review && menu.screen == EB_REVIEW && (pressed & 1)) {
+            eb_game_seed(&menu.seed, seed);
+            menu.screen = EB_INITIALIZED;
+        }
         if (result == EB_MENU_NEW || result == EB_MENU_SETUP)
             result = eb_menu_begin_setup(&menu, scratch);
         if (pressed)

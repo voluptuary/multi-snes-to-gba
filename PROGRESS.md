@@ -808,3 +808,18 @@ or EBBR name restrictions. Review deliberately leaves names in RAM.
 review, backtracking and no premature SRAM writes for both games.
 `make`, Thumb contract syntax, `reset-thumb-check` and `menu-cart` passed.
 Next boundary: confirm review and trace game-state initialization.
+
+### Review confirmation and initial party data
+
+Both patches accept A at review without changing SRAM through `$C0:64D4`.
+`menu-check` verified four `$C1:FD0E` iterations, `$C1:D8D0` arguments,
+the fourth member's `$C1:D9E9` input, `$C1:FDF6` and `$C0:B65F`
+(16/16 DBR `$7E`, respective program banks). `eb_game_seed` projects
+the four 20-byte rows at `$D5:F5F5`. Native initial inventory, +$400
+field value, cash and first coordinates matched traced state. Coordinates
+are not necessarily the eventual playable spawn. The standalone build
+extracts the table locally; the overlay injects synthetic bytes.
+
+`make`, `menu-cart`, `menu-probe-check`, `reset-thumb-check`, `menu-check`
+and Thumb header syntax passed. A on review stages the seed only. Stat
+calculation, experience application, intro and playable world remain open.

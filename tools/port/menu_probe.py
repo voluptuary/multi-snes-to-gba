@@ -32,7 +32,8 @@ def prefix_header():
                 for game in ("ebbr", "ebgsb")]
         return f"static const uint8_t {name}[2][{size}] = {{" + ",".join(rows) + "};\n"
     (BUILD / "eb_menu_prefix.h").write_text(
-        table("eb_prefix", 0x2f0591, 20) + table("eb_marker", 0x2f0ba7, 2))
+        table("eb_prefix", 0x2f0591, 20) + table("eb_marker", 0x2f0ba7, 2)
+        + table("eb_seed_table", 0x15f5f5, 80))
 
 
 def package(elf, engine):

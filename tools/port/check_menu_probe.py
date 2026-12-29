@@ -88,6 +88,8 @@ def run(retained=None):
             raise ValueError("launcher changed synthetic SRAM")
         for i, byte in enumerate(prefix):
             gba.gba_write8(0x02034000+i, byte)
+        for i in range(80):
+            gba.gba_write8(0x02034040+i, i+game)
         gba.gba_write(0x02034020, 0x45424d50)
         advance(8, 4)
         advance(0, 60)
@@ -173,6 +175,10 @@ def run(retained=None):
                 for key in (16, 128, 128):
                     press(key)
         label(2, 16, "NAMES NOT SAVED")
+        press(1)
+        label(2, 14, "GAMEPLAY NOT PORTED")
+        press(2)
+        label(2, 14, "A CONFIRM")
         for i, length in enumerate(lengths):
             label(19, 5+i, "b"*length+" ")
         if read(SAVE, 32768) != fixture:

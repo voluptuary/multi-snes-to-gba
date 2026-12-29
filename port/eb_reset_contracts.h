@@ -113,4 +113,22 @@ static const snes_flag_contract_t eb_name_edit = {0xc1e57f, 16, 16, 0x7e, 0xc1};
 // SRC: $C1:FAC0 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 static const snes_flag_contract_t eb_name_review = {0xc1fac0, 16, 16, 0x7e, 0xc1};
 
+// SRC: $C1:FD0E | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_new_member = {0xc1fd0e, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:D8D0 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_member_stats = {0xc1d8d0, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:D9E9 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_member_experience = {0xc1d9e9, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C1:FDF6 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static const snes_flag_contract_t eb_new_world = {0xc1fdf6, 16, 16, 0x7e, 0xc1};
+
+// SRC: $C0:B65F | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_initial_position = {0xc0b65f, 16, 16, 0x7e, 0xc0};
+
+// SRC: $C0:64D4 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+static const snes_flag_contract_t eb_party_ready = {0xc064d4, 16, 16, 0x7e, 0xc0};
+
 #endif

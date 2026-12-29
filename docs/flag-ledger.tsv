@@ -43,6 +43,12 @@ $EF:088F	eb_save_block	16	16	$7E	$EF	verified
 $C1:EC04	eb_name_page	16	16	$7E	$C1	verified
 $C1:E57F	eb_name_edit	16	16	$7E	$C1	verified
 $C1:FAC0	eb_name_review	16	16	$7E	$C1	verified
+$C1:FD0E	eb_new_member	16	16	$7E	$C1	verified
+$C1:D8D0	eb_member_stats	16	16	$7E	$C1	verified
+$C1:D9E9	eb_member_experience	16	16	$7E	$C1	verified
+$C1:FDF6	eb_new_world	16	16	$7E	$C1	verified
+$C0:B65F	eb_initial_position	16	16	$7E	$C0	verified
+$C0:64D4	eb_party_ready	16	16	$7E	$C0	verified
 # eb_menu_choose consumes option IDs; eb_menu_keys is a native GBA adapter, not a lifted SNES scanner.
 # Thumb restart regression: copy 3 to 2, erase 3, verify occupied/occupied/blank for both titles.
 # eb_load_slot covers $EF:0A68 staged copies ($1D9/$2BA/$9D or $4D) and pointer copy; eb_file_row projects only occupancy, name and row parameter, not the whole menu.

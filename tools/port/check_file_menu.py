@@ -207,7 +207,17 @@ def check_setup(game, image, changed):
         emu.close()
 
 
-def check_names(game):
+class MemberSeed(Structure):
+    _fields_ = [("level", c_uint16), ("experience", c_uint16),
+                ("scale", c_uint16), ("items", c_uint8 * 14)]
+
+
+class GameSeed(Structure):
+    _fields_ = [("x", c_uint16), ("y", c_uint16), ("cash", c_uint16),
+                ("party", MemberSeed * 4)]
+
+
+def check_names(game, image):
     """Exercise each field to saturation before accepting with Start."""
     ebb = game == "ebbr"
     party = 0xb680 if ebb else 0xb630
@@ -218,18 +228,59 @@ def check_names(game):
     try:
         keys = {900: "a", 970: "a", 1040: "a", 1110: "a"}
         page, edit, result, review = 0xc1ec04, 0xc1e57f, 0xc1ec80, 0xc1fac0
-        for pc in (page, edit, result, review):
+        accept, member, world, position, ready = 0xc1fcd0, 0xc1fd0e, 0xc1fdf6, 0xc0b65f, 0xc064d4
+        stats, experience = 0xc1d8d0, 0xc1d9e9
+        sequence = [review, accept] + [member, stats]*4 + [experience, world, position, ready]
+        lib = CDLL(str(ROOT / "build/eb-reset-test.so"))
+        lib.eb_game_seed.restype = None
+        seed = GameSeed()
+        lib.eb_game_seed(byref(seed), image[0x15f5f5:0x15f645])
+        number = 0
+        for pc in {page, edit, result, *sequence}:
             emu.watch(pc)
-        expected = [page, edit, result]*len(fields) + [review]
-        for _ in range(6000):
+        expected = [page, edit, result]*len(fields) + sequence
+        for _ in range(7000):
             hit = emu.step("start" if emu.frame < 790 and emu.frame % 30 < 4 else keys.get(emu.frame, 0))
             if not hit:
                 continue
             r = emu.regs()
+            if emu.frame < 1110:
+                continue
             if (r["pbpc"] != expected.pop(0) or r["db"] != 0x7e or r["m8"] or r["x8"] or r["e"]):
                 raise ValueError(f"{game}: unexpected naming entry {r}")
             if hit.pc == review:
-                print(f"{game}: naming order, widths and saturated A fields verified")
+                keys = {emu.frame+220: "a"}
+                snapshot = bytes(emu.sram[:8192])
+                continue
+            if hit.pc == stats:
+                number += 1
+                if (r["a"], r["x"], r["y"]) != (number, seed.party[number-1].level, 0):
+                    raise ValueError(f"{game}: wrong member seed {r}")
+                continue
+            if hit.pc == experience:
+                amount = int.from_bytes(emu.read(r["d"]+14, 4), "little")
+                if (r["a"], r["x"], amount) != (4, 0, seed.party[3].experience):
+                    raise ValueError(f"{game}: wrong experience seed {r} {amount}")
+                continue
+            if hit.pc in (accept, member, world, position):
+                if hit.pc == accept and r["a"] != 1:
+                    raise ValueError(f"{game}: unexpected review selection")
+                if hit.pc == position and (r["a"], r["x"]) != (seed.x, seed.y):
+                    raise ValueError(f"{game}: wrong position arguments")
+                continue
+            if hit.pc == ready:
+                if snapshot != bytes(emu.sram[:8192]):
+                    raise ValueError(f"{game}: premature new-game save")
+                xy = seed.x.to_bytes(2, "little") + seed.y.to_bytes(2, "little")
+                if (emu.read(0x7e9d1f, 4) != xy or
+                        emu.read(0x7e9831, 4) != seed.cash.to_bytes(4, "little")):
+                    raise ValueError(f"{game}: wrong initial position or cash")
+                for i, member_seed in enumerate(seed.party):
+                    base = 0x7e99d8 + i*95
+                    if (emu.read(base+25, 14) != bytes(member_seed.items)
+                            or emu.read(base+69, 2) != member_seed.scale.to_bytes(2, "little")):
+                        raise ValueError(f"{game}: member {i} initial state")
+                print(f"{game}: naming order, widths, review and initial party verified")
                 return
             index, dest, width, length = fields[0]
             if hit.pc == page:
@@ -255,4 +306,4 @@ if __name__ == "__main__":
         check(game, image)
         check_setup(game, image, False)
         check_setup(game, image, True)
-        check_names(game)
+        check_names(game, image)
