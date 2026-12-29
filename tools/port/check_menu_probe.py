@@ -10,6 +10,38 @@ ENGINE = 0x08c00000
 SAVE = 0x0e000000
 
 
+def custom_house_reference():
+    """Capture the verified patch's full-width name through actual inputs."""
+    from tools.emu.frontend import Emulator
+
+    emu = Emulator(str(ROOT / "build/collection/ebgsb/rebuilt.sfc"), render=True)
+    try:
+        keys = {900: "a", 970: "a", 1040: "a", 1110: "a"}
+        for pc in (0xc1ec04, 0xc1fac0, 0xc1ff2a):
+            emu.watch(pc)
+        while emu.frame < 6200:
+            hit = emu.step("start" if emu.frame < 790 and emu.frame % 30 < 4
+                           else keys.get(emu.frame, 0))
+            if not hit:
+                continue
+            if hit.pc == 0xc1ec04:
+                # Wake the editor, then enter six As without a trailing NUL.
+                keys.update({emu.frame+140+i*30: "a" for i in range(7)})
+                keys[emu.frame+420] = "start"
+            elif hit.pc == 0xc1fac0:
+                keys[emu.frame+200] = "a"
+            else:
+                if emu.read(0x7eb630, 6) != bytes([0x71])*6:
+                    raise ValueError("source did not accept the full custom name")
+                emu.unwatch()
+                for _ in range(2781):
+                    emu.step(0)
+                return emu.image().crop((8, 32, 248, 192))
+        raise ValueError("custom-name source trace timed out")
+    finally:
+        emu.close()
+
+
 def run(retained=None):
     rom = BUILD / "The EarthBound Collection - Opening.gba"
     original = (BUILD / "engine.bin").read_bytes()
@@ -302,6 +334,30 @@ def run(retained=None):
         if game:
             label(154, 12, names[4])
             label(166, 100, names[6])
+            # Choose Nope, replace the default name and retain the other
+            # fields. Exercise the actual caption substitution on replay.
+            press(16)
+            press(1)
+            for _ in names[0]:
+                press(2)
+            names[0] = "AAAAAA"
+            for _ in names[0]:
+                press(1)
+            for _ in names:
+                press(8)
+            label(49, 12, names[0])
+            press(1)
+            advance(0, 2625)
+            pixels = (c_uint16 * 38400)()
+            gba.gba_picture(pixels)
+            ref = custom_house_reference()
+            for pos, (p, (r, g, b)) in enumerate(zip(pixels, ref.getdata())):
+                if p != ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)):
+                    raise ValueError(f"custom house caption mismatch at {pos%240},{pos//240}")
+            press(2)
+            label(24, 36, names[0])
+            press(2)
+            print("Onett: custom six-byte house caption matched source")
         if read(SAVE, 32768) != fixture:
             raise ValueError("naming wrote to SRAM before acceptance")
         press(2)

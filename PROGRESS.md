@@ -981,3 +981,10 @@ in 5-bit color, including three default-name-route captions. Replay,
 B exit, SRAM isolation and process restart passed for both titles.
 Preview: `build/native/onett-preview.png`. The development build stops
 at party preview after the house caption, before the bedroom sequence.
+
+### Custom Onett caption regression
+
+`menu-probe-check` now selects Nope on review, replaces the default
+hero name with six manual As, retains the other fields and compares all
+38,400 house-caption pixels with a fresh SNES run. The full six-byte
+name, B return, party preview and unchanged SRAM passed, as did `make`.
