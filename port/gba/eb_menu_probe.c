@@ -26,6 +26,31 @@ static void draw(const eb_file_menu_t *m, uint32_t result)
 #else
     text(2, 3, "FILE MENU - TEST DATA");
 #endif
+    if (m->screen >= EB_SPEED) {
+        static const char *const speed[] = {"FAST", "MEDIUM", "SLOW"};
+        static const char *const sound[] = {"STEREO", "MONO"};
+        static const char *const flavor[2][5] = {
+            {"PLAIN", "SPEARMINT", "TUNA", "MAYO", "GRAPE"},
+            {"PLAIN", "MINT", "STRAWBERRY", "BANANA", "PEANUT"}
+        };
+        if (m->screen == EB_NAMING) {
+            text(2, 8, "NAMING NOT PORTED");
+            text(2, 18, "B BACK");
+            return;
+        }
+        const char *const *items = m->screen == EB_SPEED ? speed :
+                                   m->screen == EB_SOUND ? sound : flavor[m->game];
+        uint16_t count = m->screen == EB_SPEED ? 3 : m->screen == EB_SOUND ? 2 : 5;
+        text(2, 5, m->screen == EB_SPEED ? "TEXT SPEED" :
+                   m->screen == EB_SOUND ? "SOUND" : "WINDOW STYLE");
+        for (uint16_t i = 0; i < count; ++i) {
+            if (m->cursor == i+1)
+                text(2, 7+2*i, ">");
+            text(4, 7+2*i, items[i]);
+        }
+        text(2, 18, result == EB_MENU_ERROR ? "FILE ERROR" : "A SELECT   B BACK");
+        return;
+    }
     for (uint16_t i = 0; i < EB_SAVE_SLOTS; ++i) {
         uint16_t y = 6 + i*2;
         const uint8_t list = m->screen == EB_FILES || m->screen == EB_COPY_TO;
@@ -35,9 +60,7 @@ static void draw(const eb_file_menu_t *m, uint32_t result)
         text(7, y, m->rows[i].occupied ? "SAVED" : "EMPTY");
     }
     if (result != EB_MENU_STAY) {
-        text(2, 13, result == EB_MENU_NEW ? "NEW GAME NOT PORTED" :
-                    result == EB_MENU_LOAD ? "GAMEPLAY NOT PORTED" :
-                    result == EB_MENU_SETUP ? "SETUP NOT PORTED" : "FILE ERROR");
+        text(2, 13, result == EB_MENU_LOAD ? "GAMEPLAY NOT PORTED" : "FILE ERROR");
     } else if (m->screen == EB_ACTIONS) {
         static const char *const labels[] = {"", "CONTINUE", "COPY", "DELETE", "SETUP"};
         text(2, 13, "LEFT / RIGHT");
@@ -129,6 +152,8 @@ void __wrap_opening(uint32_t game)
         if ((pressed & 2) && menu.screen == EB_FILES)
             break;
         uint32_t result = eb_menu_keys(&menu, keys);
+        if (result == EB_MENU_NEW || result == EB_MENU_SETUP)
+            result = eb_menu_begin_setup(&menu, scratch);
         if (pressed)
             draw(&menu, result);
     }

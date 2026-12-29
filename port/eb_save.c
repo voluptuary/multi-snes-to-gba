@@ -10,6 +10,19 @@ static uint16_t word_at(const uint8_t *p)
     return (uint16_t)(p[0] | (p[1] << 8));
 }
 
+static uint32_t integrity(const uint8_t *record, uint16_t size)
+{
+    uint16_t sum = 0, parity = 0;
+    /* CLC before each ADC; EOR uses full little-endian words. */
+    for (uint16_t i = 0x20; i < size; i += 2) {
+        // SRC: $EF:0734 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+        sum = (uint16_t)(sum + record[i] + record[i+1]);
+        // SRC: $EF:077B | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+        parity ^= word_at(record + i);
+    }
+    return sum | ((uint32_t)parity << 16);
+}
+
 // SRC: $EF:07C0 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
 uint32_t eb_slot_payload_mask(const eb_slot_image_t *image, uint32_t game)
 {
@@ -18,18 +31,9 @@ uint32_t eb_slot_payload_mask(const eb_slot_image_t *image, uint32_t game)
     uint32_t mask = 0;
     for (uint16_t copy = 0; copy < 2; ++copy) {
         const uint8_t *record = image->records[copy];
-        uint16_t sum = 0, parity = 0;
-        /* Fuse both passes over stable RAM. CLC before each ADC means
-         * the byte sum wraps at 16 bits; EOR uses full little-endian words.
-         * CMP/BCC uses unsigned bounds; no arithmetic flags escape to C. */
-        for (uint16_t i = 0x20; i < record_bytes(game); i += 2) {
-            // SRC: $EF:0734 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
-            sum = (uint16_t)(sum + record[i] + record[i+1]);
-            // SRC: $EF:077B | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
-            parity ^= word_at(record + i);
-        }
+        uint32_t check = integrity(record, record_bytes(game));
         /* Both CMPs must produce Z=1 for the source's success return. */
-        if (sum == word_at(record + 0x1c) && parity == word_at(record + 0x1e))
+        if ((uint16_t)check == word_at(record + 0x1c) && check >> 16 == word_at(record + 0x1e))
             mask |= 1u << copy;
     }
     return mask;
@@ -266,6 +270,27 @@ uint32_t eb_slot_store(volatile uint8_t *base, uint32_t game,
         for (uint16_t i = 0; i < size; ++i)
             *dst++ = in->records[copy][i];
     return 1;
+}
+
+// SRC: $EF:0A4D | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+uint32_t eb_slot_settings(volatile uint8_t *base, uint32_t game, uint32_t slot,
+                          eb_slot_image_t *scratch, const uint8_t settings[3])
+{
+    if (!settings || settings[0] > 3 || settings[1] > 2 || settings[2] > 5 ||
+        !eb_slot_load(base, game, slot, scratch) || eb_slot_payload_mask(scratch, game) != 3)
+        return 0;
+    // SRC: $EF:088F | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+    /* Setup projection only: no live clock, retry loop or CPU flags exported. */
+    for (uint16_t copy = 0; copy < 2; ++copy) {
+        uint8_t *record = scratch->records[copy];
+        record[EB_SPEED_OFFSET] = settings[0];
+        record[EB_SOUND_OFFSET] = settings[1];
+        record[EB_WINDOW_OFFSET] = settings[2];
+        uint32_t check = integrity(record, record_bytes(game));
+        for (uint16_t i = 0; i < 4; ++i)
+            record[0x1c+i] = (uint8_t)(check >> (8*i));
+    }
+    return eb_slot_store(base, game, slot, scratch);
 }
 
 // SRC: $EF:0B9E | ENTRY M=16 X=16 | DBR=$7E PBR=$EF

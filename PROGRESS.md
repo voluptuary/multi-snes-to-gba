@@ -778,3 +778,18 @@ appeared at +$E1, +$E2 and +$1F8. An initial equality test incorrectly
 assumed identical copies: +$1F4 mirrors four live bytes sampled separately
 at each block entry. Both records passed individual mirror and checksum
 tests after every selection. Strict Thumb header syntax and `make` passed.
+
+### Native setup in the development cartridge
+
+Both NEW and SETUP now open speed, sound and window pages. Both patches
+wrapped Up to IDs 3/2/5 (two presses from Medium). Traces through
+`$C1:F8C4/F8DC/F8ED` confirmed B saves on window and sound, not speed;
+window cancel initialized zero to 1. Labels follow the distinct pointer
+lists at `$C1:F70F..F793`. Occupied setup returns to files; empty setup
+stops before naming. `$EF:0A4D/088F` are settings-only projections:
+preserve independent clock bytes rather than simulate a running clock.
+No sound or window rendering effect claimed.
+
+`make`, `menu-check`, `reset-thumb-check`, `menu-cart`, `menu-probe-check`
+passed. mGBA checked both choices, backtracking, wrap, per-step integrity,
+full SRAM isolation and fresh-process retained bytes. No hardware test.

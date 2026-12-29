@@ -74,6 +74,12 @@ uint32_t eb_load_slot(const volatile uint8_t *base, uint32_t game,
 uint32_t eb_slot_store(volatile uint8_t *base, uint32_t game,
                        uint32_t slot, const eb_slot_image_t *in);
 
+enum { EB_SPEED_OFFSET = 0xe1, EB_SOUND_OFFSET = 0xe2, EB_WINDOW_OFFSET = 0x1f8 };
+/* Settings only. Preserve each record's other payload bytes, including
+ * its own clock mirror, until a live game state is available. */
+uint32_t eb_slot_settings(volatile uint8_t *base, uint32_t game, uint32_t slot,
+                          eb_slot_image_t *scratch, const uint8_t settings[3]);
+
 /* Base must cover both game partitions. SRAM is byte-wide on GBA.
  * Returns the selected partition for scanning, or NULL on invalid choice.
  * A bad marker clears only that partition; no marker is committed here. */

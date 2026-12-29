@@ -25,7 +25,72 @@ uint32_t eb_menu_open(eb_file_menu_t *menu, volatile uint8_t *cart,
     menu->selected = 0;
     menu->cursor = 1;
     menu->held = 0;
+    menu->scratch = 0;
     return refresh(menu);
+}
+
+static void setup_page(eb_file_menu_t *menu, uint8_t screen)
+{
+    menu->screen = screen;
+    uint8_t value = menu->settings[screen - EB_SPEED];
+    menu->cursor = value ? value : (screen == EB_SPEED ? 2 : 1);
+}
+
+uint32_t eb_menu_begin_setup(eb_file_menu_t *menu, eb_slot_image_t *scratch)
+{
+    if (!menu || menu->selected >= EB_SAVE_SLOTS ||
+        menu->screen != (menu->rows[menu->selected].occupied ? EB_ACTIONS : EB_FILES) ||
+        !eb_slot_load(menu->cart, menu->game, menu->selected, scratch) ||
+        eb_slot_payload_mask(scratch, menu->game) != 3)
+        return EB_MENU_ERROR;
+    const uint8_t *record = scratch->records[0];
+    if (record[EB_SPEED_OFFSET] > 3 || record[EB_SOUND_OFFSET] > 2 ||
+        record[EB_WINDOW_OFFSET] > 5)
+        return EB_MENU_ERROR;
+    menu->scratch = scratch;
+    menu->settings[0] = record[EB_SPEED_OFFSET];
+    menu->settings[1] = record[EB_SOUND_OFFSET];
+    menu->settings[2] = record[EB_WINDOW_OFFSET];
+    setup_page(menu, EB_SPEED);
+    return EB_MENU_STAY;
+}
+
+// SRC: $C1:F497 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+// SRC: $C1:F616 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+// SRC: $C1:F6E3 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
+static uint32_t setup_choose(eb_file_menu_t *menu, uint32_t option)
+{
+    /* Z after the 16-bit selection determines cancel. SEP narrows the
+     * store only. Speed skips the save on cancel; sound and window don't.
+     * No C/N/V result is consumed by the caller. */
+    static const uint8_t limits[] = {3, 2, 5};
+    uint8_t index = menu->screen - EB_SPEED;
+    if (option > limits[index] || !menu->scratch)
+        return EB_MENU_ERROR;
+    if (!option && !index) {
+        if (!menu->rows[menu->selected].occupied)
+            return refresh(menu);
+        menu->screen = EB_ACTIONS;
+        return EB_MENU_STAY;
+    }
+    uint8_t old = menu->settings[index];
+    if (option)
+        menu->settings[index] = (uint8_t)option;
+    else if (menu->screen == EB_WINDOW && !old)
+        menu->settings[index] = 1;
+    if (!eb_slot_settings(menu->cart, menu->game, menu->selected, menu->scratch,
+                          menu->settings)) {
+        menu->settings[index] = old;
+        return EB_MENU_ERROR;
+    }
+    if (option && menu->screen == EB_WINDOW) {
+        if (menu->rows[menu->selected].occupied)
+            return refresh(menu);
+        menu->screen = EB_NAMING;
+    } else {
+        setup_page(menu, option ? menu->screen + 1 : menu->screen - 1);
+    }
+    return EB_MENU_STAY;
 }
 
 // SRC: $C1:F805 | ENTRY M=8 X=16 | DBR=$7E PBR=$C1
@@ -36,6 +101,14 @@ uint32_t eb_menu_choose(eb_file_menu_t *menu, uint32_t option)
     if (!menu)
         return EB_MENU_ERROR;
     switch (menu->screen) {
+    case EB_SPEED:
+    case EB_SOUND:
+    case EB_WINDOW:
+        return setup_choose(menu, option);
+    case EB_NAMING:
+        if (!option)
+            setup_page(menu, EB_WINDOW);
+        return EB_MENU_STAY;
     case EB_FILES:
         if (!option || option > EB_SAVE_SLOTS)
             return EB_MENU_ERROR;
@@ -91,6 +164,10 @@ static uint8_t options(const eb_file_menu_t *menu)
     case EB_ACTIONS: return menu->empty_mask ? 0x1e : 0x1a; /* omit 2 if full */
     case EB_COPY_TO: return (uint8_t)(menu->empty_mask << 1);
     case EB_CONFIRM_ERASE: return 3; /* No first, then Yes */
+    case EB_SPEED: return 0x0e;
+    case EB_SOUND: return 0x06;
+    case EB_WINDOW: return 0x3e;
+    case EB_NAMING: return 1;
     default: return 0;
     }
 }
@@ -109,7 +186,7 @@ uint32_t eb_menu_keys(eb_file_menu_t *menu, uint16_t keys)
             return EB_MENU_STAY;
         const uint8_t before = menu->screen;
         uint32_t result = eb_menu_choose(menu, (pressed & B) ? EB_CANCEL : menu->cursor);
-        if (menu->screen != before) {
+        if (menu->screen != before && menu->screen < EB_SPEED) {
             const uint8_t mask = options(menu);
             menu->cursor = 0;
             while (menu->cursor < EB_SETUP && !(mask & (1u << menu->cursor)))
@@ -125,8 +202,10 @@ uint32_t eb_menu_keys(eb_file_menu_t *menu, uint16_t keys)
         int16_t i = menu->cursor;
         do {
             i += next ? 1 : -1;
-        } while (i >= 0 && i <= EB_SETUP && !(mask & (1u << i)));
-        if (i >= 0 && i <= EB_SETUP)
+        } while (i >= 0 && i <= 5 && !(mask & (1u << i)));
+        if (menu->screen >= EB_SPEED && menu->screen <= EB_WINDOW && (i < 0 || i > 5))
+            i = next ? 1 : (menu->screen == EB_SPEED ? 3 : menu->screen == EB_SOUND ? 2 : 5);
+        if (i >= 0 && i <= 5)
             menu->cursor = (uint8_t)i;
     }
     return EB_MENU_STAY;

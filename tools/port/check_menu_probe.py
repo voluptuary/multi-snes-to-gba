@@ -121,8 +121,53 @@ def run(retained=None):
         label(7, 6, "EMPTY")
         if read(SAVE, 32768) != fixture:
             raise ValueError("unexpected changes after Delete")
+
+        def settings(slot, speed, sound, window):
+            for copy in range(2):
+                base = start + (2*slot+copy)*stride
+                record = memoryview(fixture)[base:base+stride]
+                record[0xe1], record[0xe2], record[0x1f8] = speed, sound, window
+                parity = 0
+                for i in range(32, stride, 2):
+                    parity ^= int.from_bytes(record[i:i+2], "little")
+                record[28:30] = (sum(record[32:]) & 65535).to_bytes(2, "little")
+                record[30:32] = parity.to_bytes(2, "little")
+            if read(SAVE, 32768) != fixture:
+                raise ValueError(f"wrong settings or unrelated write: {game}/{slot}")
+
+        press(1)
+        label(2, 5, "TEXT SPEED")
+        label(2, 9, ">")
+        press(1)
+        settings(0, 2, 0, 0)
+        label(2, 5, "SOUND")
+        press(1)
+        settings(0, 2, 1, 0)
+        label(2, 5, "WINDOW STYLE")
+        label(4, 11, "STRAWBERRY" if game else "TUNA")
         press(2)
-        print(f"choice {game}: opening, rendered file rows, copy, delete and exit input passed")
+        settings(0, 2, 1, 1)
+        for key in (2, 2):
+            press(key)
+        label(2, 13, "SELECT FILE")
+        for key in (1, 64, 64, 1, 64, 1, 64, 1):
+            press(key)
+        settings(0, 3, 2, 5)
+        label(2, 8, "NAMING NOT PORTED")
+        for key in (2, 2, 2, 2):
+            press(key)
+        label(7, 6, "EMPTY")
+        for key in (128, 1, 16, 16, 16, 1):
+            press(key)
+        label(2, 5, "TEXT SPEED")
+        press(2)
+        label(2, 15, "CONTINUE")
+        for key in (16, 16, 16, 1, 64, 1, 128, 1, 128, 1):
+            press(key)
+        settings(1, 1, 2, 2)
+        label(2, 13, "SELECT FILE")
+        press(2)
+        print(f"choice {game}: opening, copy, delete, new and occupied setup, exit passed")
     if retained is None:
         # Fresh process: carry over only the cartridge bus snapshot. No
         # machine state, EWRAM or on-disk save can supply menu contents.
