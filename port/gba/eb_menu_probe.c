@@ -1,5 +1,5 @@
-/* Development-only opening wrapper. The host seeds synthetic records in
- * EWRAM; no cartridge save hardware is touched. Not a gameplay target. */
+/* Host-only mGBA overlay. No cartridge output. The harness supplies
+ * synthetic save data and an explicit arm token after launcher handoff. */
 #include "../eb_file_menu.h"
 #include "eb_probe_font.h"
 
@@ -50,9 +50,16 @@ static void draw(const eb_file_menu_t *m, uint32_t result)
 void __wrap_opening(uint32_t game)
 {
     __real_opening(game);
+    volatile uint32_t *arm = (volatile uint32_t *)0x02034020;
+    if (*arm != 0x45424d50u || game > EB_GAME_EBGSB)
+        return;
+    *arm = 0;
+    volatile uint8_t *cart = (volatile uint8_t *)0x0e000000;
+    const uint8_t *prefix = (const uint8_t *)0x02034000;
+    eb_slot_image_t *scratch = (eb_slot_image_t *)0x02030000;
     eb_file_menu_t menu;
-    if (eb_menu_open(&menu, (volatile uint8_t *)0x02030000,
-                     game, (const uint8_t *)0x02034000) != EB_MENU_STAY)
+    if (eb_save_startup(cart, game, prefix, scratch) == EB_REPAIR_ERROR ||
+        eb_menu_open(&menu, cart, game, prefix) != EB_MENU_STAY)
         return;
     /* Opening returns forced blank. Replace its 8bpp BG with 4bpp text. */
     volatile uint16_t *tiles = (volatile uint16_t *)0x06000000;

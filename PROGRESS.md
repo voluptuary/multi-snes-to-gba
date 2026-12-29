@@ -728,3 +728,13 @@ button-driven Copy and confirmed Delete, all 16 KiB of synthetic
 EWRAM after each operation and return from the first title to the
 launcher for the second. Plain `make` passed. No on-disk cartridge
 changed. This is a development view, not the source art or gameplay.
+
+### Cartridge bus integration
+
+The host-only overlay now uses mGBA's byte-wide SRAM bus, guarded by an
+explicit test token. The original launcher changed offsets `$7F00..7F1F`
+on selection in the unmodified opening; reserve this range outside the
+two game partitions. `menu-probe-check` accounts for that block only
+at launcher handoff and then compares all 32 KiB after Copy and Delete.
+Both choices passed with valid synthetic records; `make` passed. No real
+save file was accessed. Physical persistence remains unverified.

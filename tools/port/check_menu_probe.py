@@ -4,7 +4,7 @@ from ctypes import CDLL, c_uint8
 from tools.port.menu_probe import BUILD, ROOT
 
 ENGINE = 0x08c00000
-RAM = 0x02030000
+SAVE = 0x0e000000
 MAP = 0x06008000
 
 
@@ -47,6 +47,19 @@ def run():
 
     if read(ENGINE, len(probe)) != probe:
         raise ValueError("memory overlay differs from link")
+    prefix = bytes(range(1, 21))
+    fixture = bytearray(b"\xa5" * 32768)
+    for game, stride in enumerate((0x550, 0x500)):
+        start = game * 8192
+        occupied = bytearray(prefix.ljust(stride, b"\0"))
+        offset = 0x51 if game else 0x4a
+        occupied[offset] = 1
+        occupied[0x1c] = 1
+        occupied[0x1e + (offset & 1)] = 1
+        fixture[start:start+6*stride] = occupied*2 + prefix.ljust(stride, b"\0")*4
+        fixture[start+8190:start+8192] = (0x493 if game else 0x530).to_bytes(2, "little")
+    for i, byte in enumerate(fixture):
+        gba.gba_write8(SAVE+i, byte)
     for game, stride in enumerate((0x550, 0x500)):
         advance(0, 520)
         if game:
@@ -56,16 +69,16 @@ def run():
         advance(0, 290)
         if gba.gba_read(0x0300039c) != game:
             raise ValueError("wrong launcher choice")
-        prefix = bytes(range(1, 21))
         blank = prefix.ljust(stride, b"\0")
-        occupied = bytearray(blank)
-        occupied[0x51 if game else 0x4a] = 1
-        fixture = bytearray(b"\xa5" * 16384)
         start = game*8192
-        fixture[start:start+6*stride] = occupied*2 + blank*4
-        fixture[start+8190:start+8192] = (0x493 if game else 0x530).to_bytes(2, "little")
-        for i, byte in enumerate(fixture + prefix):
-            gba.gba_write8(RAM+i, byte)
+        # The original launcher writes its own 32-byte selection block
+        # on confirmation, outside both partitions. Preserve it thereafter.
+        fixture[0x7f00:0x7f20] = read(SAVE+0x7f00, 32)
+        if read(SAVE, 32768) != fixture:
+            raise ValueError("launcher changed synthetic SRAM")
+        for i, byte in enumerate(prefix):
+            gba.gba_write8(0x02034000+i, byte)
+        gba.gba_write(0x02034020, 0x45424d50)
         advance(8, 4)
         advance(0, 60)
         label(2, 1, "GIYGAS STRIKES BACK" if game else "EARTHBOUND BEGINNINGS")
@@ -76,9 +89,9 @@ def run():
         label(2, 15, "COPY")
         press(1)
         press(1)
-        fixture[start+2*stride:start+4*stride] = occupied*2
+        fixture[start+2*stride:start+4*stride] = fixture[start:start+2*stride]
         label(7, 8, "SAVED")
-        if read(RAM, 16384) != fixture:
+        if read(SAVE, 32768) != fixture:
             raise ValueError("unexpected changes after Copy")
         for key in (1, 16, 16, 1):
             press(key)
@@ -87,7 +100,7 @@ def run():
         press(1)
         fixture[start:start+2*stride] = blank*2
         label(7, 6, "EMPTY")
-        if read(RAM, 16384) != fixture:
+        if read(SAVE, 32768) != fixture:
             raise ValueError("unexpected changes after Delete")
         press(2)
         print(f"choice {game}: opening, rendered file rows, copy, delete and exit input passed")
