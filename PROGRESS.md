@@ -654,3 +654,4 @@ HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and contrac
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and port contracts passed at dcc99a8 without repairs. Dispatcher and probe Python syntax passed; probe not run.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and contracts passed at 255088c without repairs. Dispatcher and Python syntax passed; menu probe not run.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and contracts passed at d1a8f2f without repairs. Dispatcher and probe generator parsed; no ARM runtime test.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and contracts passed at 1d7599e without repairs. Dispatcher and probe generator syntax passed; probe not run.
