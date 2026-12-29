@@ -752,3 +752,18 @@ passed. This tests restart from retained bytes, not hardware retention.
 `tools/port/hal_smoke.c` gained the occupied-record recovery fixture: both 8 KiB partitions are initialized with `eb_save_startup` and distinct nonzero prefixes, all three slots of each title are populated with identical primary/backup copies whose unique occupied byte (record offset $4A for EBBR, $51 for EBGSB) and matching checksum words pass `eb_slot_payload_mask`, startup stays idempotent, and a 16 KiB snapshot is restored before each case. Case 0 damages the primary payload byte at +$20, case 1 the backup, case 2 both. A single failure restores the snapshot and reports 0; a double failure returns exactly `1u << slot`, leaves the affected pair blank with the prefix intact and every other byte preserved. Occupancy is checked for all six pairs after each case.
 
 Entry evidence re-verified without contract or ledger changes: $EF:0B9E, $EF:0683, $EF:0825, $EF:07C0, $EF:0734 and $EF:077B all M=16 X=16 DBR=$7E PBR=$EF, and the record strides are $550 (EBBR) and $500 (EBGSB).
+
+### Standalone file-menu development cartridge
+
+With `build/usr/bin` on PATH, `make -C port menu-cart` links the native
+file UI into `build/native/The EarthBound Collection - File Menu.gba`.
+Requires the local opening image, matching engine, opening assets and
+verified patch/rebuild pairs. Prefixes and markers come from those patches.
+The link checks the launcher branch, engine extent, header and selected
+symbols. No probe token needed. Unknown nonblank partitions with wrong
+markers are refused rather than formatted in this development build.
+
+Direct mGBA boot with no runtime injection reached SELECT FILE on both
+choices and initialized the two markers. The separate `menu-probe-check`
+and plain `make` passed. No gameplay, hardware or release claim. Only
+source changes are tracked; keep the development save separate.

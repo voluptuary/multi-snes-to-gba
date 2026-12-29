@@ -1,7 +1,9 @@
-/* Host-only mGBA overlay. No cartridge output. The harness supplies
- * synthetic save data and an explicit arm token after launcher handoff. */
+/* Development file menu shared by the host overlay and standalone link. */
 #include "../eb_file_menu.h"
 #include "eb_probe_font.h"
+#ifdef EB_MENU_CART
+#include "eb_menu_prefix.h"
+#endif
 
 #define IO(offset) (*(volatile uint16_t *)(0x04000000u + (offset)))
 static volatile uint16_t *const map = (volatile uint16_t *)0x06008000;
@@ -19,7 +21,11 @@ static void draw(const eb_file_menu_t *m, uint32_t result)
     for (uint16_t i = 0; i < 32 * 20; ++i)
         map[i] = 0;
     text(2, 1, m->game ? "GIYGAS STRIKES BACK" : "EARTHBOUND BEGINNINGS");
+#ifdef EB_MENU_CART
+    text(2, 3, "FILE MENU - DEVELOPMENT");
+#else
     text(2, 3, "FILE MENU - TEST DATA");
+#endif
     for (uint16_t i = 0; i < EB_SAVE_SLOTS; ++i) {
         uint16_t y = 6 + i*2;
         const uint8_t list = m->screen == EB_FILES || m->screen == EB_COPY_TO;
@@ -47,20 +53,8 @@ static void draw(const eb_file_menu_t *m, uint32_t result)
     text(2, 18, "A SELECT   B BACK");
 }
 
-void __wrap_opening(uint32_t game)
+static void setup_text(void)
 {
-    __real_opening(game);
-    volatile uint32_t *arm = (volatile uint32_t *)0x02034020;
-    if (*arm != 0x45424d50u || game > EB_GAME_EBGSB)
-        return;
-    *arm = 0;
-    volatile uint8_t *cart = (volatile uint8_t *)0x0e000000;
-    const uint8_t *prefix = (const uint8_t *)0x02034000;
-    eb_slot_image_t *scratch = (eb_slot_image_t *)0x02030000;
-    eb_file_menu_t menu;
-    if (eb_save_startup(cart, game, prefix, scratch) == EB_REPAIR_ERROR ||
-        eb_menu_open(&menu, cart, game, prefix) != EB_MENU_STAY)
-        return;
     /* Opening returns forced blank. Replace its 8bpp BG with 4bpp text. */
     volatile uint16_t *tiles = (volatile uint16_t *)0x06000000;
     for (uint16_t i = 0; i < sizeof(eb_font)/sizeof(eb_font[0]); ++i)
@@ -70,6 +64,60 @@ void __wrap_opening(uint32_t game)
     palette[1] = 0x7fff;
     IO(8) = 0x1000;
     IO(0x10) = IO(0x12) = 0;
+}
+
+#ifdef EB_MENU_CART
+/* The source formats on a marker mismatch. In this development build
+ * refuse unknown nonblank partitions instead of erasing imported saves. */
+static uint32_t recognized(const volatile uint8_t *save, uint32_t game)
+{
+    if (save[EB_SAVE_BYTES-2] == eb_marker[game][0] &&
+        save[EB_SAVE_BYTES-1] == eb_marker[game][1])
+        return 1;
+    const uint8_t first = save[0];
+    if (first != 0 && first != 255)
+        return 0;
+    for (uint16_t i = 1; i < EB_SAVE_BYTES; ++i)
+        if (save[i] != first)
+            return 0;
+    return 1;
+}
+#endif
+
+void __wrap_opening(uint32_t game)
+{
+    if (game > EB_GAME_EBGSB)
+        return;
+    __real_opening(game);
+    volatile uint8_t *cart = (volatile uint8_t *)0x0e000000;
+#ifdef EB_MENU_CART
+    const uint8_t *prefix = eb_prefix[game];
+    if (!recognized(cart + game * EB_SAVE_BYTES, game)) {
+        setup_text();
+        for (uint16_t i = 0; i < 32 * 20; ++i)
+            map[i] = 0;
+        text(2, 7, "UNKNOWN SAVE FORMAT");
+        text(2, 9, "NO FILES CHANGED");
+        text(2, 13, "B BACK");
+        IO(0) = 0x100;
+        while (!(IO(0x130) & 2)) {}
+        while (IO(0x130) & 2) {}
+        IO(0) = 128;
+        return;
+    }
+#else
+    volatile uint32_t *arm = (volatile uint32_t *)0x02034020;
+    if (*arm != 0x45424d50u)
+        return;
+    *arm = 0;
+    const uint8_t *prefix = (const uint8_t *)0x02034000;
+#endif
+    eb_slot_image_t *scratch = (eb_slot_image_t *)0x02030000;
+    eb_file_menu_t menu;
+    if (eb_save_startup(cart, game, prefix, scratch) == EB_REPAIR_ERROR ||
+        eb_menu_open(&menu, cart, game, prefix) != EB_MENU_STAY)
+        return;
+    setup_text();
     menu.held = ~IO(0x130) & 1023;
     draw(&menu, EB_MENU_STAY);
     IO(0) = 0x100;
