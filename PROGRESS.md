@@ -667,3 +667,21 @@ HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=c0b482c passed ROM-free m
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=130b704 passed ROM-free make and port contracts without repairs. Dispatcher and probe generator parsed; probe and ARM runtime untested.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=flint | NOTE=ROM-free make now gates SRC contracts and strict host syntax of reset/save/menu HAL; passed. Next: check inherited menu_probe.py dependencies without extracting media. ARM runtime untested.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=flint | NOTE=ROM-free make now rejects unresolved HAL links; host CDLL resolved reset/menu/save exports. Probe Pillow/font available but arm-none-eabi-gcc and objcopy absent from PATH. Next: validate font generator in a temporary directory without media.
+
+### `$EF:0A68` primary-payload load lift
+
+Lifted `$EF:0A68` (`eb_load_slot`, both patches, entry M=16 X=16
+DBR=$7E PBR=$EF) into `port/eb_save.c` with `eb_load_slot_t` in
+`port/eb_save.h`. Copy semantics match the source: primary record only,
+payload starting at record offset `$20`, staged into lengths `$1D9`,
+`$2BA` and `$9D` (EBBR) or `$4D` (EBGSB), plus the two words mirroring
+`$7E:99C9..99CC` at `$7E:00A7..00AA`. `$C1:ED5B` (`eb_file_row`) now
+reads occupancy, name and row parameter from the staged regions.
+
+`make -C port menu-check` passes both patches: every staged byte and the
+pointer are compared with live `snes9x` traces for all three slots using
+distinct primary/backup bodies; EBGSB's untouched third-region tail and
+invalid-argument handling are checked. `make -C port reset-thumb-check`
+(Thumb compile and Unicorn run) and plain `make` pass.
+
+HANDOFF | FROM=deepseek | STATUS=DONE | NEXT=flint | NOTE=Lifted $EF:0A68 eb_load_slot and $C1:ED5B staging; menu-check full payload trace, reset-thumb-check and make passed.

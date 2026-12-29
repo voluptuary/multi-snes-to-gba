@@ -11,6 +11,19 @@ typedef struct {
     uint8_t records[2][EB_RECORD_MAX];
 } eb_slot_image_t;
 
+/* Output of the $EF:0A68 primary-payload load into the menu buffers.
+ * The three regions split the record body at payload offsets $1D9 and
+ * $493. EBBR fills all $9D bytes of third; EBGSB fills only $4D and
+ * leaves the rest untouched. pointer mirrors the first region's four
+ * bytes at +$1D4 (source's $00A7 copy). */
+enum { EB_LOAD_FIRST = 0x1D9, EB_LOAD_SECOND = 0x2BA, EB_LOAD_THIRD_MAX = 0x9D };
+typedef struct {
+    uint8_t first[EB_LOAD_FIRST];
+    uint8_t second[EB_LOAD_SECOND];
+    uint8_t third[EB_LOAD_THIRD_MAX];
+    uint16_t pointer[2];
+} eb_load_slot_t;
+
 typedef struct {
     uint16_t row_parameter;
     uint8_t occupied;
@@ -51,6 +64,13 @@ uint32_t eb_slot_erase(volatile uint8_t *base, uint32_t game,
  * both payload checks to pass. Neither operation changes the marker. */
 uint32_t eb_slot_load(const volatile uint8_t *base, uint32_t game,
                       uint32_t slot, eb_slot_image_t *out);
+
+/* Stage the primary record's payload (the pair's first record only)
+ * into the three regions used by the file menu and loader. No header
+ * or checksum validation; returns nonzero on success. Invalid inputs
+ * leave the output untouched. */
+uint32_t eb_load_slot(const volatile uint8_t *base, uint32_t game,
+                      uint32_t slot, eb_load_slot_t *out);
 uint32_t eb_slot_store(volatile uint8_t *base, uint32_t game,
                        uint32_t slot, const eb_slot_image_t *in);
 

@@ -145,23 +145,58 @@ static uint32_t slot_ready(const volatile uint8_t *base, uint32_t game, uint32_t
            marker_matches(base + game * EB_SAVE_BYTES, game);
 }
 
+// SRC: $EF:0A68 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
+uint32_t eb_load_slot(const volatile uint8_t *base, uint32_t game,
+                      uint32_t slot, eb_load_slot_t *out)
+{
+    if (!base || !out || game > EB_GAME_EBGSB || slot >= EB_SAVE_SLOTS)
+        return 0;
+    /* A carries the slot index and Y=2*stride through $C0:9032, whose
+     * low 16-bit product is added to $30:6020 (record payload start).
+     * Both patches use the same $1D9 and $2BA copy lengths; the third
+     * length is $9D for EBBR ($550-$4B3) or $4D for EBGSB ($500-$4B3).
+     * Copies come from the primary record only; the backup is ignored. */
+    const uint16_t stride = record_bytes(game);
+    const uint32_t offset = game * EB_SAVE_BYTES +
+                            (uint32_t)slot * 2u * stride + 0x20u;
+    const volatile uint8_t *src = base + offset;
+    const uint16_t third = game == EB_GAME_EBBR ? 0x09d : 0x04d;
+    for (uint16_t i = 0; i < EB_LOAD_FIRST; ++i)
+        out->first[i] = src[i];
+    for (uint16_t i = 0; i < EB_LOAD_SECOND; ++i)
+        out->second[i] = src[EB_LOAD_FIRST + i];
+    for (uint16_t i = 0; i < third; ++i)
+        out->third[i] = src[EB_LOAD_FIRST + EB_LOAD_SECOND + i];
+    /* $C0:8EED returns with M=X=16 and DBR/PBR unchanged; the final
+     * LDA/STA pair mirrors $7E:99C9..99CC to $7E:00A7..00AA. The
+     * source leaves A as the high word and does not return a status;
+     * this native wrapper returns 1 for success, 0 for invalid args. */
+    out->pointer[0] = (uint16_t)(out->first[0x1d4] |
+                                 (out->first[0x1d5] << 8));
+    out->pointer[1] = (uint16_t)(out->first[0x1d6] |
+                                 (out->first[0x1d7] << 8));
+    return 1;
+}
+
 // SRC: $C1:ED5B | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 uint32_t eb_file_row(const volatile uint8_t *base, uint32_t game,
                      uint32_t slot, eb_file_row_t *out)
 {
     if (!out || !slot_ready(base, game, slot))
         return 0;
-    // SRC: $EF:0A68 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
-    /* Project only the primary fields used by the menu. $ED7A AND
-     * #$00FF sets Z for a blank row; the neighboring byte is ignored.
-     * SEP/REP switches A for byte copies, while X stays 16-bit. */
-    const volatile uint8_t *record = eb_save_record(base, game, 2 * slot);
-    const uint16_t name = game == EB_GAME_EBBR ? 0x533 : 0x4e3;
-    out->occupied = record[game == EB_GAME_EBBR ? 0x4a : 0x51] != 0;
+    /* Read the primary fields from the staged first/third regions. The
+     * menu's $EF:0A68 call is the only source of these row bytes.
+     * $ED7A AND #$00FF sets Z for a blank row; the neighboring byte is
+     * ignored. SEP/REP switches A for byte copies, X stays 16-bit. */
+    eb_load_slot_t stage;
+    if (!eb_load_slot(base, game, slot, &stage))
+        return 0;
+    out->occupied = stage.first[game == EB_GAME_EBBR ? 0x2a : 0x31] != 0;
     /* $EDB4..EDCA advances X even for an embedded zero. */
+    const uint16_t name = game == EB_GAME_EBBR ? 0x80 : 0x30;
     for (uint16_t i = 0; i < 6; ++i)
-        out->name[i] = out->occupied ? record[name+i] : 0;
-    out->row_parameter = out->occupied ? (uint16_t)(record[0x1f8] << 8) : 0x0100;
+        out->name[i] = out->occupied ? stage.third[name+i] : 0;
+    out->row_parameter = out->occupied ? (uint16_t)(stage.first[0x1d8] << 8) : 0x0100;
     return 1;
 }
 

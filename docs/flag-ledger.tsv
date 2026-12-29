@@ -34,7 +34,7 @@ $C1:F2A8	eb_file_confirm	16	16	$7E	$C1	verified
 $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # eb_menu_choose consumes option IDs; eb_menu_keys is a native GBA adapter, not a lifted SNES scanner.
 # Thumb restart regression: copy 3 to 2, erase 3, verify occupied/occupied/blank for both titles.
-# eb_file_row projects only primary occupancy, name and row parameter; not the whole loader or menu.
+# eb_load_slot covers $EF:0A68 staged copies ($1D9/$2BA/$9D or $4D) and pointer copy; eb_file_row projects only occupancy, name and row parameter, not the whole menu.
 # eb_slot_payload_mask fuses both passes; successful CMPs set the corresponding copy bit.
 # eb_save_startup uses eb_slot_repair for $EF:0630/$EF:0825; pair-loss bits follow $EF:05A6.
 # eb_save_record projects only the low product for indices 0..5, not full $C0:9032 side effects.

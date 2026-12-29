@@ -1,5 +1,6 @@
 """Trace the two patches' file menu decisions with synthetic in-memory SRAM."""
-from ctypes import CDLL, POINTER, Structure, c_uint8, c_uint16, c_uint32
+from ctypes import (CDLL, POINTER, Structure, byref, c_uint8, c_uint16, c_uint32,
+                    memset, sizeof)
 
 from tools.emu.frontend import Emulator
 from tools.port.reset_contracts import ROOT, verified_images
@@ -7,6 +8,11 @@ from tools.port.reset_contracts import ROOT, verified_images
 
 class Row(Structure):
     _fields_ = [("parameter", c_uint16), ("occupied", c_uint8), ("name", c_uint8 * 6)]
+
+
+class LoadStage(Structure):
+    _fields_ = [("first", c_uint8 * 0x1d9), ("second", c_uint8 * 0x2ba),
+                ("third", c_uint8 * 0x9d), ("pointer", c_uint16 * 2)]
 
 
 def trace_actions(emu, stride, lib, cart, choice):
@@ -61,8 +67,17 @@ def check(game, image):
     row_fn = lib.eb_file_row
     row_fn.argtypes = [POINTER(c_uint8), c_uint32, c_uint32, POINTER(Row)]
     row_fn.restype = c_uint32
+    load_fn = lib.eb_load_slot
+    load_fn.argtypes = [POINTER(c_uint8), c_uint32, c_uint32, POINTER(LoadStage)]
+    load_fn.restype = c_uint32
+    third_len = 0x9d if game == "ebbr" else 0x4d
     choice = {"ebbr": 0, "ebgsb": 1}[game]
     cart = (c_uint8 * 16384)()
+    bad = LoadStage()
+    memset(byref(bad), 0x5a, sizeof(bad))
+    if (load_fn(None, 0, 0, byref(bad)) or load_fn(cart, 2, 0, byref(bad))
+            or load_fn(cart, 0, 3, byref(bad)) or bytes(bad) != b"\x5a" * sizeof(bad)):
+        raise ValueError(f"{game}: native load accepted invalid input or modified output")
     emu = Emulator(str(ROOT / "build/collection" / game / "rebuilt.sfc"), render=False)
     try:
         menu, load, check_byte, occupied, blank = 0xc1ed5b, 0xef0a68, 0xc1ed7a, 0xc1ed82, 0xc1ede1
@@ -87,6 +102,15 @@ def check(game, image):
                 # After validation: isolate the branch from checksum handling.
                 stride = int.from_bytes(image[0x2f063e:0x2f0640], "little")
                 offset = 0x4a if game == "ebbr" else 0x51
+                # Full distinct bodies exercise every $EF:0A68 copy byte.
+                for i in range(3):
+                    for copy in range(2):
+                        start = (2*i+copy)*stride
+                        # Preserve the 20-byte prefix used by erase; the
+                        # loader starts at record offset $20 anyway.
+                        emu.sram[start+0x20:start+stride] = bytes(
+                            (0x31 + 7*i + 13*copy + 17*j) & 255
+                            for j in range(0x20, stride))
                 for i, value in enumerate(probes):
                     start = 2*i*stride
                     emu.sram[start + offset] = value
@@ -100,6 +124,24 @@ def check(game, image):
                 slot += 1
                 if regs["a"] != slot:
                     raise ValueError(f"{game}: wrong source slot")
+                # Snapshot the tail that EBGSB's shorter third copy must not touch.
+                tail_before = bytes(emu.read(0x7eb600, 0x9d))
+            elif hit.pc == check_byte:
+                stage = LoadStage()
+                memset(byref(stage), 0xa5, sizeof(stage))
+                if not load_fn(cart, choice, slot, byref(stage)):
+                    raise ValueError(f"{game}: native load rejected slot {slot}")
+                first = bytes(emu.read(0x7e97f5, 0x1d9))
+                second = bytes(emu.read(0x7e99ce, 0x2ba))
+                third = bytes(emu.read(0x7eb600, 0x9d))
+                pointer = bytes(emu.read(0x7e00a7, 4))
+                packed = b"".join(n.to_bytes(2, "little") for n in stage.pointer)
+                if (bytes(stage.first) != first or bytes(stage.second) != second or
+                        bytes(stage.third[:third_len]) != third[:third_len] or
+                        bytes(stage.third[third_len:]) != b"\xa5" * (0x9d - third_len) or
+                        third[third_len:] != tail_before[third_len:] or
+                        packed != pointer):
+                    raise ValueError(f"{game}: staged payload {slot} differs from patch")
             elif hit.pc in (occupied, blank) and regs["a"] != probes[slot]:
                 raise ValueError(f"{game}: wrong occupancy byte")
             elif hit.pc == ready:
