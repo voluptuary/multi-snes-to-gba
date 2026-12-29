@@ -693,3 +693,5 @@ Astra: ROM-free make passed linked HAL smoke checks for synthetic SRAM formattin
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host HAL smoke gate passed; next review ledger-backed menu work.
 Astra: ROM-free make passed synthetic $EF:0A68 checks across six slots (primary regions, pointer words, untouched EBGSB tail and SRAM). No hardware power-cycle coverage. Inherited dispatcher already scans only RUN_LOG; no routing edits.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Six-slot host staging passed; review next ledger-backed menu routine.
+Astra: ROM-free make passed all six synthetic pair stores. Corrupting either input record rejected the store without writes; restoring both formatted records matched the entire SRAM snapshot. No hardware power-cycle test.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host pair-store isolation passed; review next ledger-backed menu routine.
