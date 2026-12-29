@@ -689,3 +689,5 @@ HANDOFF | FROM=deepseek | STATUS=DONE | NEXT=flint | NOTE=Lifted $EF:0A68 eb_loa
 Astra: ROM-free make passed with required reset, save startup and menu entry symbols. Negative link without menu: `required symbol eb_menu_keys not defined`. No ARM runtime test.
 Routing blocker: inherited untracked tools/dispatcher.sh uses unset LOG_BEFORE under set -u (`LOG_BEFORE: unbound variable`) before handoff processing. Preserve inherited script; remove redundant RUN_SLICE_LOG block once tracked, retaining byte-offset RUN_LOG scan.
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host HAL entry link gate passed; review next ledger-backed menu routine. Dispatcher blocker above.
+Astra: ROM-free make passed linked HAL smoke checks for synthetic SRAM formatting, neighbor preservation, repeat startup and all six empty-slot selections without writes. No hardware power-cycle test. Dispatcher now defaults LOG_BEFORE to zero; stale full-log scanning remains in the inherited untracked script.
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=deepseek | NOTE=Host HAL smoke gate passed; next review ledger-backed menu work.

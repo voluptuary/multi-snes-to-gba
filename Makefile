@@ -38,6 +38,9 @@ baseline:
 		-Wl,--require-defined=eb_reset_prepare,--require-defined=eb_save_startup \
 		-Wl,--require-defined=eb_menu_open,--require-defined=eb_menu_keys \
 		port/eb_reset_state.c port/eb_save.c port/eb_file_menu.c -o build/eb-hal-baseline.so
+	$(CC) -std=c11 -Wall -Wextra -Werror -Iport tools/port/hal_smoke.c \
+		-Lbuild -l:eb-hal-baseline.so -Wl,-rpath,'$$ORIGIN' -o build/hal-smoke
+	./build/hal-smoke
 	$(CC) -std=gnu11 -Wall -Wextra -include port/flag_contracts.h -r port/core/*.c -o build/baseline.o
 	$(CC) -std=gnu11 -DPORT_GBA -DPORT_NO_DSP -DCOLLECTION_CART -fsyntax-only port/core/spc700.c port/gba/cart.c
 	$(PYTHON) -m py_compile tools/port/gen.py

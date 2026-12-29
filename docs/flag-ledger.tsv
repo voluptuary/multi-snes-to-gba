@@ -68,3 +68,4 @@ $C1:F805	eb_file_loop	8	16	$7E	$C1	verified
 # ROM-free baseline now checks SRC contracts and host syntax of the reset/save/menu HAL; no new entry evidence.
 # Host HAL link and export checks only; no new 65816 entry evidence.
 # Host linker now requires reset/save/menu entry symbols; no new 65816 width or bank evidence.
+# Host HAL smoke gate only: synthetic SRAM and menu input, no new entry-state evidence.
