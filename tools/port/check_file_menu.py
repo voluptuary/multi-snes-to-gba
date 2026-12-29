@@ -497,6 +497,68 @@ def check_first_walk(emu, lib):
         else:
             raise ValueError(f"walk timeout: {keys}")
     print(f"ebgsb: {count} dry-floor candidate coordinates matched across eight directions")
+    check_walk_collision(emu, lib, state)
+
+
+def check_walk_collision(emu, lib, state):
+    """Replay each held direction, including repeated contacts at walls."""
+    emu.unwatch()
+    for pc in (0xc0449b, 0xc0404f, 0xc05b7b, 0xc0460f, 0xc046fe):
+        emu.watch(pc)
+    collision = lib.eb_walk_collision
+    collision.argtypes = [POINTER(c_uint8), c_uint16, c_uint16, POINTER(c_uint16)]
+    collision.restype = c_uint16
+    calls = blocked = slides = accepted = 0
+    pads = (0x40, 0x50, 0x10, 0x90, 0x80, 0xa0, 0x20, 0x60)
+    directions = ("up", "up+right", "right", "down+right", "down", "down+left", "left", "up+left")
+    for keys, pad in zip(directions, pads):
+        emu.load_state(state)
+        pos = (c_uint32*2).from_buffer_copy(emu.wram[0x9875:0x987d])
+        direction_input = lib.eb_walk_direction(pad)
+        pending = None
+        committing = False
+        frames = 0
+        while frames < 96 or pending or committing:
+            hit = emu.step(keys)
+            if not hit:
+                frames += 1
+                if frames > 100:
+                    raise ValueError("map collision did not return")
+                continue
+            r = emu.regs()
+            if r["db"] != 0x7e or r["m8"] or r["x8"] or r["e"]:
+                raise ValueError(f"wrong walk contract: {r}")
+            if hit.pc in (0xc0449b, 0xc0404f):
+                continue
+            if hit.pc == 0xc046fe:
+                if (not committing or emu.read(0x7e28cc, 2) != b"\xff\xff"
+                        or emu.read(0x7e9875, 8) != bytes(pos)
+                        or emu.read(0x7e9885, 2) != moved.to_bytes(2, "little")):
+                    raise ValueError(f"wrong committed walk position: {keys} frame {frames}")
+                committing = False
+                accepted += moved
+            elif hit.pc == 0xc05b7b:
+                requested = int.from_bytes(emu.read(r["d"]+14, 2), "little")
+                if pending or committing or requested != direction_input:
+                    raise ValueError(f"wrong walking input: {keys} frame {frames}")
+                direction = c_uint16(requested)
+                ring = (c_uint8*4096).from_buffer_copy(emu.wram[0xe000:0xf000])
+                moved = lib.eb_walk_step(pos, ring, direction_input)
+                committing = True
+                flags = collision(ring, r["a"], r["x"], byref(direction))
+                pending = flags, direction.value
+                xy = r["a"], r["x"]
+            else:
+                actual = r["a"], int.from_bytes(emu.read(0x7e5da6, 2), "little")
+                if pending != actual:
+                    raise ValueError(f"collision {keys} {xy}: native {pending}, source {actual}")
+                calls += 1
+                blocked += bool(flags & 0xc0)
+                slides += direction.value != requested
+                pending = None
+    if not blocked or not slides or blocked+slides >= calls or accepted != calls-blocked:
+        raise ValueError("missing bedroom contact cases")
+    print(f"ebgsb: {calls} map decisions matched ({accepted} moved, {blocked} blocked, {slides} redirected)")
 
 
 def check_names(game, image, presses, speed=2):

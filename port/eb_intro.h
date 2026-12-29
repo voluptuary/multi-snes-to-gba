@@ -32,6 +32,17 @@ void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script);
  * These return candidate 16.16 positions, not collision-approved moves. */
 uint32_t eb_walk_x(uint32_t x, uint16_t direction);
 uint32_t eb_walk_y(uint32_t y, uint16_t direction);
+/* Loaded 64x64 collision ring, integer candidate coordinates. Updates
+ * direction for slides and returns surface flags (0xc0 blocks motion).
+ * Bedroom only: no ladder, stairs or NPC side effects. */
+uint16_t eb_walk_collision(const uint8_t *ring, uint16_t x, uint16_t y,
+                           uint16_t *direction);
+typedef struct {
+    uint32_t x, y;
+} eb_walk_position_t;
+/* Active-high GBA D-pad. Opposing directions and idle return 0xffff. */
+uint16_t eb_walk_direction(uint16_t keys);
+uint16_t eb_walk_step(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir);
 /* $C2:165E event flag write. IDs are one-based over flags[59] (1..472):
  * value 0 clears the bit and any nonzero 16-bit value sets it ($0100 sets).
  * Returns 1 after writing, even when the byte becomes zero; returns 0 for a

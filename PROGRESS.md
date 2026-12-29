@@ -1045,3 +1045,17 @@ Back uses the unscaled (8,48) crop; all non-background pixels fit.
 mGBA verified margins, all phases, A/Start, and both restart paths. See
 `build/native/{beginnings,giygas}-title-preview.png`. Title reveals, idle
 demos, audio and original input timing are not implemented here.
+
+### EBGSB bedroom collision and accepted movement
+
+Normal dry-floor input `$C0:404F`, map decision `$C0:5B7B` and the
+coordinate commit within `$C0:449B` now run in native C. Six probes use
+the loaded 64×64 collision ring and `$C2:00B9..00D8` offsets/masks.
+`menu-check` branched from the dismount with eight held directions:
+696 flags/final directions matched at `$C0:460F`, and both 16.16
+coordinates plus moved state matched at `$C0:46FE` without reseeding
+positions (280 accepted including 46 slides, 416 blocked). Source ring
+and movement call timing supplied by trace; no NPC overlaps in these runs.
+No ladder, water, event, NPC or other walking style support. `make`,
+contracts and `reset-thumb-check` passed. Launcher prompt and cartridge
+edge revisions `a9a1e5a`/`505081e` passed `launcher-art-check`.

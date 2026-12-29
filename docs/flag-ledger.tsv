@@ -114,3 +114,7 @@ $C0:75DD	eb_intro_dequeue_ebgsb	16	16	$7E	$C0	verified
 # EBGSB only: normal dry-floor candidate steps; no water, boost or collision decision.
 $C0:2D8F	eb_walk_x	16	16	$7E	$C0	lifted
 $C0:3017	eb_walk_y	16	16	$7E	$C0	lifted
+# EBGSB bedroom, style zero, no NPC overlap, stairs or pending interactions.
+$C0:5B7B	eb_walk_collision	16	16	$7E	$C0	lifted
+$C0:404F	eb_walk_direction	16	16	$7E	$C0	lifted
+$C0:449B	eb_walk_step	16	16	$7E	$C0	lifted

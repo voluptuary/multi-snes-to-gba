@@ -19,6 +19,132 @@ uint32_t eb_walk_y(uint32_t y, uint16_t direction)
     return direction < 8 ? eb_walk_x(y, (direction+6) & 7) : y;
 }
 
+/* $C0:54C9: 8px cells in the loaded map, wrapping on both axes. */
+static uint8_t surface(const uint8_t *ring, uint16_t x, uint16_t y)
+{
+    return ring[((y >> 3) & 63)*64 + ((x >> 3) & 63)];
+}
+
+/* $C0:5769, offsets from $C2:00B9/C5. Bit i records a blocked
+ * sample; the surface byte also includes non-blocking terrain flags. */
+static uint16_t contacts(const uint8_t *ring, uint16_t x, uint16_t y,
+                         uint16_t mask, uint16_t *flags)
+{
+    static const int16_t dx[] = {-8, 0, 7, -8, 0, 7};
+    uint16_t hits = 0;
+    *flags = 0;
+    for (uint16_t i = 0; i < 6; ++i) {
+        if (!(mask & (1u << i))) continue;
+        uint8_t tile = surface(ring, x+dx[i], y+(i < 3 ? 0 : 7));
+        *flags |= tile;
+        if (tile & 0xc0) hits |= 1u << i;
+    }
+    return hits;
+}
+
+/* $C0:57E8/583C. A centered obstruction stops the lookahead. An
+ * isolated corner can slide the leader into the opposite diagonal. */
+static uint16_t vertical_slide(uint16_t hits, uint16_t x, uint16_t dir)
+{
+    uint16_t row = dir ? hits >> 3 : hits;
+    if (row == 1) return dir ? 3 : 1;
+    if (row == 4 || (row == 6 && !(x & 7))) return dir ? 5 : 7;
+    /* South actually compares the unshifted mask against 7, not 56. */
+    return hits == 7 || row == 2 ? 0xff00 : 0xffff;
+}
+
+/* $C0:5890/59EF. A second probe four pixels ahead may steer around
+ * an obstacle, but must not block a clear first probe. */
+static uint16_t horizontal_slide(const uint8_t *ring, uint16_t x, uint16_t y,
+                                 uint16_t dir, uint16_t *flags)
+{
+    uint16_t east = dir == 2;
+    int16_t step = east ? 4 : -4;
+    uint16_t mask = east ? 36 : 9;
+    uint16_t hits = contacts(ring, x, y, mask, flags);
+    uint16_t ahead = !hits;
+    if (ahead) {
+        uint16_t unused;
+        x += step;
+        hits = contacts(ring, x, y, mask, &unused);
+        if (!hits) return dir;
+    }
+    if (hits == mask && (y & 7)) return ahead ? dir : 0xffff;
+    uint16_t above = surface(ring, x+step, y-2) & 0xc0;
+    uint16_t below = surface(ring, x+step, y+9) & 0xc0;
+    uint16_t up = east ? 1 : 7, down = east ? 3 : 5;
+    if (hits == mask && !above && !below) return up;
+    if ((hits & 7) && !below) return down;
+    if ((hits & 56) && !above) return up;
+    return ahead ? dir : 0xffff;
+}
+
+// SRC: $C0:5B7B | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+/* EBGSB A=x, X=y, D+14=direction. Unsigned comparisons
+ * model CMP/BCS and BEQ; 16-bit coordinates wrap. No arithmetic flags
+ * escape the call. $FFFF/$FF00 preserve the blocking bits in A. */
+uint16_t eb_walk_collision(const uint8_t *ring, uint16_t x, uint16_t y,
+                           uint16_t *direction)
+{
+    if (!ring || !direction || *direction > 7) return 0xc0;
+    uint16_t dir = *direction, flags, slide;
+    if (dir & 1) {
+        /* $C0:5B4E, masks $C2:00D1. */
+        contacts(ring, x, y, (dir & 2) ? 51 : 30, &flags);
+        return flags;
+    }
+    if (dir & 2) {
+        slide = horizontal_slide(ring, x, y, dir, &flags);
+    } else {
+        uint16_t mask = dir ? 56 : 7;
+        slide = vertical_slide(contacts(ring, x, y, mask, &flags), x, dir);
+        if (slide == 0xffff && (dir ? (y & 7) > 3 : (y & 7) < 5)) {
+            /* Vertical retries clear TEMP, then increment SET to two,
+             * so the second contact mask does not republish flags. */
+            uint16_t hits = contacts(ring, x, y+(dir ? 4 : -4), mask, &flags);
+            flags = 0;
+            slide = vertical_slide(hits, x, dir);
+        }
+    }
+    if (slide >= 0xff00) return flags;
+    *direction = slide;
+    return flags & 0x3f;
+}
+
+// SRC: $C0:404F | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+uint16_t eb_walk_direction(uint16_t keys)
+{
+    /* Style zero, no pending interaction. Exact CMP/BEQ combinations
+     * translated from SNES pad bits to GBA right/left/up/down. */
+    switch (keys & 0xf0) {
+    case 0x40: return 0;
+    case 0x50: return 1;
+    case 0x10: return 2;
+    case 0x90: return 3;
+    case 0x80: return 4;
+    case 0xa0: return 5;
+    case 0x20: return 6;
+    case 0x60: return 7;
+    default: return 0xffff;
+    }
+}
+
+// SRC: $C0:449B | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+uint16_t eb_walk_step(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir)
+{
+    /* Normal bedroom path only, with no NPC overlap. $C0:4613 compares
+     * directions; a slide recomputes BOTH axes from the unmodified origin,
+     * not from the rejected candidate. AND #$C0 gates the paired stores. */
+    if (!pos || !ring || dir > 7) return 0;
+    uint32_t x = eb_walk_x(pos->x, dir), y = eb_walk_y(pos->y, dir);
+    uint16_t final = dir;
+    if (eb_walk_collision(ring, x >> 16, y >> 16, &final) & 0xc0)
+        return 0;
+    pos->x = final == dir ? x : eb_walk_x(pos->x, final);
+    pos->y = final == dir ? y : eb_walk_y(pos->y, final);
+    return 1;
+}
+
 // SRC: $C0:64E3 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
 {
