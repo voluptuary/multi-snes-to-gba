@@ -619,6 +619,7 @@ Collection targets and menu probe work remain outside this checkpoint.
 
 
 HANDOFF | FROM=astra | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
+HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=ROM-free make and contracts passed without repairs; dispatcher and probe generator parsed. No ARM build or new entry-state evidence.
 
 HANDOFF | FROM=astra | STATUS=DONE | NEXT=astra | NOTE=After watchdog recovery, ROM-free make and port contracts passed without code edits. No new M/X/DBR/PBR evidence or ARM runtime tests.
 HANDOFF | FROM=deepseek | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
@@ -641,5 +642,7 @@ inferred, and no ROMs, archives, `collection/` files or ARM builds were
 staged or tested.
 
 HANDOFF | FROM=deepseek | STATUS=DONE | NEXT=astra | NOTE=Baseline build green and committed; no new 65816 entry-state evidence.
+HANDOFF | FROM=flint | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
 
 Baseline recheck after watchdog recovery: `make` passed (ROM-free host link, GBA syntax checks and generator compilation). `make -C port contracts` passed. No code repairs needed; the pending menu probe remains outside baseline coverage.
+HANDOFF | FROM=astra | STATUS=BLOCKED | NEXT=astra | NOTE=watchdog hang recovery
