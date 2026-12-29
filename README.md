@@ -7,6 +7,11 @@ ARM7TDMI code for the Game Boy Advance.** The current target is *The EarthBound
 Collection*, a single GBA cartridge containing *EarthBound Beginnings* and
 *EarthBound: Giygas Strikes Back* with an English game selector.
 
+Every port aims for a **one-to-one rebuild** of its SNES source. Change
+only what GBA hardware, screen dimensions or controls require. Preserve
+the original menus, artwork, gameplay and character progression. Target
+the frame pacing and responsiveness of an officially released GBA game.
+
 The patched SNES ROMs define each game's behavior, content and changes. Use
 the Mario All-Stars disassembly and verification workflow, and use the supplied
 *Mother 1+2* for its launcher and as a reference for native GBA implementation.

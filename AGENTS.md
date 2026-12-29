@@ -2,6 +2,12 @@
 
 Decompile the patched SNES games and compile the recovered game logic into native ARM7TDMI ARM or Thumb code for the Game Boy Advance. Apply this policy to all new SNES-to-GBA ports and their release builds.
 
+## Port fidelity
+
+The end goal of every SNES decompilation → GBA recompilation is a one-to-one rebuild of the original game. Make changes only where necessary to accommodate GBA hardware, screen dimensions, or input methods. Do not reinvent menu systems, redesign gameplay elements, or rework character progression. Preserve the source game's artwork, layout, behavior, rules, timing, and feel. For patched games, the verified patch is the original for this comparison.
+
+Target gameplay performance comparable to an officially released GBA game. Verify frame pacing and input responsiveness alongside source fidelity. Document each necessary adaptation, the hardware constraint that requires it, and how it was tested. Development placeholders are not acceptable substitutes for original features in a release.
+
 ## Source of truth
 
 - For The EarthBound Collection, use the two verified SNES patches, EarthBound Beginnings and EarthBound: Giygas Strikes Back. Preserve each hack's maps, scripts, rules, text, graphics, sound and other changes.
