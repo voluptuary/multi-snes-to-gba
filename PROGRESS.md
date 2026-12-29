@@ -925,3 +925,14 @@ Thumb read-index wrap, adjacent flag bits, duplicate transition rejection
 and mGBA SRAM restarts covered. Scene loading, display, elapsed frame
 timing, text, party fade and playable world are not implemented; the
 development cartridge still shows the party preview at the barrier.
+
+### Launcher selection artwork refinement
+
+Replaced the thresholded prompt with a centered 144×16 hand-pixelled
+mixed-case strip. Both labels keep their title lettering over continuous
+radial artwork rather than rectangular scan crops. The two grips use the
+same 12px pitch and one-pixel light/dark seams. Shell bevels, screws,
+selection dimming and motion are unchanged. `make`, `make -C port
+launcher-art-check menu-probe-check` and `python3 collection/test_native.py`
+passed. mGBA checked all prompt, selected label and grip pixels for each
+choice. Native-size comparison: `build/native/selection.png`.

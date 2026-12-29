@@ -3,7 +3,7 @@ from ctypes import CDLL, c_uint16
 
 from PIL import Image, ImageChops, ImageStat
 
-from tools.port.launcher_art import BUILD, OPENING, apply_art, label, start_image
+from tools.port.launcher_art import BUILD, OPENING, apply_art, label, question, start_image
 from tools.port.menu_probe import MENU_CART
 
 
@@ -37,7 +37,20 @@ def main():
         if game:
             capture(3, 64)
         screen = capture(77 if game else 260)
+        prompt = question()
+        for y in range(16):
+            for x in range(144):
+                expected = (232, 232, 232) if prompt.getpixel((x, y)) == 15 else (64, 48, 48)
+                if screen.getpixel((48+x, 8+y)) != expected:
+                    raise ValueError(f"choice {game}: wrong prompt pixel at {x},{y}")
         panel, colors, _ = label(game)
+        for y in range(3, 62):
+            index = {0: 3, 1: 5}.get((y-13) % 12, 4)
+            expected = tuple(c & 248 for c in colors[index-1])
+            for left in (3, 95):
+                for x in range(left, left+14):
+                    if screen.getpixel((72+x, 72+y)) != expected:
+                        raise ValueError(f"choice {game}: uneven side rib at {x},{y}")
         for y in range(1, 33):
             for x in range(22, 90):
                 index = panel.getpixel((x, y)) or 1
@@ -46,8 +59,9 @@ def main():
                     raise ValueError(f"choice {game}: wrong selected label pixel at {x},{y}")
         preview.paste(screen, (240*(game+1), 0))
     path = OPENING.with_name("launcher-preview.png")
+    preview.crop((240, 0, 720, 160)).save(path.with_name("selection.png"))
     preview.resize((1440, 320), Image.Resampling.NEAREST).save(path)
-    print(f"mGBA: tebc-start and both selected labels verified; {path}")
+    print(f"mGBA: splash, prompt, side ribs and both selected labels verified; {path}")
 
 
 if __name__ == "__main__":

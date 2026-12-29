@@ -4,7 +4,7 @@ from os import environ
 from struct import pack_into, unpack_from
 from zipfile import ZipFile
 
-from PIL import Image, ImageDraw, ImageEnhance
+from PIL import Image, ImageDraw
 
 from tools.port.contracts import ROOT
 
@@ -35,6 +35,48 @@ def write_palette(rom, address, colors):
 
 def tile(pixels):
     return bytes(a | (b << 4) for a, b in zip(pixels[::2], pixels[1::2]))
+
+
+def question():
+    # Nine-pixel mixed case, two rows for descenders. No fractional
+    # bearings or antialias threshold at the native display resolution.
+    rows = {
+        "W": "1000001 1000001 1000001 1001001 1001001 1001001 1010101 1010101 0100010",
+        "h": "10000 10000 10000 10110 11001 10001 10001 10001 10001",
+        "i": "1 0 0 1 1 1 1 1 1",
+        "c": "01110 10001 10000 10000 10001 01110",
+        "g": "01111 10001 10001 10001 10011 01101 00001 01110",
+        "a": "01110 00001 01111 10001 10011 01101",
+        "m": "1011010 1101101 1001001 1001001 1001001 1001001",
+        "e": "01110 10001 11111 10000 10001 01110",
+        "w": "10001 10001 10101 10101 10101 01010",
+        "l": "1 1 1 1 1 1 1 1 1",
+        "y": "10001 10001 10001 10001 10011 01101 00001 01110",
+        "o": "01110 10001 10001 10001 10001 01110",
+        "u": "10001 10001 10001 10001 10011 01101",
+        "p": "10110 11001 10001 10001 11001 10110 10000 10000",
+        "?": "01110 10001 00001 00010 00100 00100 00000 00100 00100",
+        " ": "000",
+    }
+    glyphs = [rows[c].split() for c in "Which game will you play?"]
+    image = Image.new("P", (144, 16), 1)
+    x = (145-sum(len(g[0])+1 for g in glyphs))//2
+    for glyph in glyphs:
+        for y, row in enumerate(glyph, 2 if len(glyph) == 9 else 5):
+            for i, bit in enumerate(row):
+                if bit == "1":
+                    image.putpixel((x+i, y), 15)
+        x += len(glyph[0])+1
+    return image
+
+
+def prompt(rom):
+    image = question()
+    for y in range(2):
+        for x in range(18):
+            block = image.crop((8*x, 8*y, 8*x+8, 8*y+8))
+            addr = CART_TILES + ((y+1)*32+x+6)*32
+            rom[addr:addr+32] = tile(list(block.getdata()))
 
 
 def splash(rom):
@@ -104,31 +146,34 @@ def label(game):
     colors = [tuple(bytes.fromhex(c)) for c in common+accents[game]]
     palette = Image.new("P", (1, 1))
     palette.putpalette([v for rgb in [colors[0], *colors] for v in rgb])
-    # Sample the helmet and shoulders from the two supplied cartridge scans.
-    ref = Image.open(BUILD / ("reference.webp" if game else "cart-ref.png")).convert("RGB")
-    crop = (211, 7, 328, 67) if game else (81, 6, 164, 37)
-    art = ref.crop(crop).resize((24, 12) if game else (37, 15), Image.Resampling.LANCZOS)
-    art = ImageEnhance.Color(art).enhance(2.0)
-    art = ImageEnhance.Brightness(art).enhance(1.25)
     panel = Image.new("P", (112, 72), 1)
     d = ImageDraw.Draw(panel)
     d.rectangle((23, 2, 88, 31), 9)
-    for x in range(23, 89):
-        for y in range(2, 21):
-            if game:
-                c = [9, 9, 10, 11, 11, 13, 13, 12, 12, 9][(x//2+y)%10]
-            else:
-                c = [9, 10, 11, 12, 13][((y-11)*28//(abs(x-56)+1))%5]
-            d.point((x, y), c)
-    palette_art = art.quantize(palette=palette, dither=Image.Dither.NONE)
-    panel.paste(palette_art, (44, 2) if game else (38, 2))
+    # Pixel-hint the scans' radiating artwork and helmet silhouettes.
+    # A continuous burst behind the crest avoids rectangular crop seams.
+    for side in (-1, 1):
+        def ray(points, ink):
+            d.polygon([(56+side*u-(side == 1), v) for u, v in points], ink)
+        ray([(0, 14), (6, 2), (14, 2)], 7 if game else 12)
+        ray([(0, 14), (15, 2), (24, 2)], 11)
+        ray([(0, 14), (24, 2), (32, 2), (32, 5)], 13 if game else 10)
+        ray([(0, 14), (32, 6), (32, 10)], 12)
+        ray([(0, 14), (32, 11), (32, 15)], 10 if game else 11)
+        ray([(0, 14), (32, 17), (32, 20)], 11 if game else 12)
+        ray([(0, 14), (32, 21), (32, 23), (22, 20)], 12 if game else 10)
     if game:
-        d.polygon([(51, 9), (54, 3), (57, 3), (60, 9)], 15, 1)
-        d.rectangle((53, 6, 58, 7), 1)
-        d.line((54, 6, 55, 6), 6)
-        d.line((54, 4, 56, 4), 7)
+        d.polygon([(42, 10), (51, 6), (48, 2), (53, 4), (55, 2), (57, 2),
+                   (59, 4), (63, 2), (61, 6), (70, 10)], 15)
+        d.polygon([(52, 8), (54, 4), (57, 4), (59, 8)], 10)
+        d.line((54, 6, 57, 6), 6)
     else:
-        d.polygon([(53, 11), (56, 9), (59, 11), (56, 13)], 15, 6)
+        for side in (-1, 1):
+            x = 56+side*11
+            d.ellipse((x-6, 7, x+6, 18), 10, 9)
+            d.arc((x-5, 8, x+5, 16), 190, 315, 11)
+        d.polygon([(46, 14), (51, 5), (54, 2), (58, 2), (61, 5), (66, 14)], 10, 9)
+        d.line([(51, 8), (54, 3), (57, 3)], 11)
+        d.polygon([(51, 10), (56, 7), (61, 10), (56, 13)], 15, 6)
     y = 9 if game else 14
     word(d, "EARTHBOUND", y, 7, True)
     d.ellipse((62, y, 66, y+6), 8, 6)
@@ -169,6 +214,10 @@ def cartridges(rom):
                     c = (source[addr+i//2] >> (4*(i%2))) & 15
                     if 22 <= u < 90 and 1 <= v < 33:
                         pixels.append(panel.getpixel((u, v)) or 1)
+                    elif (3 <= u < 17 or 95 <= u < 109) and 3 <= v < 62:
+                        # Five identical 12px ribs, one shadow and one
+                        # highlight per seam. Preserve screws and side bevels.
+                        pixels.append({0: 3, 1: 5}.get((v-13) % 12, 4))
                     else:
                         pixels.append((remap[c] or 1) if c else 0)
                 raw = tile(pixels)
@@ -183,6 +232,7 @@ def apply_art(rom):
     if len(rom) != 0x1000000 or rom[160:176] != b"EARTHBOUND  BECE":
         raise ValueError("not the native collection development image")
     splash(rom)
+    prompt(rom)
     cartridges(rom)
 
 
