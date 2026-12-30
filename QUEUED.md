@@ -73,6 +73,74 @@ follow-up are summarized in `PROGRESS.md`. No hardware runs or ledger edits.
 
 ## deepseek
 
+**Status:** PENDING
+
+**Goal:** Make the event queue and walking API safe to extend with ROM-free
+regressions. Edit only `tools/port/hal_smoke.c` and this result slot. Read
+`port/eb_intro.[ch]` and existing Thumb coverage in `tools/port/check_reset_thumb.py`.
+
+1. Exercise `$C0:64E3` (`M=X=16, DBR=$7E, PBR=$C0`) using a seeded queue.
+   Assert suppression of the current kind changes nothing, repeated noncurrent
+   kinds enqueue, four slots wrap and the fifth overwrites slot zero, pending
+   becomes 1 and read/current stay untouched. Check all four script/kind pairs,
+   including bank bytes, after each write. No new source lift.
+2. Check all 16 D-pad masks with/without unrelated buttons against a literal
+   direction table. Exercise all eight directions on a clear 64x64 ring with
+   fractional starting coordinates; assert paired position changes against
+   explicit expected offsets, including carry/borrow. Check invalid directions,
+   null ring/position and blocked motion leave available position unchanged.
+3. Run `make`, `make -C port menu-check reset-thumb-check` and shared gates.
+   Report case counts; don't change implementation to fit a test.
+
+**Result:** —
+
+## flint
+
+**Status:** PENDING
+
+**Goal:** Guard the standalone build against accidental donor data or corrupt
+source inputs. Edit only new `tools/port/test_collection_source.py` and this
+slot. Read `tools/port/{collection_source,launcher_art,menu_probe}.py` and
+`collection/prepare.py`. Host Python only; no register contracts.
+
+1. Use standard `unittest`, temporary paths and mocks for module roots/environment.
+   Test rejection of headered/wrong CRC US inputs, explicit missing EARTHBOUND,
+   malformed patch header/checksum/source/target metadata, and wrong cached
+   patched output. Use synthetic fixtures only; ensure earlier files remain
+   unchanged if the second patch fails. No real build writes in unit tests.
+2. Test selector cache truncation and same-size corruption with no donor present.
+   Add a separate optional integration case using the existing verified local
+   cache copied to temp without `inputs/`, checking slice lengths and combined
+   CRC. Skip only that case when unavailable. Never commit fixture bytes.
+3. Run `python3 -m unittest -v tools.port.test_collection_source`,
+   `make -C port launcher-art-check` and shared gates. Report skips and gaps.
+
+**Result:** —
+
+## iceman
+
+**Status:** PENDING
+
+**Goal:** Bring current preview documentation in line with the independent
+link. Edit only `docs/collection-intros.md`, `docs/collection-checklist.md`,
+`docs/port-inventory.md` and your slot. Read latest PROGRESS, Makefiles,
+`port/gba/eb_launcher.c`, `tools/port/{menu_probe,collection_source,launcher_art,check_launcher_art,check_menu_probe}.py`.
+
+1. Update smoke steps for three timed cards, selector, direct titles and
+   return path. Remove obsolete extra Start presses and overlay assumptions.
+2. Map standalone CRT/linker, startup, art cache, selector preferences and
+   test-only fixture image. Distinguish Mother 1+2 graphics import from a ROM
+   base; document US source vs cached outputs and final BPS still outstanding.
+3. Reconcile checklist evidence vs gaps, especially hardware, timing, audio
+   and SRAM. Preserve historical evidence, no new pass claims. Check relative
+   links, grep for stale current-tense donor instructions, run shared gates.
+
+**Result:** —
+
+## Archived assignments (completed; do not rerun)
+
+### Previous deepseek
+
 **Status:** DONE
 
 **Goal:** Make the verified event-flag write reusable for upcoming bedroom
@@ -92,7 +160,7 @@ null/out-of-range guard, and rejected alternate-map branch tests in
 `menu-check`, `reset-thumb-check`, and `menu-probe-check` passed.
 No ABI size change; no ledger changes; no hardware run.
 
-## flint
+### Previous flint
 
 **Status:** DONE
 
@@ -164,7 +232,7 @@ and mGBA compares palette RAM at every level against the old table.
 the 24 Onett crops, custom caption, 29 Beginnings crops (835 one-step
 differences), launcher, both choices and restarts. No hardware run.
 
-## iceman
+### Previous iceman
 
 **Status:** DONE
 
