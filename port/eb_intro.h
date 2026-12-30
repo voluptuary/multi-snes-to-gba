@@ -52,6 +52,13 @@ uint16_t eb_walk_step(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir
 /* Returns 2 on a matching type-2 door, without committing the step. */
 uint16_t eb_walk_to_door(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir,
                          const uint16_t *door);
+extern const uint16_t ebbr_objects[], ebgsb_objects[];
+uint16_t eb_field_surface(const uint8_t *ring, uint16_t column, uint16_t row,
+                          uint16_t *object);
+uint32_t eb_map_object(const uint16_t *map, uint16_t column, uint16_t row);
+#define EB_DOOR_RECORD(offset) (0x20000u | (offset))
+uint32_t eb_walk_field(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir,
+                       const uint16_t *map);
 /* EBBR first encounter only. 16.16 world coordinates and 8.8 velocity.
  * The two patch-derived vector tables overlap by sixteen words. */
 typedef struct {

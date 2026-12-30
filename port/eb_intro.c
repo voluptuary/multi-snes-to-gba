@@ -1,6 +1,38 @@
 #include "eb_intro.h"
 #include "eb_save.h"
 
+// SRC: $C0:404F | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+// SRC: $C0:54C9 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+#ifdef EB_COMPILED_FIELD
+#include "eb_field.h"
+#else
+uint16_t eb_field_surface(const uint8_t *ring, uint16_t column, uint16_t row,
+                          uint16_t *object)
+{
+    uint16_t tile = ring[(row & 63)*64 + (column & 63)];
+    if (object && (tile & 0x10)) {
+        object[0] = column;
+        object[1] = row;
+    }
+    return tile;
+}
+#endif
+
+// SRC: $C0:7477 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+/* First CMP/BEQ match in source order. Pack the stored kind and argument
+ * together. M8 A.low=$ff maps to UINT32_MAX. No C/N/Z/V output is used. */
+uint32_t eb_map_object(const uint16_t *map, uint16_t column, uint16_t row)
+{
+    if (!map || column >= 1024 || row >= 1280) return UINT32_MAX;
+    uint16_t sector = (row & ~31u) + (column >> 5);
+    uint16_t key = ((row & 31) << 5) | (column & 31);
+    for (uint16_t i = map[sector]; i < map[sector+1]; i += 2) {
+        if ((map[i] & 1023) == key)
+            return ((uint32_t)(map[i] >> 10) << 16) | map[i+1];
+    }
+    return UINT32_MAX;
+}
+
 /* Both initial rooms: style zero, no water or speed boost. A=direction, X=surface
  * flags, caller D+14 holds the coordinate. The two CLC/ADC chains at
  * $C0:3000 and $C0:3288 each propagate low-word carry to the high word.
@@ -22,7 +54,7 @@ uint32_t eb_walk_y(uint32_t y, uint16_t direction)
 /* $C0:54C9: 8px cells in the loaded map, wrapping on both axes. */
 static uint8_t surface(const uint8_t *ring, uint16_t x, uint16_t y)
 {
-    return ring[((y >> 3) & 63)*64 + ((x >> 3) & 63)];
+    return eb_field_surface(ring, x >> 3, y >> 3, 0);
 }
 
 /* $C0:5769, offsets from $C2:00B9/C5. Bit i records a blocked
@@ -36,11 +68,7 @@ static uint16_t contacts(const uint8_t *ring, uint16_t x, uint16_t y,
     for (uint16_t i = 0; i < 6; ++i) {
         if (!(mask & (1u << i))) continue;
         uint16_t u = x+dx[i], v = y+(i < 3 ? 0 : 7);
-        uint8_t tile = surface(ring, u, v);
-        if ((tile & 0x10) && object) {
-            object[0] = u >> 3;
-            object[1] = v >> 3;
-        }
+        uint8_t tile = eb_field_surface(ring, u >> 3, v >> 3, object);
         *flags |= tile;
         if (tile & 0xc0) hits |= 1u << i;
     }
@@ -122,7 +150,7 @@ uint16_t eb_walk_collision(const uint8_t *ring, uint16_t x, uint16_t y,
     return map_collision(ring, x, y, direction, 0);
 }
 
-// SRC: $C0:404F | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+#ifndef EB_COMPILED_FIELD
 uint16_t eb_walk_direction(uint16_t keys)
 {
     /* Style zero, no pending interaction. Exact CMP/BEQ combinations
@@ -139,6 +167,7 @@ uint16_t eb_walk_direction(uint16_t keys)
     default: return 0xffff;
     }
 }
+#endif
 
 // SRC: $C0:449B | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 uint16_t eb_walk_step(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir)
@@ -146,8 +175,8 @@ uint16_t eb_walk_step(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir
     return eb_walk_to_door(pos, ring, dir, 0);
 }
 
-uint16_t eb_walk_to_door(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir,
-                         const uint16_t *door)
+static uint32_t walk(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir,
+                     const uint16_t *door, const uint16_t *map)
 {
     /* Normal bedroom path only, with no NPC overlap. $C0:4613 compares
      * directions; a slide recomputes BOTH axes from the unmodified origin,
@@ -161,11 +190,27 @@ uint16_t eb_walk_to_door(eb_walk_position_t *pos, const uint8_t *ring, uint16_t 
     /* $C0:7526 type 2 overrides even a clear first horizontal probe.
      * Each title supplies its own verified contact and dispatches it. */
     if (door && object[0] == door[0] && object[1] == door[1]) return 2;
+    if (map && object[0] != 0xffff) {
+        uint32_t record = eb_map_object(map, object[0], object[1]);
+        if ((record >> 16) == 2) return record;
+    }
     if (flags & 0xc0)
         return 0;
     pos->x = final == dir ? x : eb_walk_x(pos->x, final);
     pos->y = final == dir ? y : eb_walk_y(pos->y, final);
     return 1;
+}
+
+uint16_t eb_walk_to_door(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir,
+                         const uint16_t *door)
+{
+    return walk(pos, ring, dir, door, 0);
+}
+
+uint32_t eb_walk_field(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir,
+                       const uint16_t *map)
+{
+    return walk(pos, ring, dir, 0, map);
 }
 
 void eb_lamp_start(eb_lamp_t *lamp)

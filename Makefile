@@ -46,7 +46,7 @@ baseline:
 	$(CC) -std=gnu11 -DPORT_GBA -DPORT_NO_DSP -DCOLLECTION_CART -fsyntax-only port/core/spc700.c port/gba/cart.c
 	$(PYTHON) -m py_compile tools/port/gen.py
 
-.PHONY: collection-rom collection-source collection-check collection-patch-check collection-prototype collection-prototype-check
+.PHONY: collection-rom collection-source collection-check collection-patch-check collection-prototype collection-prototype-check collection-recompile
 build/test.so: port/gba/emulate.c
 	mkdir -p build
 	$(CC) -shared -fPIC $< -lmgba -o $@
@@ -58,11 +58,15 @@ collection-source: $(ASAR)
 collection-rom: collection-source
 	$(MAKE) -C port menu-cart
 
+collection-recompile: collection-source
+	$(PYTHON) -m tools.port.recompile
+
 # One source capture, two independent native links. Never cache test passes.
-collection-check: collection-source build/test.so baseline
-	$(PYTHON) -m unittest collection.test_hirom tools.port.test_collection_source tools.port.test_collection_delta tools.port.test_fidelity
+collection-check: collection-recompile build/test.so baseline
+	$(PYTHON) -m unittest collection.test_hirom tools.port.test_collection_source tools.port.test_collection_delta tools.port.test_fidelity tools.port.test_native_leaf
 	$(MAKE) -C port menu-check reset-thumb-check
 	$(PYTHON) -m tools.port.menu_probe --both $(if $(filter 1,$(REFRESH)),--refresh)
+	$(PYTHON) -m tools.port.check_field
 	$(PYTHON) -m tools.port.check_launcher_art
 	$(PYTHON) -m tools.port.check_menu_probe
 

@@ -200,8 +200,8 @@ static void beginnings_room(eb_intro_t *intro)
         }
         pose = queued;
         uint16_t dir = eb_walk_direction(~IO(0x130));
-        uint16_t moved = eb_walk_to_door(&pos, intro_collision, dir, intro_door);
-        if (moved == 2) {
+        uint32_t moved = eb_walk_field(&pos, intro_collision, dir, ebbr_objects);
+        if (moved == EB_DOOR_RECORD(0xe48)) {
             intro->phase = EB_INTRO_LAMP;
             intro->resume = 0xf6a880;
             encounter = 1;
@@ -211,7 +211,7 @@ static void beginnings_room(eb_intro_t *intro)
         if (dir < 8 && facing != dir)
             facing = dir;
         else
-            ticks = moved ? (ticks+1) & 15 : ticks & 7;
+            ticks = moved == 1 ? (ticks+1) & 15 : ticks & 7;
         queued = facing*2+(ticks >> 3);
     }
 }
@@ -404,9 +404,9 @@ static void bedroom_control(void)
         house_camera(&pos, room);
         bedroom_pose(3+pose);
         uint16_t dir = eb_walk_direction(~IO(0x130));
-        const uint16_t *door = onett_doors+(room == LANDING ? 5 : 0);
-        uint16_t moved = eb_walk_to_door(&pos, rings[room], dir, door);
-        if (moved == 2) {
+        uint32_t moved = eb_walk_field(&pos, rings[room], dir, ebgsb_objects);
+        if (moved == EB_DOOR_RECORD(room == LANDING ? 0x4da : 0x615)) {
+            const uint16_t *door = onett_doors+(room == LANDING ? 5 : 0);
             uint16_t next = room == LANDING ? BED_DAY : LANDING;
             if (!house_door(&pos, door, room, next)) return;
             room = next;
@@ -421,7 +421,7 @@ static void bedroom_control(void)
         }
         /* Rest returns to the standing pose without losing the fractional
          * progress toward the next eight-step animation boundary. */
-        ticks = moved ? (ticks+1) & 15 : ticks & 7;
+        ticks = moved == 1 ? (ticks+1) & 15 : ticks & 7;
         pose = facing*2+(ticks >> 3);
     }
 }

@@ -189,6 +189,9 @@ def scene_assets(refresh=False):
 
 
 def link(cart, logo):
+    from tools.port.compile_field import compile_field
+
+    compile_field()
     name = "menu-cart" if cart else "menu-probe"
     elf, binary = BUILD / (name+".elf"), BUILD / (name+".bin")
     if cart:
@@ -196,6 +199,7 @@ def link(cart, logo):
     run(["arm-none-eabi-gcc", "-mcpu=arm7tdmi", "-mthumb", "-Os", "-ffreestanding",
          *(["-DEB_MENU_CART"] if cart else []),
          "-nostdlib", "-fno-jump-tables", "-Wall", "-Wextra", "-Werror", "-Ibuild/native",
+         "-DEB_COMPILED_FIELD",
          "-Wl,-T,port/gba/gba.ld", "port/gba/crt0.s", "port/gba/eb_launcher.c",
          "port/gba/eb_menu_probe.c", "port/eb_file_menu.c",
          "port/eb_save.c", "port/eb_party.c", "port/eb_intro.c", "port/gba/eb_intro_video.c",

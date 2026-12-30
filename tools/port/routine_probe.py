@@ -1,0 +1,111 @@
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+from pathlib import Path
+from struct import pack
+from subprocess import check_output
+
+from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_PROT_READ, UC_PROT_EXEC
+from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
+                               UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC)
+
+from tools.emu.frontend import Emulator
+from tools.port.reset_contracts import ROOT
+
+ROM, RAM = 0x08000000, 0x02000000
+RETURN = RAM + 0x3000
+
+
+class ProbeError(RuntimeError):
+    pass
+
+
+@contextmanager
+def comparison_report(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    report = {"status": "running", "games": {}}
+    path.write_text(json.dumps(report)+"\n")
+    try:
+        yield report
+    except Exception as error:
+        report.update(status="failed", error=str(error))
+        raise
+    else:
+        report["status"] = "passed"
+    finally:
+        path.write_text(json.dumps(report, indent=2)+"\n")
+
+
+class Thumb:
+    def __init__(self, elf: Path, payload: bytes):
+        self.digest = sha256(payload).hexdigest()
+        symbols = check_output(["arm-none-eabi-nm", "--defined-only", elf], text=True)
+        self.symbols = {name: int(address, 16) for address, kind, name in
+                        (line.split() for line in symbols.splitlines()) if kind in ("T", "R")}
+        self.cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        self.cpu.mem_map(ROM, (len(payload)+4095) & ~4095, UC_PROT_READ | UC_PROT_EXEC)
+        self.cpu.mem_write(ROM, payload)
+        self.cpu.mem_map(RAM, 0x4000)
+
+    def call(self, name: str, *args: int) -> int:
+        regs = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
+        if len(args) > len(regs):
+            raise ProbeError(f"{name}: stack parameters unsupported")
+        for reg, value in zip(regs, args):
+            self.cpu.reg_write(reg, value)
+        self.cpu.reg_write(UC_ARM_REG_SP, RAM+0x4000)
+        self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
+        self.cpu.emu_start(self.symbols[name] | 1, RETURN, count=10000)
+        if self.cpu.reg_read(UC_ARM_REG_PC) != RETURN:
+            raise ProbeError(f"{name}: Thumb return timeout")
+        return self.cpu.reg_read(UC_ARM_REG_R0)
+
+
+class Cartridge(Thumb):
+    def __init__(self, rom: Path, elf: Path):
+        payload = rom.read_bytes()
+        binary = elf.with_suffix(".bin").read_bytes()
+        if len(binary) <= 192 or payload[192:len(binary)] != binary[192:]:
+            raise ProbeError(f"{rom}: linked payload mismatch")
+        super().__init__(elf, payload)
+
+
+@contextmanager
+def source_calls(game: str, entry: int, ret: str):
+    # Host-only reset shim in the in-memory $00:8141 mirror. D=$1D00
+    # leaves room for local DP frames below it, S=$1FFF for return frames.
+    if (not 0xc00000 <= entry <= 0xffffff or ret not in ("RTS", "RTL")
+            or (ret == "RTS" and entry >> 16 != 0xc0)):
+        raise ProbeError(f"${entry:06X}: unsupported source ABI")
+    setup = bytes.fromhex("18 fb 78 d8 a9 7e 48 ab c2 30 a2 ff 1f 9a a9 00 1d 5b")
+    load = bytes.fromhex("c2 30 ad 00 00 ae 02 00 ac 04 00")
+    call = (b"\x20"+pack("<H", entry & 65535) if ret == "RTS"
+            else b"\x22"+entry.to_bytes(3, "little"))
+    begin = 0x8141+len(setup)+4
+    stop = begin+len(load)+len(call)
+    if 0xc08141 <= entry < 0xc00000+stop+2:
+        raise ProbeError("source routine overlaps probe")
+    shim = setup+b"\x5c"+pack("<HB", begin, 0xc0)+load+call+bytes((0x80, 254+begin-stop))
+    emu = Emulator(str(ROOT / "build/collection" / game / "rebuilt.sfc"), render=False)
+    try:
+        emu.rom[0x8141:stop+2] = shim
+        emu.watch(entry)
+        emu.watch(0xc00000+stop)
+
+        def invoke(a: int, x: int = 0, y: int = 0):
+            emu.wram[:6] = pack("<3H", a, x, y)
+            for expected in (entry, 0xc00000+stop):
+                hit = emu.run(3)
+                r = emu.regs()
+                if (not hit or hit.pc != expected or r["pbpc"] != expected or r["e"]
+                        or r["db"] != 0x7e or r["d"] != 0x1d00 or r["x8"] or r["p"] & 8):
+                    raise ProbeError(f"{game} ${expected:06X}: wrong source contract {r}")
+                if expected == entry and (r["m8"] or (r["a"], r["x"], r["y"]) != (a, x, y)):
+                    raise ProbeError(f"{game} ${entry:06X}: wrong entry {r}")
+            if r["s"] != 0x1fff:
+                raise ProbeError(f"{game} ${entry:06X}: unbalanced stack")
+            return r
+
+        yield emu.wram, invoke
+    finally:
+        emu.close()

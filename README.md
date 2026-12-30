@@ -74,11 +74,13 @@ library and Thumb test dependencies installed, run from the repository root:
 
 ```sh
 export PATH="$PWD/build/usr/bin:$PATH"  # if using the local ARM toolchain
+make collection-recompile     # automatic routine discovery, Thumb build and SNES comparisons
 make collection-check
 make collection-hardware-test  # includes collection-check; HT1-16M.gba (SuperCard) + compact TEBC-HT1.gba
 ```
 
-This rebuilds and byte-compares both SNES patches, runs the host and Thumb
+Use `make collection-check` for an unattended development run. It includes
+`collection-recompile`, rebuilds and byte-compares both SNES patches, runs the host and Thumb
 checks, links the standalone cartridge and test fixture, then replays both
 games in mGBA. Both links use the same captures **for a given patch**. On subsequent
 runs `build/native/scene-assets.json` verifies the patched images, capture
@@ -89,6 +91,23 @@ to shared inputs or damaged resources force a full capture. Native code
 and test results are never reused. Use `make collection-check REFRESH=1` to force
 new captures. For a shorter run after a verified rebuild, use
 `make -C port menu-probe-check` or `make -C port launcher-art-check`.
+
+The shorter `collection-recompile` target works without scene capture or
+launcher art. It traces direct call targets in both verified images, lowers
+eligible 16-bit leaf routines to C, compiles them to ARM7TDMI Thumb and
+compares their return values with the original code in SNES9x. Those newly
+discovered routines stay in isolated test binaries until their callers and
+side effects are understood. See `build/native/recompile.json` for selected
+addresses, comparison counts, unhandled targets and disassembly issues.
+
+Both cartridge links already use the generated normal-walk direction and
+collision-cell routines. The field compiler also packs every sector's map
+objects in source order. The full check calls the Thumb routines from each
+actual cartridge and compares them with the SNES code on generated inputs.
+`build/native/field-check.json` identifies the tested cartridges and patches.
+Looking up a door does not implement its event or destination. Passing these
+checks covers only the reported routines and routes. Full-game translation,
+audio, gameplay save/resume and physical hardware validation remain open.
 
 The US base ROM is not a gameplay oracle. The games have independent
 references, input paths, timings and coverage gates:

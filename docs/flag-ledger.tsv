@@ -158,3 +158,10 @@ $C2:3B7D	ebbr_target_name_read	16	16	$7E	$C2	verified
 $C3:E7A7	ebbr_target_article	16	16	$7E	$C3	verified
 $C2:F85C	ebbr_target_palette	16	16	$7E	$C2	lifted
 $C2:F865	ebbr_target_palette_branch	16	16	$7E	$C2	verified
+# Both verified revisions. Direct host calls use native mode and binary ADC/SBC.
+# $C0:7477 returns M8, kind in A.low, with $FF for no match.
+$C0:54C9	eb_field_surface	16	16	$7E	$C0	lifted
+$C0:7477	eb_map_object	16	16	$7E	$C0	lifted
+# Isolated test calls only. DBR is supplied by the harness, not inferred for gameplay.
+$C0:0434	eb_both_leaf_c00434_probe	16	16	$7E	$C0	verified
+$F8:E29C	ebbr_leaf_f8e29c_probe	16	16	$7E	$F8	verified

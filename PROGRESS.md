@@ -1473,3 +1473,52 @@ copies, invalidating `lamp_battle` recaptured 1,215 files and retained 192;
 invalidating `onett_art` recaptured 184 and retained 1,223. Both complete
 manifests matched the forced rebuild. This automates reference generation
 and comparison, not discovery or implementation of missing gameplay.
+
+### Automatic leaf recompilation and direct SNES-to-Thumb checks
+
+`make collection-recompile` now inspects direct calls in each verified
+HiROM disassembly. It generates C for supported M16/X16 routines with
+private DP words and forward branches, compiles it for ARM7TDMI, and
+compares A on 361 input pairs per routine. The host runs the original
+routine with an in-memory SNES9x reset shim (binary arithmetic, DBR=$7E,
+D=$1D00) and executes the compiled function under Unicorn. These are
+isolated calls. The harness supplies the entry state. It establishes no
+gameplay caller contract or live flag outputs.
+
+* EBBR decoded 144,105 bytes. Automatic selection found `$C0:0434` and
+  `$F8:E29C` (722 pairs). 831 other direct targets were excluded.
+* EBGSB decoded 134,729 bytes. `$C0:0434` passed 361 pairs with this
+  patch's own constants. 773 other direct targets were excluded.
+* Both Asar rebuilds were byte-exact. Each disassembly still lists 33
+  issues. See `build/native/recompile.json` for exclusions. Automatic
+  candidates stay test-only until their live inputs and callers are known.
+
+Both real links now compile `$C0:404F` (normal style, no pending interaction)
+and `$C0:54C9` from the patches, with explicit controller, collision ring and
+object-coordinate bindings. The compiler tracks unsigned word wrap, Z and
+carry for the supported branches. Instructions relying on N or V are
+unsupported. Indexed reads require proven bounds. Plain ROM-free `make`
+retains the small host equivalents. The cartridge uses native Thumb only.
+
+The build converts all 1,280 sectors per patch from `$D0:0000`. The native
+`$C0:7477` lookup preserves first-match ordering and returns the type and
+argument together. The original returns M8 with A.low=$FF on a miss.
+Both games now use the lookup to identify the implemented doors. Remaining
+destinations, NPC behavior and event scripts still need implementation.
+
+`make collection-check` passed 58 unit tests, the host and Thumb suites,
+and 19,884 direct comparisons per linked cartridge. EBBR matched 32 pad
+cases, 4,096 ring cells, 1,870 object locations (1,016 doors) and 3,838
+misses. EBGSB matched 32, 4,096, 2,080 (1,072 doors) and 3,840 respectively.
+An isolated one-bit change in the first EBBR argument failed at (31,28)
+with expected 0x20000 and actual 0x20001. No input file was changed.
+See `build/native/field-check.json` for hashes. The 508,940-byte standalone
+and 508,428-byte probe passed 1,450 and 1,405 mGBA frame comparisons with
+all 1,219 EBBR and 183 EBGSB reference images on each. The only color
+allowance remains the Beginnings additive roll. Neither physical hardware
+nor gameplay save/resume or audio was verified.
+
+Reviewed `3ca8377` (Thumb walk guards), `957c044` (SuperCard matrix and DMA
+documentation) and `39bd3af` (Flint's staging test result). The five staging
+tests passed in the shared checkout alongside the inherited uncommitted
+frame-cache edits. New manual assignments are in `QUEUED.md`.

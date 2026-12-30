@@ -16,6 +16,7 @@ $(GEN)/libsmas.so: $(OBJS)
 	$(CC) -shared -o $@ $^
 
 EB_HAL := eb_reset_state.c eb_save.c eb_file_menu.c eb_party.c eb_intro.c
+EB_FIELD := -DEB_COMPILED_FIELD -I../build/native
 .PHONY: contracts reset-check reset-thumb-check menu-check menu-probe menu-probe-check
 contracts:
 	$(PYTHON) ../tools/port/contracts.py
@@ -46,14 +47,15 @@ menu-probe-check: menu-probe
 # Host evidence only; no legacy core or cartridge generation.
 reset-check: contracts
 	@mkdir -p ../build
-	$(CC) -std=c11 -Wall -Wextra -Werror -shared -fPIC $(EB_HAL) -o ../build/eb-reset-test.so
+	cd .. && $(PYTHON) -m tools.port.compile_field
+	$(CC) -std=c11 -Wall -Wextra -Werror -shared -fPIC $(EB_FIELD) $(EB_HAL) -o ../build/eb-reset-test.so
 	cd .. && $(PYTHON) -m tools.port.check_reset_state
 
 # Standalone development ELF. No startup code, legacy core or real SRAM.
 reset-thumb-check: reset-check
 	arm-none-eabi-gcc -mcpu=arm7tdmi -mthumb -Os -std=c11 -Wall -Wextra -Werror \
 		-ffreestanding -nostdlib -fno-jump-tables -Wl,-Ttext=0x08000000,-e,eb_reset_prepare \
-		$(EB_HAL) -lgcc -o ../build/eb-reset.elf
+		$(EB_FIELD) $(EB_HAL) -lgcc -o ../build/eb-reset.elf
 	arm-none-eabi-objcopy -O binary ../build/eb-reset.elf ../build/eb-reset.bin
 	cd .. && $(PYTHON) -m tools.port.check_reset_thumb
 
