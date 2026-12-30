@@ -159,7 +159,7 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 
 ## iceman
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Write a short physical SuperCard test matrix and correct the
 DMA wording in your previous inventory. Edit only `docs/collection-checklist.md`,
@@ -178,7 +178,7 @@ and latest verified `PROGRESS.md`. No ROMs or new measurements.
    and preserve earlier milestones as historical. Keep this concise.
    Run shared gates. Preserve prior notes.
 
-**Result:** —
+**Result:** Docs-only (`docs/collection-checklist.md`, `docs/port-inventory.md`, this slot only; no ROMs/hardware-test files/build rules/code/ledger/PROGRESS edits). (1) Added concise “SuperCard physical test matrix (HT1)” to checklist with compact vs padded unmodified-input rows (TEBC-HT1 SHA-256 `744506df...ab4d`, HT1-16M SHA-256 `cf60d856...3506` from existing `hardware-test/*.sha256`), auto-patch off/on, trimming off, firmware version, save type (SRAM 32 KiB/256 Kbit), last visible boot screen, selector preference after power cycle, and loader-modified-output-digest row. All marked NOT TESTED except user-reported compact+auto-patch-on boot failure (insufficient trailing space suspected). Explicitly states no padding/hardware-pass guarantee and distinguishes unmodified input digest from loader-modified output. (2) Corrected lamp-battle DMA wording in `port-inventory.md`: HBlank-repeat DMA0 reads an incrementing EWRAM line table (`EB_PAGE_BUFFER`) and writes the fixed BG2VOFS destination (was misworded as fixed-source). Documented latest verified target-window functionality (local mGBA/host only, not hardware): from Bash or Check, A opens single-enemy target window; B restores original command, fresh B exits; no attack resolution/Check result/full fights/scripts/actions/audio/gameplay saves. Earlier milestones preserved as historical context in PROGRESS/docs. Tests/gates: `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. Gaps/limits: no physical hardware/SuperCard boot/power-cycle/save evidence; no new measurements; no ROMs inspected; target-window/audio/fight outcomes still unimplemented.
 
 ### Previous iceman assignment — HT1 battle documentation
 

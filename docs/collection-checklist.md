@@ -66,7 +66,7 @@ Do not read any `PASS` row as real-hardware or gameplay-complete acceptance.
 | EBGSB bedroom / upstairs landing (specialized) | DEV ONLY | EBGSB reaches a playable bedroom and upstairs landing: D-pad movement begins at frame 3925 in the traced path, `B` exits to preview, first upstairs exit changes landing lighting, return to the bedroom remains lit. Other exits, field commands, general world/NPC logic, gameplay saves, audio, and hardware validation remain gaps. |
 | Collision / movement scope | DEV ONLY | Native field movement is specialized to verified room paths (EBGSB bedroom/landing and EBBR room path use traced collision/step evidence for their own routes). Field movement is not script execution, not door/exit dispatch, and not a gameplay save. No ladder, water, event, NPC, other walking style, mirrored-room assumption, or general world collision support. |
 | Door/script scope | DEV ONLY | Specialized only: EBGSB traced upstairs door pair / first light change (`$CF:0615` / `$CF:04DA` queue path) and EBBR traced first-door/lamp dispatch (`$CF:0E48` → `$F6:A880`) / swirl/battle-entry projection as verified. Not general door/script execution. |
-| Battle engine | NOT IMPLEMENTED | No general battle runtime. First command window is a specialized development projection (live name/HP/PP, animated wave, six-command D-pad navigation, `B` exit); command execution/actions/AI/full fights are not implemented. |
+| Battle engine | NOT IMPLEMENTED | No general battle runtime. First command window is a specialized development projection (live name/HP/PP, animated wave, six-command D-pad navigation, `B` exit). Latest verified target-window behavior (local mGBA/host only): from Bash or Check, A opens the single-enemy target window; B restores the original command and a fresh B exits. No attack resolution, Check result, command execution/actions/AI, or full fights. |
 | SPC700 audio/music/SFX | NOT IMPLEMENTED | No audio playback. |
 | End-to-end playable EarthBound Beginnings / Giygas Strikes Back | NOT IMPLEMENTED | Development preview / room/battle-entry milestone only; not whole-game acceptance. |
 
@@ -96,6 +96,22 @@ not that all scenes in that game have been discovered.
 | `menu-probe-check` bedroom/door/swirl/battle samples (synthetic fixture) | mGBA PASS (prior) | Test-only `menu-probe.gba` with injected in-memory SRAM/seed/growth fixtures (no `.sav`/ROM written; `--restart` carries only SRAM bus snapshot). Historical milestone: 19 scripted room (`len(ROOM_SAMPLES)`) + 131 walking/return (93 west + 38 return) + 8 door samples, 221 frame comparisons covering all 218 generated PNGs plus live EBGSB name substitution; both synthetic restart checks passed. Later recorded milestone (`collection-check`, local): 916 comparisons, all EBBR 730/730 and EBGSB 183/183 PNGs compared; both restart checks passed. HT1 recorded milestone (`make collection-hardware-test`, local mGBA/host, no physical hardware): probe 1,265 comparisons, EBBR 1,079/1,079 and EBGSB 183/183 references. B navigation/cancellation is distinct from save-affecting copy/erase/setup confirmation. |
 | `launcher-art-check` / HT1 standalone (recorded milestone) | mGBA PASS (prior) | Standalone `menu-cart` cartridge (no overlay/injected save). Historical milestone: EBBR six globe phases/loop, 29 roll references (835 one-step pixels), unchanged review SRAM, selector return via B-back path, original 18-frame swap, EBGSB setup without touching the EBBR partition, EBGSB title/bedroom/landing/return, unchanged SRAM from review through return; 50 standalone frame comparisons. Later recorded milestone (`collection-check`, local): 745 standalone comparisons; 151 consecutive EBBR transition frames matched exactly on both links in the swirl milestone; EBGSB upstairs route remained verified. HT1 recorded milestone (`make collection-hardware-test`, local mGBA/host, no physical hardware): standalone and separately booted staged cartridge 1,094 comparisons each (4 launcher, 1,080 EBBR, 10 EBGSB), including 349 consecutive EBBR battle frames. No hardware or power-cycle claim. |
 | Real hardware / power cycle / whole-game acceptance | NOT TESTED | No hardware, power-cycle, or whole-game acceptance implied. |
+
+## SuperCard physical test matrix (HT1)
+
+Development artifact only. No physical-hardware pass recorded. **Never claim padding guarantees a hardware pass.** Check the unmodified input digest before loading; after a loader changes the file (auto-patch/trim/copy), the checksum no longer identifies the tested input.
+
+| Field | Value | Result |
+|---|---|---|
+| Compact image (unmodified input) | `TEBC-HT1.gba`, 524,288 bytes, SHA-256 `744506dfd3a91ce02226d4cc5cd61b6ead2935480e084b339fd1f0bf90aeab4d` | NOT TESTED as a passing boot; user-reported boot failure with SuperCard auto-patching enabled (insufficient trailing space suspected) |
+| Padded image (unmodified input) | `HT1-16M.gba`, 16,777,216 bytes, SHA-256 `cf60d856b9c80501a5c6b08743c289e6f0b7258f7c4b843851a72c98b9523506` (identical through byte 524,288, `FF` padding only) | NOT TESTED |
+| Auto-patch | off / on | NOT TESTED (compact + auto-patch on = reported failure; other combinations untested) |
+| Trimming | off (required for padded test; do not trim) | NOT TESTED |
+| Firmware version | (record SuperCard firmware version) | NOT TESTED |
+| Save type | SRAM, 32 KiB (256 Kbit) if manual setting required | NOT TESTED |
+| Last visible boot screen | (record: Nintendo/credits/splash/selector/title/file menu/gameplay/black/error) | NOT TESTED |
+| Selector preference after power cycle | (record whether last selected game is remembered after normal save flush/power cycle) | NOT TESTED |
+| Loader-modified output digest | (record if different from unmodified input) | NOT TESTED |
 
 ## References
 
