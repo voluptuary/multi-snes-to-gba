@@ -1613,3 +1613,22 @@ guards and each game's distinct door-script values as data. All image
 references passed on both links and staged sizes. `make collection-patch-check`
 passed 1,450 comparisons on the applied 216,956-byte development delta.
 This does not execute general door scripts or establish hardware timing.
+
+### Live caller and return comparisons
+
+`collection-check` now follows real SNES calls from default name review
+through targeting (EBBR) or the lit bedroom return (EBGSB). Fresh boots
+hit `$C4:9E58` at review+4309 and `$C1:FF2A` at +389 respectively.
+`check_live` verified every stacked direct JSR/JSL against the patch,
+matched D/S across the leaf and checked M/X/DBR/PBR and binary mode.
+Actual caller D now goes into the probe ABI. `live-calls.json` records
+call sites, routes, digests, counts and unobserved entries separately.
+
+Both cartridge links matched 1,377 EBBR and 1,440 EBGSB field calls each.
+Five EBGSB `$C0:404F` calls had pending input; none did in EBBR. The
+generated binding now takes that word; the free-walk wrapper supplies zero.
+`field-check` matched 128 pad/pending cases per patch, 23,660 field cases
+total per link. Test-only Thumb probes matched another 154 EBBR and
+1,955 EBGSB calls. These counts do not imply the test-only routines
+execute in either GBA game. `make`, `collection-recompile`, five synthetic
+live tests and eight compiler tests passed.

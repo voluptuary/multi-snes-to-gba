@@ -11,8 +11,8 @@ from tools.port.routine_probe import Cartridge, ProbeError, RAM, Thumb, comparis
 def check_direction(game: str, links: tuple[Thumb, ...]) -> int:
     count = 0
     with source_calls(game, 0xc0404f, "RTL") as (ram, invoke):
-        ram[0x5d9a:0x5d9c] = bytes(2)
-        for mask in range(16):
+        for mask, pending in product(range(16), (0, 1, 0x0100, 0xffff)):
+            ram[0x5d9a:0x5d9c] = pack("<H", pending)
             snes = sum(bit for i, bit in enumerate((0x100, 0x200, 0x800, 0x400))
                        if mask & (1 << i))
             for extra in (0, 0xf0ff):
@@ -20,10 +20,12 @@ def check_direction(game: str, links: tuple[Thumb, ...]) -> int:
                 source = invoke(0)
                 pad = mask << 4 | (0xff0f if extra else 0)
                 for cart in links:
-                    actual = cart.call("eb_walk_direction", pad)
+                    actual = cart.call("eb_field_direction", pad, pending)
                     if source["m8"] or actual != source["a"]:
-                        raise ProbeError(f"{game} {cart.digest} $C0:404F pad {pad:#x}: "
+                        raise ProbeError(f"{game} {cart.digest} $C0:404F pad {pad:#x} pending {pending:#x}: "
                                          f"expected {source}, got {actual}")
+                    if not pending and cart.call("eb_walk_direction", pad) != actual:
+                        raise ProbeError(f"{game} {cart.digest}: wrong normal walk binding {pad:#x}")
                 count += 1
     return count
 

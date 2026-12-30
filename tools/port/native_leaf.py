@@ -65,14 +65,14 @@ def lower(image: bytes, leaf: Leaf) -> str:
     code = decode(image, leaf)
     _, frame_size, saved = frame_setup(image, leaf)
     inputs = leaf.inputs.copy()
-    # D=$1D00 in the probe. The binary ADC of a negative frame size
-    # sets C and clears V. PLA restores A and sets word N/Z; without
-    # PLA it is TCD that last sets N/Z. Never infer a gameplay D value.
+    # Probe input out[0] holds caller D before it becomes the X result.
+    # For $0100 <= D < $1FF0, binary ADC of -size sets C and clears V.
+    # PLA restores A and sets word N/Z; otherwise TCD sets N/Z.
     if not saved:
         if not leaf.probe:
             raise UnsupportedLeaf(f"${leaf.start:06X}: unbound direct page")
         unused_input = inputs["a"]
-        inputs["a"] = str(0x1d00-frame_size)
+        inputs["a"] = f"out[0] - {frame_size}"
     if leaf.probe:
         inputs.update(carry="1", overflow="0", negative="a >> 15", zero="a == 0")
     targets = set()

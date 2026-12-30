@@ -15,9 +15,9 @@ BUILD = ROOT / "build/native"
 
 def field_leaves(image: bytes) -> tuple[Leaf, Leaf]:
     direction = Leaf(
-        0xc0404f, 0xc04116, "uint16_t eb_walk_direction(uint16_t keys)",
+        0xc0404f, 0xc04116, "uint16_t eb_field_direction(uint16_t keys, uint16_t pending)",
         {"a": "0"},
-        {0x5d9a: "0", 0xc3e12c: str(unpack_from("<H", image, 0x3e12c)[0]),
+        {0x5d9a: "pending", 0xc3e12c: str(unpack_from("<H", image, 0x3e12c)[0]),
          0x65: "((keys & 0x30u) << 4) | ((keys & 0x40u) << 5) | ((keys & 0x80u) << 3)"},
         {}, {}, "RTL")
     surface = Leaf(

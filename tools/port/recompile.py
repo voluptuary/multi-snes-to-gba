@@ -168,6 +168,19 @@ def probe_cases(image, leaf, slots):
             yield a, 0, 0, tuple(inputs)
 
 
+def native_result(machine, name, a, x, y, words, d):
+    if not 0x100 <= d < 0x1ff0:
+        raise ProbeError(f"{name}: unsupported caller D=${d:04X}")
+    frame = pack(f"<{len(words)+3}H", d, 0xbeef, 0xbeef, *words)
+    guard = b"\x5a\xa5"*4
+    machine.cpu.mem_write(RAM, guard+frame+guard)
+    result = machine.call(name, a, x, y, RAM+len(guard))
+    raw = machine.cpu.mem_read(RAM, len(frame)+2*len(guard))
+    if not raw.startswith(guard) or not raw.endswith(guard):
+        raise ProbeError(f"{name}: out-of-frame store at {(a, x, y, words)}")
+    return result, *unpack(f"<{len(words)+3}H", raw[len(guard):-len(guard)])
+
+
 def compare(game: str, machine: Thumb, candidate, cases) -> int:
     leaf, _, slots = candidate
     name = f"leaf_{leaf.start:06x}"
@@ -180,14 +193,7 @@ def compare(game: str, machine: Thumb, candidate, cases) -> int:
             # PLD restores D=$1D00 and thus clears N/Z. C/V must survive.
             expected = (source["a"], source["x"], source["y"], source["p"] & 0xc3,
                         *(int.from_bytes(ram[p:p+2], "little") for p in slots))
-            frame = pack(f"<{len(slots)+3}H", 0xbeef, 0xbeef, 0xbeef, *inputs)
-            guard = b"\x5a\xa5"*4
-            machine.cpu.mem_write(RAM, guard+frame+guard)
-            result = machine.call(name, a, x, y, RAM+len(guard))
-            raw = machine.cpu.mem_read(RAM, len(frame)+2*len(guard))
-            if not raw.startswith(guard) or not raw.endswith(guard):
-                raise ProbeError(f"{game} {name}: out-of-frame store at {(a, x, y, inputs)}")
-            actual = (result, *unpack(f"<{len(slots)+3}H", raw[len(guard):-len(guard)]))
+            actual = native_result(machine, name, a, x, y, inputs, source["d"])
             if source["m8"] or actual != expected:
                 raise ProbeError(f"{game} {name} A={a:#06x} X={x:#06x} Y={y:#06x} "
                                  f"words={inputs}: expected {expected}, got {actual}")

@@ -180,3 +180,13 @@ $C2:F04E	eb_both_leaf_c2f04e_probe	16	16	$7E	$C2	verified
 $C4:7866	eb_both_leaf_c47866_probe	16	16	$7E	$C4	verified
 $C4:FB42	eb_both_leaf_c4fb42_probe	16	16	$7E	$C4	verified
 $EF:E6E2	eb_both_leaf_efe6e2_probe	16	16	$7E	$EF	verified
+# Live JSR/JSL checks at review+200 through each title's opening route.
+# Native binary mode, caller D from source. Still test-only Thumb probes.
+$C1:4012	eb_both_live_c14012	16	16	$7E	$C1	verified
+$C1:4049	eb_both_live_c14049	16	16	$7E	$C1	verified
+$C4:FB42	eb_both_live_c4fb42	16	16	$7E	$C4	verified
+$C0:263D	ebbr_live_c0263d	16	16	$7E	$C0	verified
+$C2:EFFD	ebbr_live_c2effd	16	16	$7E	$C2	verified
+$C2:F04E	ebbr_live_c2f04e	16	16	$7E	$C2	verified
+$C0:0434	ebgsb_live_c00434	16	16	$7E	$C0	verified
+$C0:0AA1	ebgsb_live_c00aa1	16	16	$7E	$C0	verified

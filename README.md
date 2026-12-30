@@ -109,6 +109,12 @@ event records into native arrays and packs each sector's map objects in
 source order. The full check calls the Thumb routines from each
 actual cartridge and compares them with the SNES code on generated inputs.
 `build/native/field-check.json` identifies the tested cartridges and patches.
+`collection-check` also runs `tools.port.check_live` from fresh SNES boots.
+It verifies the direct caller on the SNES stack, passes the actual inputs
+to each linked field routine or isolated Thumb probe, and checks the
+observed return. `build/native/live-calls.json` separates linked routines
+from test-only probes and lists unobserved entries per title. This is
+routine-level evidence, not a substitute for the mGBA button replays.
 All four queue slots are exercised using each patch's own door scripts as
 data. Looking up a door or moving a script ID through the queue does not
 implement that event or destination. Passing these

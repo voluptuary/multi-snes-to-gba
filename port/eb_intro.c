@@ -5,6 +5,11 @@
 // SRC: $C0:54C9 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 #ifdef EB_COMPILED_FIELD
 #include "eb_field.h"
+
+uint16_t eb_walk_direction(uint16_t keys)
+{
+    return eb_field_direction(keys, 0);
+}
 #else
 uint16_t eb_field_surface(const uint8_t *ring, uint16_t column, uint16_t row,
                           uint16_t *object)

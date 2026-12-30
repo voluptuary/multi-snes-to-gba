@@ -63,10 +63,13 @@ collection-recompile: collection-source
 
 # One source capture, two independent native links. Never cache test passes.
 collection-check: collection-recompile collection-audio-check build/test.so baseline
-	$(PYTHON) -m unittest collection.test_hirom tools.port.test_collection_source tools.port.test_collection_delta tools.port.test_fidelity tools.port.test_native_leaf tools.port.test_field_maps tools.port.test_recompile
+	$(PYTHON) -m unittest collection.test_hirom tools.port.test_collection_source tools.port.test_collection_delta \
+		tools.port.test_fidelity tools.port.test_native_leaf tools.port.test_field_maps \
+		tools.port.test_recompile tools.port.test_live
 	$(MAKE) -C port menu-check reset-thumb-check
 	$(PYTHON) -m tools.port.menu_probe --both $(if $(filter 1,$(REFRESH)),--refresh)
 	$(PYTHON) -m tools.port.check_field
+	$(PYTHON) -m tools.port.check_live
 	$(PYTHON) -m tools.port.check_launcher_art
 	$(PYTHON) -m tools.port.check_menu_probe
 
