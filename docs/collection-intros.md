@@ -7,13 +7,24 @@ For module-by-module exported functions and verified `// SRC:` ledger entries, s
 
 ## Images and inputs
 
-- `build/native/The EarthBound Collection - Opening.gba` is the local opening image built by the collection flow.
-  It is the input that the development file-menu link overlays.
 - `build/native/The EarthBound Collection - File Menu.gba` is the standalone development cartridge produced by `make -C port menu-cart`.
-  It contains the native file-menu/intro/preview harness and is **not** the reserved release image.
+  It links native code and converted resources from offset zero (`port/gba/crt0.s` startup + `port/gba/gba.ld` linker, no donor program/unused SNES ROM; `tools/port/menu_probe.py` erases padding and writes a standard GBA header).
+  It is a development image, **not** the reserved release image.
+- `build/native/menu-probe.gba` is a test-only fixture image produced by `make -C port menu-probe`.
+  `tools/port/check_menu_probe.py` loads it in mGBA with synthetic in-memory SRAM/seed fixtures (and a `--restart` path that carries only the SRAM bus snapshot). It is not a manual-smoke or hardware artifact.
+- `build/native/The EarthBound Collection - Opening.gba` is a local opening/development input used by the collection flow; keep it local.
 - `The EarthBound Collection.gba` is reserved for the finished port and is not produced by these development targets.
-- Local artwork/assets are required by the existing build scripts (`build/tebc-start.jpg` or local `port/tebc.zip`/`build/tebc.zip` with `TEBC_PASSWORD` as documented in `README.md`, plus `build/cart-ref.png` and `build/reference.webp`).
+- Local artwork/assets: `port/credits.png` (240x160), `build/tebc-start.jpg` or local `port/tebc.zip`/`build/tebc.zip` with `TEBC_PASSWORD` as documented in `README.md`, plus local preview inputs referenced by existing scripts (`build/cart-ref.png`, `build/reference.webp`).
   Keep ROMs, extracted content, generated cartridges, captures and zips out of version control.
+
+## Standalone startup and source inputs
+
+- **CRT/linker/startup:** `port/gba/crt0.s` provides the standalone GBA entry (`_start`), clears registers/memory/VRAM/OAM, copies initialized data, and calls `main`. `port/gba/gba.ld` places code in ROM at `0x08000000` with IWRAM/EWRAM sections; `port/gba/eb_launcher.c` owns the standalone startup flow.
+- **Startup cards:** `eb_launcher.c` shows three timed cards automatically (Nintendo mark, credits, EarthBound splash). No button press advances them and held buttons are not consumed as cartridge confirmation.
+- **Selector art cache:** `tools/port/launcher_art.py` imports only Mother 1+2 selector graphics/logo slices (not its program/cartridge as a runtime base) from `build/inputs/Mother 1+2 (Japan).gba` (CRC32 `0x0a44569c`) once, then caches verified bytes in `build/native/selector-art.bin` (CRC32 `0x80198ff0`). Subsequent builds can reuse the cache without the Japanese cartridge present.
+- **Selector preferences:** the selector stores/reads two 16-byte preference records tagged `MOTSEL128` at SRAM `0x0e007f00` (outside both 8 KiB game partitions). It remembers the last selected title when a valid record exists.
+- **US source vs cached outputs:** `tools/port/collection_source.py` expects clean unheadered `EarthBound (USA).sfc` (3,145,728 bytes, CRC32 `DC9BB451`) plus `build/Patches070326.zip` (or `EARTHBOUND`/`TEBC_PATCHES`). When the source is absent, it may reuse previously prepared checksum-verified local patched outputs (`build/01 EBBR.sfc` / `build/02 EBGSB.sfc`); with an explicit source it rebuilds and writes those outputs.
+- **Final BPS still outstanding:** release target is one BPS against the user's clean US EarthBound source (both input BPS files specify CRC32 `DC9BB451`). No release patch is generated from the donor-based dev build, and `The EarthBound Collection.gba` / `The EarthBound Collection.bps` are not release artifacts.
 
 ## Verified build commands
 
@@ -42,26 +53,18 @@ Build-time note: `eb_font` in `build/native/eb_menu_art.h` is packed into `eb_fo
 
 ## Manual smoke checklist
 
-Use the development file-menu cartridge in an emulator. The automated mGBA checks use a synthetic SRAM fixture;
-for manual smoke, start from the state you intend to inspect and do not assume save data is compatible.
+Use the standalone development file-menu cartridge in an emulator (`build/native/The EarthBound Collection - File Menu.gba`).
+The automated `menu-probe-check` uses the separate test-only `menu-probe.gba` with synthetic in-memory SRAM/seed fixtures; manual smoke should not assume that fixture layout or save data is compatible.
 
-1. **Launcher choice.** Boot `build/native/The EarthBound Collection - File Menu.gba`.
-   Confirm both choices reach the native file menu: EarthBound Beginnings and EarthBound (Giygas Strikes Back).
-   The launcher selection is written by the original launcher's own 32-byte selection block outside both save partitions;
-   the file-menu checks preserve that block while mutating only synthetic SRAM.
-2. **Empty slot / setup.** Select an empty slot (`Start New Game`).
-   Pick text speed, sound setting, and window flavor. The GBA layout compresses SNES spacing and staggers setup panels to fit 160 lines.
-3. **Naming.** On the naming keyboard, `Up` moves the cursor (the automated check confirms only the two cursor patches change).
-   Press `A` on `Don't Care` to fill a suggestion; repeated `A` cycles through that field's suggestions.
-   `Start` accepts/advances as wired by the native menu. `Backspace` and `OK` behave as shown by the keyboard.
-4. **Review.** Confirm the review screen shows the selected names/food/thing fields and the `Are you sure?` prompt.
-   `Nope` returns to naming; `Yep` continues.
-5. **Intro / preview.** After confirmation, the selected title enters its native intro preview:
+1. **Three timed cards.** Boot the cart. Confirm the Nintendo mark, credits card, and EarthBound splash advance automatically with fades (no button press required; held buttons do not confirm a game).
+2. **Selector.** Confirm the selector shows both cartridge labels. `Up`/`Down` swaps selection with the native animation; `A` or `Start` confirms. The chosen title is remembered by the selector preference record (`MOTSEL128`, two 16-byte records at SRAM `0x0e007f00`, outside both 8 KiB game partitions) when valid.
+3. **Direct title.** After confirming a game, confirm its native title screen appears directly (Beginnings globe phases animate; Giygas Strikes Back title is static). Press `A` or `Start` once to continue to that game's file menu.
+4. **File menu / setup.** Select an empty slot (`Start New Game`). Pick text speed, sound setting, and window flavor. The GBA layout compresses SNES spacing and staggers setup panels to fit 160 lines.
+5. **Naming.** On the naming keyboard, `Up` moves the cursor (the automated check confirms only the two cursor patches change). Press `A` on `Don't Care` to fill a suggestion; repeated `A` cycles through that field's suggestions. `Start` accepts/advances as wired by the native menu. `Backspace` and `OK` behave as shown by the keyboard.
+6. **Review / intro / preview.** Confirm the review screen shows the selected names/food/thing fields and the `Are you sure?` prompt. `Nope` returns to naming; `Yep` continues.
    - **Beginnings:** the opening roll (Mode 0 BG layers/text window) plays, then the party preview appears.
-   - **Onett / Giygas Strikes Back:** let all three pans and captions finish. After the earthquake and automatic dismount, hold Left to exit the bedroom. Release during the fade. The upstairs landing lights come on; press Right from the arrival point to return to the lit bedroom.
-6. **Exit behavior.** During the scene, `B` exits the scene and returns to the party preview.
-   On the party preview, `B` returns to review. A second confirmation after completion restarts the scene;
-   holding `B` must not dismiss the preview unexpectedly (covered by the automated probe path).
+   - **Giygas Strikes Back:** let all three pans and captions finish. After the earthquake and automatic dismount, hold Left to exit the bedroom. Release during the fade. The upstairs landing lights come on; press Right from the arrival point to return to the lit bedroom.
+7. **Return path.** During the scene, `B` exits the scene and returns to the party preview. On the party preview, `B` returns to review. A second confirmation after completion restarts the scene; holding `B` must not dismiss the preview unexpectedly (covered by automated probe evidence). On the file menu, `B` returns to the selector.
 
 ## What is saved and what is not
 
@@ -100,14 +103,17 @@ The SNES source frames are 256x224; the GBA viewport is 240x160. Checks crop sou
 
 - `make -C port menu-check`: host-side file-menu trace for both verified images (`ebbr`/`ebgsb`), including file rows, copy, confirmed erase, and setup paths against traced patch behavior.
 - `make -C port reset-thumb-check`: standalone Thumb reset/save/menu checks (development harness, not a cartridge).
-- `make -C port menu-probe-check` (`tools/port/check_menu_probe.py`):
-  - overlays the linked menu probe over the local opening image in memory (no ROM/save file written);
-  - checks both launcher choices and synthetic SRAM isolation/prefix behavior;
-  - verifies copy/delete/restart behavior and retained-row restart case;
-  - exercises setup choices (speed/sound/window) and naming flow;
+- `make -C port menu-probe-check` (`tools/port/check_menu_probe.py`, test-only `menu-probe.gba` fixture):
+  - opens the test-only probe cartridge in mGBA and injects synthetic SRAM/seed/growth fixtures in memory (no `.sav` or ROM file written); the `--restart` path carries only the SRAM bus snapshot to a fresh process.
+  - checks both launcher choices and synthetic SRAM isolation/prefix behavior.
+  - verifies copy/delete/restart behavior and retained-row restart case.
+  - exercises setup choices (speed/sound/window) and naming flow.
   - **Beginnings:** 29 source crops compared, reports one-step additive-color differences (835 in the current baseline), then preview/B/restart behavior.
   - **Onett:** three pans and captions matched against 24 source crops; then custom six-byte house-caption test (replaces the default name with `AAAAAA`, replays confirmation, compares the house-caption frame to a source capture made through actual inputs).
   - **Bedroom:** 18 scripted crops and 18 D-pad-driven crops. The static 64×64 collision ring feeds one native step per VBlank. BG1 wraps through two screen blocks; BG0 displays a centered actor. Only the westward walk, stop and reversal are visually checked; `menu-check` separately compares map decisions in all eight directions.
+- `make -C port launcher-art-check` (`tools/port/check_launcher_art.py`, standalone `menu-cart` cartridge):
+  - verifies automatic Nintendo/credits/splash cards and selector swap/art in mGBA.
+  - continues button-only through EBGSB title, default naming/setup confirmation, Onett/bedroom/landing/return, and checks unchanged SRAM from review through return (no overlay/injected save).
 
 ### Manual / not automated
 

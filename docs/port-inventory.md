@@ -170,18 +170,39 @@ None (`// SRC:` comments are not present in this file). Script/data addresses ap
 
 Notes: native GBA Mode 0/Mode 4 display specialization. It renders the Beginnings additive BG/scrolling text preview and the specialized three-shot Onett flyover/caption cards; it is not a lifted SNES PPU/script engine and does not simulate world/player movement or execute queued script bytes past the verified intro state.
 
-## `port/gba/eb_menu_probe.c` (GBA file-menu/preview harness)
+## Standalone link and build-time inputs (non-`// SRC:`)
 
-**File:** `port/gba/eb_menu_probe.c`
+- `port/gba/crt0.s`: standalone GBA startup (ROM header space, register/VRAM/OAM clear, IWRAM/EWRAM copy/clear, calls `main`).
+- `port/gba/gba.ld`: standalone ROM link layout (`0x08000000` ROM, IWRAM/EWRAM sections, no donor cartridge image).
+- `tools/port/menu_probe.py`: links `menu-cart` (standalone dev cart) or `menu-probe` (test-only fixture image) with the same native modules; `--cart` embeds patched-build prefixes/markers/seeds, while probe expects injected synthetic fixtures.
+- `tools/port/launcher_art.py`: converts only Mother 1+2 selector graphics/logo slices into `build/native/eb_launcher.h`; imports source data once from `build/inputs/Mother 1+2 (Japan).gba` (CRC32 `0x0a44569c`) and caches verified bytes as `build/native/selector-art.bin` (CRC32 `0x80198ff0`).
+- `tools/port/collection_source.py`: prepares/reuses checksum-verified US patched SNES outputs (`build/01 EBBR.sfc`, `build/02 EBGSB.sfc`) from clean unheadered US EarthBound (`DC9BB451`) + `build/Patches070326.zip`; does not create the final release BPS.
+
+## `port/gba/eb_launcher.c` (standalone launcher/startup)
+
+**File:** `port/gba/eb_launcher.c`
 
 **Exported C functions / entry points**
-- `void __wrap_opening(uint32_t game);` (linker-wrapped opening handoff; development harness entry)
+- `int main(void);` (standalone entry target after `port/gba/crt0.s`)
 
 **`// SRC:` addresses cited**
 
 None (`// SRC:` comments are not present in this file).
 
-Notes: native development harness for the local opening/file-menu cartridge. It draws the Mode 4 menu, routes input through `eb_menu_keys`, calls native save/party/intro APIs, and invokes `eb_intro_video` for previews. The EBGSB dev path also includes specialized bedroom/upstairs door handling (D-pad movement from frame 3925 in the traced path, `B` exit to preview, first upstairs exit lighting change and lit return) but is not a general gameplay loop, ROM interpreter, or full world/NPC/script engine. No real SRAM persistence beyond the checked synthetic/development flows.
+Notes: standalone GBA startup/selector flow. It shows three automatic timed cards (Nintendo mark, credits, EarthBound splash), then a selector where Up/Down swaps and A/Start confirms. It stores/reads two 16-byte `MOTSEL128` preference records at SRAM `0x0e007f00` (outside both 8 KiB game partitions) and loops `select_game -> eb_open_game`. Only selector graphics/presentation are imported from Mother 1+2 art slices via `build/native/eb_launcher.h`; neither the Japanese program/cartridge nor its ROM is linked as a runtime base.
+
+## `port/gba/eb_menu_probe.c` (GBA file-menu/preview harness)
+
+**File:** `port/gba/eb_menu_probe.c`
+
+**Exported C functions / entry points**
+- `void eb_open_game(uint32_t game);` (called by standalone launcher; returns to selector when file menu exits)
+
+**`// SRC:` addresses cited**
+
+None (`// SRC:` comments are not present in this file).
+
+Notes: native development harness for the standalone file-menu cartridge (`menu-cart`) and the test-only probe fixture (`menu-probe`). It shows a direct title screen (A/Start continues), then draws the Mode 4 menu, routes input through `eb_menu_keys`, calls native save/party/intro APIs, and invokes `eb_intro_video` for previews. `B` on the file menu returns to the launcher selector. The EBGSB dev path also includes specialized bedroom/upstairs door handling (D-pad movement from frame 3925 in the traced path, `B` exit to preview, first upstairs exit lighting change and lit return) but is not a general gameplay loop, ROM interpreter, or full world/NPC/script engine. The cart build uses patched-build prefixes/markers/seeds; the probe build uses injected synthetic EWRAM fixtures (`PMBE` token). No real SRAM persistence beyond checked development flows.
 
 ## Post-intro status and remaining unported subsystems
 

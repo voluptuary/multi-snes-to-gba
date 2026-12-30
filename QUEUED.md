@@ -165,7 +165,7 @@ PASS; `git diff --check` PASS.
 
 ## iceman
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Bring current preview documentation in line with the independent
 link. Edit only `docs/collection-intros.md`, `docs/collection-checklist.md`,
@@ -181,7 +181,7 @@ link. Edit only `docs/collection-intros.md`, `docs/collection-checklist.md`,
    and SRAM. Preserve historical evidence, no new pass claims. Check relative
    links, grep for stale current-tense donor instructions, run shared gates.
 
-**Result:** —
+**Result:** Updated only `docs/collection-intros.md`, `docs/collection-checklist.md`, `docs/port-inventory.md`, and this slot (no code/Makefile/ledger/PROGRESS/media/routing edits). Intros now document the standalone flow: three automatic timed cards (no button advance), selector Up/Down swap + A/Start confirm, direct title then A/Start to file menu, and B return path (scene->party preview->review; file menu->selector). Removed the stale menu-probe "overlay over opening image" assumption and clarified `menu-probe.gba` as test-only fixture (synthetic in-memory SRAM/seed fixtures; restart carries only SRAM bus snapshot) vs standalone `menu-cart` cartridge. Mapped standalone CRT/linker/startup (`port/gba/crt0.s`, `port/gba/gba.ld`, `eb_launcher.c`), selector art cache (`selector-art.bin`, CRC32 `0x80198ff0` from Mother 1+2 graphics slices CRC32 `0x0a44569c` import only — not a ROM/runtime base), selector preference records (`MOTSEL128` x2 at SRAM `0x0e007f00`, outside both 8 KiB game partitions), and US source vs cached outputs (`collection_source.py`: clean unheadered US `DC9BB451` + `Patches070326.zip`; may reuse verified local patched outputs when source absent; writes outputs only when explicit source provided). Final BPS still outstanding / no donor-based release patch. Checklist reconciled with historical-evidence-only wording (menu-probe restart row marked prior due to dirty-tree rebase timing blocker noted in PROGRESS), explicit SRAM/timing/audio/hardware gaps, and preserved prior pass evidence. Relative-link check: no broken local links in the three docs. Stale-term grep: remaining `donor`/`overlay` mentions are warning/negative clarifications only (no current-tense donor instructions). Tests (repo root): `make` PASS (ROM-free baseline: contracts + hal-smoke + host link + GBA syntax checks + py_compile); `make -C port contracts` PASS; `git diff --check` PASS. Open gaps: no hardware/power-cycle/timing/audio/flash-cart validation; no new emulator pass claim; dirty standalone rebase `menu-probe-check` Onett timing blocker remains per PROGRESS (not rerun).
 
 ## Archived assignments (completed; do not rerun)
 
