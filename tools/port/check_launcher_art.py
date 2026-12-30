@@ -1,14 +1,16 @@
 """Check launcher art and a standalone new game through the upstairs return."""
-from ctypes import CDLL, c_uint8, c_uint16
+from ctypes import CDLL, c_uint8
 from zlib import crc32
 
 from PIL import Image, ImageChops, ImageStat
 
 from tools.port.launcher_art import BUILD, credits_image, label, question, start_image
 from tools.port.menu_probe import MENU_CART
+from tools.port.fidelity import Fidelity, picture
+from tools.port.onett_art import DOORS
 
 
-def main():
+def main(checks):
     rom = MENU_CART.read_bytes()
     linked = MENU_CART.with_name("menu-cart.bin").read_bytes()
     if (rom[:4] != linked[:4] or rom[192:] != linked[192:].ljust(len(rom)-192, b"\xff")
@@ -25,18 +27,13 @@ def main():
 
     def capture(frames, keys=0):
         advance(frames, keys)
-        pixels = (c_uint16 * 38400)()
-        gba.gba_picture(pixels)
-        image = Image.new("RGB", (240, 160))
-        image.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
-        return image
+        return picture(gba)
 
     mark = capture(60)
     if crc32(mark.tobytes()) != 0x1f6804a0:
         raise ValueError("Nintendo splash missing")
     credits = capture(155)
-    if credits.tobytes() != credits_image().point(lambda c: c & 248).tobytes():
-        raise ValueError("credits differ from supplied image")
+    checks.check("credits", 215, credits, credits_image())
     title = capture(145)
     errors = ImageStat.Stat(ImageChops.difference(title, start_image()))
     if max(errors.mean) > 6 or max(errors.rms) > 14:
@@ -95,15 +92,8 @@ def main():
         gba.gba_block(0x0e000000, len(data), data)
         return bytes(data)
 
-    def compare(screen, reference):
-        with Image.open(MENU_CART.with_name(reference)) as source:
-            expected = source.convert("RGB").point(lambda c: c & 248)
-        diff = ImageChops.difference(screen, expected).getbbox()
-        if diff:
-            raise ValueError(f"standalone cartridge: {reference} mismatch in {diff}")
-
     press(1)
-    compare(capture(20), "giygas-title-0.png")
+    checks.check("giygas-title", 0, capture(20), "giygas-title-0.png")
     press(8)
     advance(40)
     for _ in range(4):  # first empty slot and default settings
@@ -113,15 +103,13 @@ def main():
             press(key)
     before = save_bytes()
     press(1)
-    compare(capture(3880), "onett-ref-3950.png")
-    advance(130, 32)
-    compare(capture(171), "door-ref-300.png")
-    advance(4, 16)
-    compare(capture(140), "door-ref-444.png")
+    checks.check("bedroom", 3950, capture(3880), "onett-ref-3950.png")
+    checks.replay(gba, DOORS, lambda keys, frames: advance(frames, keys))
     if save_bytes() != before:
         raise ValueError("standalone new game changed SRAM after review")
     print("mGBA: standalone EBGSB title, bedroom, landing, return and unchanged SRAM verified")
 
 
 if __name__ == "__main__":
-    main()
+    with Fidelity(MENU_CART) as checks:
+        main(checks)

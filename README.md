@@ -56,13 +56,33 @@ the splash archive and `TEBC_PASSWORD`. Startup advances automatically through
 Nintendo, credits and the red splash. Use Up/Down to swap and A/Start to
 open the selected title directly.
 
-Additional preview checks require the mGBA test library:
+### Automated rebuild and fidelity checks
+
+With the local inputs above, the instrumented SNES9x core, mGBA development
+library and Thumb test dependencies installed, run from the repository root:
 
 ```sh
-make -C port menu-cart menu-probe-check
-make -C port launcher-art-check
+export PATH="$PWD/build/usr/bin:$PATH"  # if using the local ARM toolchain
 make collection-check
 ```
+
+This rebuilds and byte-compares both SNES patches, runs the host and Thumb
+checks, links the standalone cartridge and test fixture, then replays both
+games in mGBA. The two links share one set of source captures. On subsequent
+runs `build/native/scene-assets.json` verifies the patched images, capture
+tools, core and generated files before reusing them. Native code and test
+results are never reused. Use `make collection-check REFRESH=1` to force
+new captures. For a shorter run after a verified rebuild, use
+`make -C port menu-probe-check` or `make -C port launcher-art-check`.
+
+Inspect `build/native/*.fidelity.json` for the cartridge hash, frame numbers,
+pixel differences and pass/fail status. A failed pixel comparison writes
+`*.fidelity.diff.png` showing the reference, GBA output and magnified color
+differences side by side. The probe requires every generated reference PNG
+to be checked. Exact frame numbers matter: it never searches nearby frames
+for a better match. Only the Beginnings additive roll allows a one-step
+channel difference. The reports cover the implemented scenes, not either
+full game. New logic still needs recovery and a verified input path.
 
 These tests use local development inputs and synthetic save fixtures where
 documented. Passing them is not a claim of complete gameplay, physical-cartridge

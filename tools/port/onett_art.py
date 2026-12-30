@@ -1,5 +1,6 @@
 """Pack the three opening Onett map strips, not a recording of the pans."""
 from struct import unpack_from
+from tools.port.fidelity import Route
 
 
 # Frames after the foreground return. Samples cover the static map objects
@@ -10,11 +11,12 @@ SHOTS = (
     (1786, 2358, (1820, 1900, 1980, 2060, 2140, 2220, 2300, 2380, 2460), 2780),
 )
 
-ROOM_SAMPLES = (3034, 3047, 3095, 3695, 3700, 3704, 3723, 3751, 3761,
+ROOM_SAMPLES = (3034, 3045, 3047, 3095, 3695, 3700, 3704, 3723, 3751, 3761,
                 3833, 3893, 3894, 3895, 3902, 3910, 3912, 3915, 3950)
-WALK_SAMPLES = (1, 4, 8, 12, 16, 26, 41, 60, 78, 92)
-RETURN_SAMPLES = (2, 4, 9, 12, 18, 23, 31, 37)
-DOOR_SAMPLES = (110, 154, 238, 264, 275, 300, 366, 444)
+WALK = Route("walk", ((93, "left"), (6, "")), tuple(range(93)))
+RETURN = Route("return", ((38, "right"), (6, "")), tuple(range(38)))
+DOORS = Route("door", ((130, "left"), (171, ""), (4, "right"), (140, "")),
+              (110, 154, 238, 264, 275, 300, 366, 444))
 
 
 def camera(shot, frame):
@@ -119,9 +121,9 @@ def upstairs(emu, path, table, image, state, tile, ink, actors, colors, unique):
     emu.load_state(state)
     night = unpack_from("<128H", emu.wram, 0x300)
     light = []
-    for tick in range(445):
-        emu.step("left" if tick < 130 else "right" if 301 <= tick < 305 else 0)
-        if tick in DOOR_SAMPLES:
+    for tick, buttons, _ in DOORS.steps():
+        emu.step(buttons)
+        if tick in DOORS.samples:
             emu.image().crop((8, 32, 248, 192)).save(path.with_name(f"door-ref-{tick}.png"))
         if tick == 232 or 258 <= tick <= 288:
             light.append(emu.image())
@@ -188,7 +190,7 @@ def bedroom(emu, path, table, image):
         if frame == 3034:
             vram = bytes(emu.vram)
             palette = unpack_from("<128H", emu.wram, 0x200)
-        if frame in ROOM_SAMPLES or frame == 3045:
+        if frame in ROOM_SAMPLES:
             im = emu.image()
             poses[frame] = im
             im.crop((8, 32, 248, 192)).save(path.with_name(f"onett-ref-{frame}.png"))
@@ -276,11 +278,9 @@ def bedroom(emu, path, table, image):
         emu.load_state(state)
         if direction == 1:
             emu.run(32, "left")
-        for tick in range(93 if direction == 6 else 11):
+        for tick in range(11):
             ox, oy = unpack_from("<HH", emu.wram, 0x31)
             emu.step(keys)
-            if direction == 6 and tick in WALK_SAMPLES:
-                emu.image().crop((8, 32, 248, 192)).save(path.with_name(f"walk-ref-{tick}.png"))
             if tick not in (4, 10):
                 continue
             im = emu.image()
@@ -290,12 +290,9 @@ def bedroom(emu, path, table, image):
                 return 0 if c == colors[room(ox-8000+x, oy-984+y)] else pixel(c)
 
             actors.extend(tile(walking, x, y) for y in range(88, 120, 8) for x in (120, 128))
-        if direction == 6:
-            emu.run(6, 0)
-            for tick in range(RETURN_SAMPLES[-1]+1):
-                emu.step("right")
-                if tick in RETURN_SAMPLES:
-                    emu.image().crop((8, 32, 248, 192)).save(path.with_name(f"return-ref-{tick}.png"))
+    emu.load_state(state)
+    WALK.capture(emu, path.parent)
+    RETURN.capture(emu, path.parent)
     upstairs(emu, path, table, image, state, tile, ink, actors, colors, unique)
     if len(unique) > 768 or len(colors) > 256:
         raise ValueError("bedroom tile or palette overflow")

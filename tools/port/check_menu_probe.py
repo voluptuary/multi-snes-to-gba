@@ -1,10 +1,11 @@
 """Run the test-only standalone menu with synthetic in-memory SRAM."""
-from ctypes import CDLL, c_uint8, c_uint16
+from ctypes import CDLL, c_uint8
 import subprocess
 import sys
 
 from tools.port.menu_probe import BUILD, ROOT, PROBE_CART
 from tools.port.menu_art import verified_images, suggestions
+from tools.port.fidelity import Fidelity, picture
 
 ENGINE = 0x08000000
 SAVE = 0x0e000000
@@ -42,7 +43,7 @@ def custom_house_reference():
         emu.close()
 
 
-def run(retained=None):
+def run(checks, retained=None):
     probe = PROBE_CART.read_bytes()
     gba = CDLL(str(ROOT / "build/test.so"))
     if gba.gba_open(bytes(PROBE_CART)):
@@ -54,6 +55,8 @@ def run(retained=None):
         return bytes(buf)
 
     def advance(keys, frames):
+        if frames < 0:
+            raise ValueError("scene checkpoint out of order")
         gba.gba_keys(keys)
         for _ in range(frames):
             gba.gba_frame()
@@ -65,51 +68,39 @@ def run(retained=None):
     def title_screen(game):
         from PIL import Image
 
-        pixels = (c_uint16 * 38400)()
         phases = []
         name = "giygas" if game else "beginnings"
         for i in range(1 if game else 6):
-            ref = Image.open(BUILD / f"{name}-title-{i}.png")
-            phases.append([(r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)
-                           for r, g, b in ref.getdata()])
+            with Image.open(BUILD / f"{name}-title-{i}.png") as ref:
+                phases.append(ref.convert("RGB").point(lambda c: c & 248).tobytes())
         for i in range(len(phases)+1):
-            gba.gba_picture(pixels)
+            screen = picture(gba)
             if not i:
-                start = phases.index(list(pixels))
-                if any(pixels[y*240+x] != pixels[0] for y in range(160)
+                if screen.tobytes() not in phases:
+                    raise ValueError(f"{name} title does not match any source phase")
+                start = phases.index(screen.tobytes())
+                if any(screen.getpixel((x, y)) != screen.getpixel((0, 0)) for y in range(160)
                        for x in (0, 1, 2, 3, 236, 237, 238, 239)):
                     raise ValueError(f"{name} title glow touches screen edge")
-                preview = Image.new("RGB", (240, 160))
-                preview.putdata([(p >> 10 << 3, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
-                preview.save(BUILD / f"{name}-title-preview.png")
-            if list(pixels) != phases[(start+i)%len(phases)]:
+                screen.save(BUILD / f"{name}-title-preview.png")
+            phase = (start+i)%len(phases)
+            if checks is not None:
+                checks.check(f"{name}-title", i*10, screen, f"{name}-title-{phase}.png")
+            elif screen.tobytes() != phases[phase]:
                 raise ValueError(f"{name} title phase mismatch")
             advance(0, 10)
         print(f"{name}: title margins and {len(phases)} phase(s) verified")
 
     def upstairs():
         from PIL import Image
-        from tools.port.onett_art import DOOR_SAMPLES
+        from tools.port.onett_art import DOORS
 
         # The custom-name run is still on the house caption. Wait for
         # control, then drive the actual D-pad through both doorways.
         advance(0, 1250)
-        pixels = (c_uint16 * 38400)()
         preview = Image.new("RGB", (720, 160))
-        for tick in range(DOOR_SAMPLES[-1]+1):
-            advance(32 if tick < 130 else 16 if 301 <= tick < 305 else 0, 1)
-            if tick not in DOOR_SAMPLES:
-                continue
-            gba.gba_picture(pixels)
-            ref = Image.open(BUILD / f"door-ref-{tick}.png")
-            for pos, (p, (r, g, b)) in enumerate(zip(pixels, ref.getdata())):
-                if p != ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)):
-                    raise ValueError(f"upstairs tick {tick}: mismatch at {pos%240},{pos//240}")
-            shots = (238, 300, 444)
-            if tick in shots:
-                screen = Image.new("RGB", (240, 160))
-                screen.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
-                preview.paste(screen, (240*shots.index(tick), 0))
+        for i, screen in enumerate(checks.replay(gba, DOORS, advance, (238, 300, 444))):
+            preview.paste(screen, (240*i, 0))
         preview.save(BUILD / "upstairs-preview.png")
         print("Upstairs: bedroom exit, lights and return matched eight source crops")
 
@@ -127,27 +118,16 @@ def run(retained=None):
         timing = list(map(int, (BUILD / "intro-timing.txt").read_text().split()))
         if len(timing) != 31 or timing[-1]-timing[0] != 3881:
             raise ValueError("unexpected source intro duration")
-        pixels = (c_uint16 * 38400)()
         elapsed = different = 0
         preview = Image.new("RGB", (720, 160))
         for line in range(1, 30):
             target = timing[line]-timing[0]+1
             advance(0, target-elapsed)
             elapsed = target
-            gba.gba_picture(pixels)
-            ref = Image.open(BUILD / f"intro-ref-{line}.png")
-            for pos, (p, rgb) in enumerate(zip(pixels, ref.getdata())):
-                actual = (p >> 10, (p >> 5) & 31, p & 31)
-                expected = tuple(v >> 3 for v in rgb)
-                if actual != expected:
-                    # Hardware additive blending rounds after quantization.
-                    if max(abs(a-b) for a, b in zip(actual, expected)) > 1:
-                        raise ValueError(f"intro line {line} at {pos%240},{pos//240}: "
-                                         f"{actual} != {expected}")
-                    different += 1
+            screen = picture(gba)
+            # Only this screen uses hardware additive blending after quantization.
+            different += checks.check("ebbr-roll", target, screen, f"intro-ref-{line}.png", 1)
             if line in (2, 5, 14):
-                screen = Image.new("RGB", (240, 160))
-                screen.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
                 preview.paste(screen, ((2, 5, 14).index(line)*240, 0))
         preview.save(BUILD / "intro-preview.png")
         advance(0, timing[-1]-timing[0]+24-elapsed)
@@ -155,7 +135,7 @@ def run(retained=None):
 
     def onett():
         from PIL import Image
-        from tools.port.onett_art import SHOTS, ROOM_SAMPLES, WALK_SAMPLES, RETURN_SAMPLES
+        from tools.port.onett_art import SHOTS, ROOM_SAMPLES, WALK, RETURN
 
         for i in range(12):
             advance(int(i < 3), 1)
@@ -164,7 +144,6 @@ def run(retained=None):
         else:
             raise ValueError("Onett camera did not start")
         preview = Image.new("RGB", (720, 320))
-        pixels = (c_uint16 * 38400)()
         # The first visible Mode 0 frame is the first camera sample.
         frame = SHOTS[0][0]
         palette = (BUILD / "onett-palette-ref.bin").read_bytes()
@@ -191,38 +170,23 @@ def run(retained=None):
                     if read(0x05000000, 512) != palette[512*level:512*(level+1)]:
                         raise ValueError(f"Onett palette mismatch at level {level}")
                     continue
-                gba.gba_picture(pixels)
-                ref = Image.open(BUILD / f"onett-ref-{target}.png")
-                for pos, (p, (r, g, b)) in enumerate(zip(pixels, ref.getdata())):
-                    if p != ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)):
-                        raise ValueError(f"Onett frame {target}: mismatch at {pos%240},{pos//240}")
+                screen = picture(gba)
+                checks.check("bedroom" if target in room else "onett", target, screen,
+                             f"onett-ref-{target}.png")
                 if target in (samples[-2], caption):
-                    screen = Image.new("RGB", (240, 160))
-                    screen.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
                     preview.paste(screen, (shot*240, 160 if target == caption else 0))
         preview.save(BUILD / "onett-preview.png")
         # Branch from idle, cross the wrapped west screen block, stop,
         # and reverse. No injected coordinates or forced camera movement.
         walk = Image.new("RGB", (720, 160))
-        for key, route, targets in ((32, "walk", WALK_SAMPLES), (16, "return", RETURN_SAMPLES)):
-            elapsed = -1
-            for target in targets:
-                advance(key, target-elapsed)
-                elapsed = target
-                gba.gba_picture(pixels)
-                ref = Image.open(BUILD / f"{route}-ref-{target}.png")
-                for pos, (p, (r, g, b)) in enumerate(zip(pixels, ref.getdata())):
-                    if p != ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)):
-                        raise ValueError(f"{route} tick {target}: mismatch at {pos%240},{pos//240}")
-                if (route, target) in (("walk", 8), ("walk", 92), ("return", 37)):
-                    screen = Image.new("RGB", (240, 160))
-                    screen.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
-                    walk.paste(screen, (480 if key == 16 else 240 if target == 92 else 0, 0))
-            advance(0, 6)
+        shots = checks.replay(gba, WALK, advance, (8, 92))
+        shots += checks.replay(gba, RETURN, advance, (37,))
+        for i, screen in enumerate(shots):
+            walk.paste(screen, (240*i, 0))
         walk.save(BUILD / "bedroom-preview.png")
         press(2)
         advance(0, 12)
-        print("Bedroom: D-pad west, stop and reverse matched 18 source crops")
+        print(f"Bedroom: D-pad west and reverse matched {len(WALK.samples)+len(RETURN.samples)} crops")
         print(f"Bedroom: {len(ROOM_SAMPLES)} sleep, impact and dismount crops matched")
         print("Onett: 16 palette levels and 24 pan/caption crops matched")
 
@@ -430,12 +394,7 @@ def run(retained=None):
             label(49, 12, names[0])
             press(1)
             advance(0, 2625)
-            pixels = (c_uint16 * 38400)()
-            gba.gba_picture(pixels)
-            ref = custom_house_reference()
-            for pos, (p, (r, g, b)) in enumerate(zip(pixels, ref.getdata())):
-                if p != ((r >> 3) << 10 | (g >> 3) << 5 | (b >> 3)):
-                    raise ValueError(f"custom house caption mismatch at {pos%240},{pos//240}")
+            checks.check("custom-house", 2780, picture(gba), custom_house_reference())
             upstairs()
             press(2)
             label(24, 36, names[0])
@@ -463,6 +422,7 @@ def run(retained=None):
         press(2)
         print(f"choice {game}: opening, copy, delete, new and occupied setup, exit passed")
     if retained is None:
+        checks.verify_coverage()
         # Fresh process: carry over only the cartridge bus snapshot. No
         # machine state, EWRAM or on-disk save can supply menu contents.
         subprocess.run([sys.executable, "-m", "tools.port.check_menu_probe", "--restart"],
@@ -470,4 +430,8 @@ def run(retained=None):
 
 
 if __name__ == "__main__":
-    run(sys.stdin.buffer.read() if sys.argv[1:] == ["--restart"] else None)
+    if sys.argv[1:] == ["--restart"]:
+        run(None, sys.stdin.buffer.read())
+    else:
+        with Fidelity(PROBE_CART) as checks:
+            run(checks)

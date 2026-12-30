@@ -1185,3 +1185,23 @@ No new 65816 lift. Cartridge wait states and power cycles still need hardware.
 Queue consolidated: `15faba1` added 9 queue calls, 192 D-pad, 76 step and
 39 guard cases; `f1fa23f` added 15 source/cache checks (all passed locally,
 along with three HiROM tests); `7989098` updated preview docs and inventory.
+
+### One-command native recompile and scene fidelity gate
+
+`make collection-check REFRESH=1` passed using both cached US patch outputs:
+byte-exact SNES reassembly, baseline, 23 unit tests, host comparisons
+(including 696 map decisions), Thumb and both mGBA links. Source captures
+are generated once in a staging directory; SHA-256s cover input images,
+capture modules, SNES core and 223 outputs. The links share resources but
+not executable code or synthetic save fixtures. Both always recompile.
+
+`tools/port/fidelity.py` pairs relative SNES/GBA button sequences with fixed
+sample ticks, emits per-link JSON reports and writes reference/actual/delta
+diagnostics on mismatch. The fixture ran 221 comparisons covering all 218
+generated PNGs (including all 93 west and 38 return frames, 19 scripted
+bedroom samples, titles and 29 roll crops), plus live name substitution
+within that comparison count. Only the roll needed its existing additive
+tolerance (835 one-step pixels). The standalone link ran 11 comparisons,
+including all eight upstairs checks without injected state. Both synthetic
+restart checks passed. This automates verified conversions and test routes,
+not general 65816 translation, missing scenes or hardware testing.

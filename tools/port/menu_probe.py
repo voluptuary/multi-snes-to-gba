@@ -1,6 +1,10 @@
 """Link a standalone cartridge from the two verified US EarthBound builds."""
 import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
 from subprocess import check_output, run
+from tempfile import TemporaryDirectory
 
 from tools.port.contracts import ROOT
 
@@ -54,11 +58,52 @@ def package(elf, engine, logo, output):
     print(output, len(rom), "bytes")
 
 
-def link(cart=False):
-    from tools.port.launcher_art import launcher_header
+def scene_assets(refresh=False):
+    """Cache only host-derived resources, never the native code or test result."""
+    from PIL import __version__ as pillow
+    from tools.emu.frontend import DEFAULT_CORE
     from tools.port.menu_art import menu_header
-    logo = launcher_header()
-    menu_header(BUILD / "eb_menu_art.h")
+    from tools.port.reset_contracts import verified_images
+
+    def digest(path):
+        return sha256(path.read_bytes()).hexdigest()
+
+    # Always check the patched images against Asar, even on a cache hit.
+    inputs = {game: sha256(image).hexdigest() for game, image in verified_images()}
+    inputs.update(pillow=pillow, core=digest(Path(DEFAULT_CORE)))
+    for module in ("emu/frontend", "port/menu_art", "port/intro_art",
+                   "port/onett_art", "port/fidelity"):
+        inputs[module] = digest(ROOT / f"tools/{module}.py")
+    manifest = BUILD / "scene-assets.json"
+    if not refresh and manifest.exists():
+        try:
+            cached = json.loads(manifest.read_text())
+            outputs = cached["outputs"]
+            if (cached["inputs"] == inputs and
+                    {"eb_menu_art.h", "eb_intro_art.h", "eb_onett.h"} <= outputs.keys()
+                    and all(Path(name).name == name and digest(BUILD / name) == expected
+                            for name, expected in outputs.items())):
+                print(f"Reusing {len(outputs)} verified scene resources")
+                return
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass  # Missing or damaged local cache: regenerate from both patches.
+
+    # Never publish a partially captured set as valid. No stale PNGs from
+    # previous runs may be counted as outputs of the current converters.
+    with TemporaryDirectory(dir=BUILD) as tmp:
+        folder = Path(tmp)
+        menu_header(folder / "eb_menu_art.h")
+        outputs = {p.name: digest(p) for p in sorted(folder.iterdir())}
+        manifest.unlink(missing_ok=True)
+        for name in outputs:
+            (folder / name).replace(BUILD / name)
+        stamp = folder / manifest.name
+        stamp.write_text(json.dumps(dict(inputs=inputs, outputs=outputs), indent=2)+"\n")
+        stamp.replace(manifest)
+        print(f"Captured {len(outputs)} scene resources from both verified rebuilds")
+
+
+def link(cart, logo):
     name = "menu-cart" if cart else "menu-probe"
     elf, binary = BUILD / (name+".elf"), BUILD / (name+".bin")
     if cart:
@@ -76,6 +121,15 @@ def link(cart=False):
 
 
 if __name__ == "__main__":
+    from tools.port.launcher_art import launcher_header
+
     parser = argparse.ArgumentParser()
-    parser.add_argument("--cart", action="store_true")
-    link(parser.parse_args().cart)
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--cart", action="store_true")
+    target.add_argument("--both", action="store_true")
+    parser.add_argument("--refresh", action="store_true")
+    args = parser.parse_args()
+    logo = launcher_header()
+    scene_assets(args.refresh)
+    for cart in ((True, False) if args.both else (args.cart,)):
+        link(cart, logo)
