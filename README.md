@@ -75,7 +75,7 @@ library and Thumb test dependencies installed, run from the repository root:
 ```sh
 export PATH="$PWD/build/usr/bin:$PATH"  # if using the local ARM toolchain
 make collection-check
-make collection-hardware-test  # includes collection-check; stages hardware-test/TEBC-HT1.gba
+make collection-hardware-test  # includes collection-check; HT1-16M.gba (SuperCard) + compact TEBC-HT1.gba
 ```
 
 This rebuilds and byte-compares both SNES patches, runs the host and Thumb

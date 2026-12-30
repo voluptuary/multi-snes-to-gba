@@ -54,8 +54,8 @@ def picture(gba):
 
 class Fidelity:
     """One local report per link. Comparisons never search adjacent frames."""
-    def __init__(self, rom, sources):
-        self.folder = rom.parent
+    def __init__(self, rom, sources, *, resources=None):
+        self.folder = resources if resources is not None else rom.parent
         self.path = rom.with_suffix(".fidelity.json")
         self.results = []
         self.report = dict(cartridge=rom.name, sha256=sha256(rom.read_bytes()).hexdigest(),

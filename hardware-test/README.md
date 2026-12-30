@@ -1,8 +1,15 @@
 # TEBC-HT1 — local GBA hardware test
 
-Copy **`TEBC-HT1.gba`** to your GBA flashcart. This is the standalone
-development cartridge, not a patch or the test fixture. No other game
-files are needed on the cart. The build is silent.
+**SuperCard: use `HT1-16M.gba`** (16 MiB). The compact HT1 build failed
+with SuperCard auto-patching enabled. The larger file leaves 16,292,872
+bytes of trailing `FF` space for the patcher instead of 39,944. Keep
+that padding intact: disable ROM trimming. For a baseline boot, turn
+off automatic patching if your firmware allows it, then test again with
+your usual settings. The extra space is not a guarantee of compatibility.
+
+`TEBC-HT1.gba` (512 KiB) is the compact alternative for unpatched
+loading. Both files contain the same standalone program and header.
+Only one is needed. The build is silent.
 
 Use a new save file and back up any existing saves first. If the cart
 requires a manual save setting, choose **SRAM, 32 KiB (256 Kbit)**.
@@ -41,7 +48,9 @@ Hardware boot, frame pacing and persistence still require physical testing.
 
 From the repository root, with the [development inputs](../README.md)
 and ARM tools available, run `make collection-hardware-test`. It runs
-`collection-check`, verifies the boot header, replays the staged image
-in mGBA and writes the local ROM and checksum here. To check a copy, run
-`sha256sum -c TEBC-HT1.sha256` in the directory containing both files.
-The ROM, checksum and any saves are intentionally excluded from Git.
+`collection-check`, verifies the boot header, replays both images
+independently in mGBA and writes the ROMs and checksums here. Check
+the unmodified SuperCard input with `sha256sum -c HT1-16M.sha256` or
+the compact input with `sha256sum -c TEBC-HT1.sha256` in this folder.
+These checksums do not apply after a loader changes the file.
+ROMs, checksums and saves are intentionally excluded from Git.

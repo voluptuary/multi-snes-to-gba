@@ -1407,3 +1407,21 @@ Checked the ARM entry, logo, header checksum, aligned SRAM marker and
 SHA-256 `e88429c43ff02982a792d16d8d5dbb214c3b7d9117a14c27fd2df8f00b97d51a`.
 The cartridge and checksum are ignored. No physical hardware test yet.
 Use fresh 32 KiB SRAM; no gameplay saves, audio or release artifact.
+
+### HT1 SuperCard padding
+
+The hardware tester traced the compact build's boot failure to SuperCard
+auto-patching and insufficient trailing space. The 484,344-byte standalone
+link had only 39,944 bytes free in the 512 KiB file. The hardware target
+now also stages `hardware-test/HT1-16M.gba` (CRC32 `08E77633`), identical
+through byte 524,288 with only erased `FF` bytes appended. This leaves
+16,292,872 bytes after the link without restoring the older donor program
+or changing the BPS target. Disable trimming when testing on SuperCard.
+
+`make`, 18 fidelity unit tests and `python3 -m tools.port.hardware_test`
+passed. Verified the logo independently of the extraction cache, both
+file checksums and the padding. Separate mGBA reports keyed to the actual
+staged SHA-256 hashes matched on all 1,094 comparisons. VisualBoyAdvance
+1.8.0 also reached the selector and Beginnings title on both files.
+These runs did not apply SuperCard patches; padded hardware boot remains
+unverified.
