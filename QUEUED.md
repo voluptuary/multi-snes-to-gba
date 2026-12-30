@@ -30,6 +30,31 @@ No hardware runs or ledger edits from these queue items.
 
 ## deepseek
 
+**Status:** PENDING
+
+**Goal:** Exercise the new compiled field interface through the existing
+Unicorn caller. Edit only `tools/port/check_reset_thumb.py` and this slot.
+Read `port/eb_intro.[ch]`, `tools/port/compile_field.py` and `check_field.py`.
+Native ABI tests only. The source lookup is $C0:7477 M16/X16 DBR=$7E
+PBR=$C0, returning M8. No new source claims or ledger edits.
+
+1. Construct a synthetic compact map with 1,281 halfword offsets followed
+   by two-halfword records. Keep it separate from a guarded position and
+   a full 4,096-byte ring within the existing 8 KiB scratch RAM. Verify
+   first-match ordering on duplicate coordinates, end-of-sector misses,
+   first and last sectors, null map and out-of-world x=1024 or y=1280.
+2. Use the same west and east contact origins as the current door checks.
+   With `eb_walk_field`, assert a type-2 match returns 0x20000 | argument
+   with no movement. Changing just the kind to 1 or shifting the entry
+   to a different sector with the same ring cell must suppress dispatch.
+   Check clear-floor movement, blocked first probe and null/invalid input
+   guards. Verify map, ring, canaries and SRAM writes after each case.
+3. Run `make -C port reset-thumb-check` and shared gates. Report case counts.
+
+**Result:** Pending.
+
+### Previous deepseek assignment — Thumb walk guards
+
 **Status:** DONE
 
 **Goal:** Small follow-up when quota permits. Extend the existing Thumb
@@ -87,6 +112,29 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 **Result:** Added compiled-Thumb verification in `tools/port/check_reset_thumb.py` only (plus this slot): `eb_intro_set_flag` `$C2:165E` over all 472 IDs (computed from `Intro.flags.offset`/`.size`; independent one-based byte/bit masks): 472×4 valid calls with `$0100`/1/0/0 writing full patterned `Intro`+16-byte guards, plus ID 17 clear-to-zero; 10 rejection calls covering null, 0, 473 and `$FFFF` with 0/nonzero values returned 0 with entire structure/guards unchanged and no SRAM writes. EBBR post-scroll barrier rejects y=32, y=959, y=960+scroll=1, wrong foreground and wrong script bank with no mutation; y=960/scroll=0/`$F3FEBE`/kind-8 `$F3FFA6` succeeds with independent expected `Intro` (read=1, current=8, pending=0, resume=`$F3FFA6`, phase=5), and repeated load rejects unchanged. Lamp checks compare `eb_lamp_start` and all 177 successful `eb_lamp_step` calls byte-for-byte against host C using EBBR `lamp_event` vectors/slopes in guarded non-overlapping RAM and hero (7980,3416); final position independently equals (`0x1f39edf6`,`0x0d526e00`), two stationary calls return 0, and hero/table copies/SRAM/guards are unchanged. Existing dequeue/reset/scene/walk/file-action tests preserved. PASS: `make -C port reset-thumb-check menu-check` (new Thumb lines plus menu-check ebbr 768 / ebgsb 696 map decisions and lamp/swirl evidence), `make`, `make -C port contracts`, `git diff --check`. Limitation: synthetic Unicorn-hosted Thumb only, no hardware; EBBR barrier is only verified `$C0:75DD` M16/X16 DBR=$7E PBR=$C0 cold queue projection, not the `$F3:FFA6` flag program; no source/contract/ledger changes.
 
 ## flint
+
+**Status:** PENDING
+
+**Goal:** Guard the automatic map converter with ROM-free tests. Edit
+only new `tools/port/test_field_maps.py` and this slot. Read
+`tools/port/compile_field.py`, `native_leaf.py` and `port/eb_intro.c`.
+Use `unittest`, synthetic bytearrays and `struct.pack_into` only.
+
+1. Point all 1,280 sectors at an empty bank-zero high mirror in a synthetic
+   4 MiB input. Put distinct records in sectors 0, 31, 32 and 1279 via
+   full HiROM pointers. Include a duplicate cell and a shared list. Check
+   the full ordered decoded records and the emitted halfword offsets, keys,
+   kinds and arguments against independently constructed expected values.
+2. Assert `UnsupportedLeaf` for a truncated image, invalid bank mapping,
+   split count, bank-crossing record list, local x/y=32, kind=8, wrong
+   sector count and overflow of the packed 16-bit index. Include the exact
+   last legal bank-end boundary. No real inputs or generated artifacts.
+3. Run `python3 -m unittest -v tools.port.test_field_maps` and shared gates.
+   Record results here. Astra will integrate this module into the build.
+
+**Result:** Pending.
+
+### Previous flint assignment — hardware staging
 
 **Status:** DONE
 
@@ -191,6 +239,26 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 **Result:** Factored cached scene manifest validation into `canonical_scene_output`/`valid_scene_outputs` in `tools/port/menu_probe.py`; `scene_assets` still preserves input digests and verifies every output sha256. It now requires `eb_menu_art.h`, `eb_intro_art.h`, `eb_onett.h`, `ebbr/intro-timing.txt`, `ebgsb/onett-palette-ref.bin`, `ebbr/beginnings-title-0.png`, `ebgsb/giygas-title-0.png`, and at least one non-title PNG directly under each game; rejects absolute/`..`/`.`/backslash/non-canonical/extra-directory/root-PNG names and malformed manifest/output types; invalid cache falls through to recapture. Synthetic temp-dir tests (no real cache writes) cover valid reuse, missing required files/headers, per-game missing non-title PNGs, altered byte, missing listed file, 10 malformed path shapes and 9 malformed type/manifest cases; existing mock generator updated for the required structure. `tools/port/test_fidelity.py`: route diagonal `right+left` -> `up+right` with GBA mask 80 and explicit chronological `Fidelity.replay` advance calls; `Playback.advance` mock-call chronology asserted; swirl fixture (23 mode-1/4 tables at `0x20a040` pointers, 224 rows; empty first/full last, clipped/one-pixel/overlapping spans, repeated vs per-line controls incl count 128 and varying per-line rows, cleared-bit transition) reconstructs all 240×160 bits per frame from emitted changes and rejects short/overlong/invalid-mode tables. `tools/port/test_collection_source.py`: 3 new `CleanSourceTests` verify cached outputs present still require input when default absent (raises at required=True, `None` only required=False), explicit missing path raises both modes, and invalid default size/CRC raises both modes. PASS: `python3 -m unittest -v tools.port.test_fidelity tools.port.test_collection_source` (36 tests, 0 skips, 1.372s); `make collection-check` (capture/reuse: `menu_probe --both` reported `Reusing 1267 verified scene resources`, no recapture; EBBR launcher: `beginnings: title margins and 6 phase(s) verified`, 29 source crops/835 one-step differences, 39 transition/254 bedroom, 251 door/lamp, 151 swirl/349 battle frames, 1079 captured images checked, standalone EBBR verified; EBGSB launcher: `giygas: title margins and 1 phase(s) verified`, 131 bedroom/19 sleep-impact-dismount/16 palette+24 pan-caption crops, 183 captured images checked, standalone EBGSB verified; file-menu 1094 comparisons passed, menu-probe 1265 passed, fresh-process both-choice checks passed); `make`, `make -C port contracts`, `git diff --check` PASS. Limitation: synthetic unit coverage only, no hardware claims; no production changes to `collection_source.py`, delta workflow or `beginnings_art.py`; inherited `menu_probe.py`/`QUEUED.md` hunks preserved and left unstaged.
 
 ## iceman
+
+**Status:** PENDING
+
+**Goal:** Document how to diagnose a failed automatic comparison. Edit
+only `docs/port-inventory.md`, `docs/collection-checklist.md` and this slot.
+Read current `AGENTS.md`, `README.md`, `Makefile`, `tools/port/{recompile,native_leaf,compile_field,routine_probe,check_field,fidelity}.py`.
+
+1. Map the compiler, field bindings, SNES9x host harness, Thumb probes,
+   linked-cartridge checks and frame replays to their commands and local
+   reports. Separate automatically discovered test-only routines from
+   linked gameplay, and map-object lookup from destination/script execution.
+2. Give a short failure checklist covering hashes, title, routine or first
+   divergent tick, equivalent inputs, crop/timing exceptions and rerun.
+   Never suggest loosening tolerances or using GBA output as a reference.
+   Record only demonstrated coverage from PROGRESS. No new measurements,
+   release claims, generated files, code or ledger edits. Run shared gates.
+
+**Result:** Pending.
+
+### Previous iceman assignment — SuperCard test matrix
 
 **Status:** DONE
 
