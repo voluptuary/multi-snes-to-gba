@@ -33,11 +33,19 @@ It validates native port contracts, compiles the host HAL smoke test, checks
 selected GBA-conditional sources, and compiles the generator. It does **not**
 build a cartridge or verify gameplay.
 
-The standalone collection build uses `build/inputs/EarthBound (USA).sfc`
-(unheadered, 3,145,728 bytes, CRC32 `DC9BB451`) and
-`build/Patches070326.zip`. Override these with `EARTHBOUND` and `TEBC_PATCHES`.
-Without an explicit source or the default file, development builds can reuse
-both checksum-verified local patched SNES images. The local `collection/`
+The verified collection input is a clean, unheadered North American
+`EarthBound (USA).sfc` (3,145,728 bytes, CRC32 `DC9BB451`) plus the two
+EBBR/EBGSB BPS patches from `build/Patches070326.zip`. Local defaults are
+`build/inputs/EarthBound (USA).sfc` and `build/Patches070326.zip`; override
+them with `EARTHBOUND=/path/to/EarthBound (USA).sfc` and
+`TEBC_PATCHES=/path/to/Patches070326.zip`. That input produces two
+checksum-verified patched SNES images and two byte-exact Asar rebuilds
+(`build/01 EBBR.sfc`, CRC32 `51BC901B`; `build/02 EBGSB.sfc`, CRC32
+`F096A9AD`). Without an explicit source or the default file, development
+builds may reuse those previously prepared local patched outputs when their
+checksums match; with an explicit source they rebuild/write the patched
+outputs. The still-unreleased final release is a separate single BPS against
+the clean US source (not generated from this dev flow). The local `collection/`
 helpers, Asar, Pillow, ARM toolchain and preview inputs are still required.
 Relevant checks include:
 
@@ -45,6 +53,7 @@ Relevant checks include:
 make
 make -C port contracts
 make -C port menu-check reset-thumb-check
+make collection-patch-check   # requires actual clean US source; dev-only
 ```
 
 `make collection-rom` rebuilds both SNES images and links a new GBA cartridge
