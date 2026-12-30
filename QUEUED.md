@@ -7,8 +7,8 @@ output paths. Do not start another worker yourself.
 
 ## Shared instructions
 
-* Follow `AGENTS.md`'s queue workflow. Read the latest two intro milestones
-  in `PROGRESS.md` (commits `95293a1` and `662d6c8`), `README.md`, `Makefile`
+* Follow `AGENTS.md`'s queue workflow. Read the latest standalone link and
+  fidelity milestones in `PROGRESS.md`, `README.md`, `Makefile`
   and `port/Makefile`. Run from the repo root, before edits:
   ```sh
   export PATH="$PWD/build/usr/bin:$PATH"
@@ -73,6 +73,90 @@ follow-up are summarized in `PROGRESS.md`. No hardware runs or ledger edits.
 
 ## deepseek
 
+**Status:** PENDING
+
+**Goal:** Extract the guarded dequeue operation needed by later verified
+events. Read `port/eb_intro.[ch]`, `tools/port/check_file_menu.py`
+(`trace_foreground`), `docs/flag-ledger.tsv` and the `eb_intro_loaded`
+tests in `tools/port/hal_smoke.c`. Edit only `port/eb_intro.[ch]`,
+`tools/port/hal_smoke.c` and this slot.
+
+1. Extract `uint32_t eb_queue_take(eb_event_queue_t *queue, uint16_t kind,
+   uint32_t script)` from **the existing EBGSB cold path only**. `$C0:75DD`,
+   M=16 X=16 DBR=$7E PBR=$C0. Keep `// SRC:` at the lifted work. Native
+   guards: reject null, read >= 4, read == write, kind mismatch or script
+   mismatch with no writes. On success set pending=0, current=kinds[read],
+   read=(read+1)&3 and return 1. Do not clear slots, test pending, advance
+   write or presume every map event follows this path. Preserve source flag
+   commentary; helper success is a native status, not a new register claim.
+2. In `eb_intro_loaded` preserve phase/flag-18 checks, invoke the helper
+   with kind 8/script 0xc5e70b, then keep the original flag updates and
+   continuation from the consumed slot. No struct, enum or ledger change.
+3. Add ROM-free tests for all four read positions including wrap, full
+   script bank mismatch, kind mismatch, empty, invalid read and null.
+   Verify every unaffected field and all rejected queues byte-for-byte.
+   Run `make`, `make -C port menu-check reset-thumb-check menu-probe-check`
+   and shared gates. Report coverage and unchanged limits.
+
+**Result:** —
+
+## flint
+
+**Status:** PENDING
+
+**Goal:** Add the missing standalone **Beginnings** button-only path.
+Edit only `tools/port/check_launcher_art.py` and this slot. Read
+`tools/port/{fidelity,check_menu_probe,check_launcher_art}.py`,
+`port/gba/eb_{launcher,menu_probe}.c`, `port/eb_file_menu.c`.
+Host tests only, no CPU contracts or runtime edits.
+
+1. Keep the existing EBGSB standalone test and report intact. Exercise
+   Beginnings on the same standalone image via normal controls **before**
+   swapping to EBGSB. Avoid another `gba_open` in the same process.
+   Start on cartridge 0, confirm, verify the animated title against its
+   six phase references, enter the first empty slot and default setup.
+   Use Up/A/Start for the five Don't Care fields (0,1,2,3,5).
+2. Reuse `Fidelity.check` and `picture`, synchronize exactly as `intro()`
+   in `check_menu_probe.py` to Mode 0 DISPCNT=0x700. Check all 29 lines
+   at the same timing offsets, only that roll allows one channel step.
+   Assert whole SRAM unchanged between review and preview. Navigate B back
+   through review and naming (see probe cancellation) to file menu, B to
+   selector, release keys, then run the original 18-frame swap and EBGSB.
+   No injected state, ROM patching, save edits or relaxed comparisons.
+3. Run `make -C port launcher-art-check`, `make collection-check` and
+   shared gates. Report both routes and JSON counts. Keep runtime and
+   synthetic probe untouched. If the return route differs, record evidence
+   rather than changing gameplay.
+
+**Result:** —
+
+## iceman
+
+**Status:** PENDING
+
+**Goal:** Document the new shared video HAL and authoring a scene test.
+Edit only `docs/port-inventory.md`, `docs/collection-intros.md` and this
+slot. Read `port/gba/eb_video.h`, the three `port/gba/eb_*.c` callers,
+`tools/port/{menu_probe,fidelity,check_menu_probe,onett_art}.py` and
+`tools/port/test_fidelity.py`.
+
+1. Update inventory for immediate DMA3 widths, RAM-backed fill, zero
+   guards, VBlank and shared scratch. Document the IWRAM glyph loop
+   and exact Onett display transition gates; distinguish host vs hardware.
+2. Add a concise example of tracing a route from the same state, relative
+   ticks and segment inputs, replay and JSON diagnostics. Explain manifest
+   dependencies and how to force fresh capture. Note that new scenes still
+   need verified source behavior and native code. Reconcile stale numbers
+   in the two assigned files only; don't presume other pending changes.
+3. Check relative links and CLI names; run `python3 -m unittest
+   tools.port.test_fidelity` and shared gates. No new acceptance claims.
+
+**Result:** —
+
+## Archived standalone rebase assignments (consolidated)
+
+### Completed deepseek (`15faba1`)
+
 **Status:** DONE
 
 **Goal:** Make the event queue and walking API safe to extend with ROM-free
@@ -121,7 +205,7 @@ implementation, ledger, Makefile or media changes.
   position whose vertical retry does not clear flags; other collision geometry
   remains covered by `menu-check`/Thumb.
 
-## flint
+### Completed flint (`f1fa23f`)
 
 **Status:** DONE
 
@@ -163,7 +247,7 @@ tools.port.test_collection_source` PASS (15 tests, 0 skips); `make -C
 port launcher-art-check` PASS; `make` PASS; `make -C port contracts`
 PASS; `git diff --check` PASS.
 
-## iceman
+### Completed iceman (`7989098`)
 
 **Status:** DONE
 
