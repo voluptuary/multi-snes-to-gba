@@ -1234,3 +1234,21 @@ EBGSB 183/183 (title, Onett, bedroom, walk, return and doors), plus live
 EBGSB name substitution. Standalone: four launcher comparisons and ten
 EBGSB comparisons, **zero** EBBR comparisons; its independent button-only
 path is queued. Counts cover registered scenes only, not game completion.
+
+### Standalone two-title playback and worker consolidation
+
+`fad8cf3` extracted the guarded EBGSB cold dequeue at `$C0:75DD` with
+full-queue host guard and wrap tests. `d6d9a58` documented the shared
+video HAL and route tools (the actual scripted room count is **19**).
+Flint's incomplete standalone EBBR test used the probe's `(keys, frames)`
+order with a `(frames, keys)` helper, advancing zero frames for a ten-frame
+wait. It also confirmed review twice and never navigated back to the
+selector. Astra completed the inherited work using one `Playback` API,
+one title/roll clock and a button-only return via all five EBBR fields.
+
+`make`, `make collection-check` and diff checks passed. The same standalone
+boot now verifies six globe phases and the loop, 29 roll references
+(835 one-step pixels), unchanged review SRAM, selector return, original
+18-frame swap, EBGSB setup without touching EBBR's partition, bedroom,
+landing and return. 50 standalone comparisons; probe 221, all 35 EBBR and
+183 EBGSB images and both restart checks passed. No new CPU contracts.

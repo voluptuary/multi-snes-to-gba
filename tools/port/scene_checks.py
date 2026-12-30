@@ -1,0 +1,65 @@
+"""Button-only checkpoints shared by the two native collection links."""
+from PIL import Image
+
+from tools.port.fidelity import picture
+
+
+class Playback:
+    def __init__(self, gba, checks):
+        self.gba = gba
+        self.checks = checks
+
+    def advance(self, keys, frames):
+        if frames <= 0:
+            raise ValueError("scene playback requires a positive frame count")
+        self.gba.gba_keys(keys)
+        for _ in range(frames):
+            self.gba.gba_frame()
+
+    def title(self):
+        checks = self.checks
+        name, count = {"ebbr": ("beginnings", 6), "ebgsb": ("giygas", 1)}[checks.game]
+        phases = []
+        for i in range(count):
+            with Image.open(checks.reference(f"{name}-title-{i}.png")) as ref:
+                phases.append(ref.convert("RGB").point(lambda c: c & 248).tobytes())
+        for i in range(count+1):
+            screen = picture(self.gba)
+            if not i:
+                if screen.tobytes() not in phases:
+                    raise ValueError(f"{name} title does not match any source phase")
+                start = phases.index(screen.tobytes())
+                if any(screen.getpixel((x, y)) != screen.getpixel((0, 0)) for y in range(160)
+                       for x in (0, 1, 2, 3, 236, 237, 238, 239)):
+                    raise ValueError(f"{name} title glow touches screen edge")
+                screen.save(checks.folder / f"{name}-title-preview.png")
+            phase = (start+i)%count
+            checks.check(f"{name}-title", i*10, screen, f"{name}-title-{phase}.png")
+            self.advance(0, 10)
+        print(f"{name}: title margins and {count} phase(s) verified")
+
+    def beginnings_roll(self):
+        # Confirm review here. Do not spend a full keypress advancing past
+        # the first Mode 0 VBlank before starting the scene clock.
+        for i in range(12):
+            self.advance(int(i < 3), 1)
+            if self.gba.gba_read(0x04000000) & 0xffff == 0x700:
+                break
+        else:
+            raise ValueError("Beginnings intro did not start")
+        timing = list(map(int, self.checks.reference("intro-timing.txt").read_text().split()))
+        if len(timing) != 31 or timing[-1]-timing[0] != 3881:
+            raise ValueError("unexpected source intro duration")
+        elapsed = different = 0
+        preview = Image.new("RGB", (720, 160))
+        for line in range(1, 30):
+            target = timing[line]-timing[0]+1
+            self.advance(0, target-elapsed)
+            elapsed = target
+            screen = picture(self.gba)
+            different += self.checks.check("ebbr-roll", target, screen, f"intro-ref-{line}.png")
+            if line in (2, 5, 14):
+                preview.paste(screen, ((2, 5, 14).index(line)*240, 0))
+        preview.save(self.checks.folder / "intro-preview.png")
+        self.advance(0, timing[-1]-timing[0]+24-elapsed)
+        print(f"Beginnings: 29 source crops, {different} one-step color differences")

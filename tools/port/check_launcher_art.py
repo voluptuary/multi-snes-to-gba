@@ -8,10 +8,11 @@ from tools.port.launcher_art import BUILD, credits_image, label, question, start
 from tools.port.menu_probe import MENU_CART
 from tools.port.fidelity import Fidelity, picture
 from tools.port.onett_art import DOORS
-from tools.port.reset_contracts import verified_images
+from tools.port.menu_art import suggestions, verified_images
+from tools.port.scene_checks import Playback
 
 
-def main(checks):
+def main(checks, images):
     rom = MENU_CART.read_bytes()
     linked = MENU_CART.with_name("menu-cart.bin").read_bytes()
     if (rom[:4] != linked[:4] or rom[192:] != linked[192:].ljust(len(rom)-192, b"\xff")
@@ -21,14 +22,30 @@ def main(checks):
     if gba.gba_open(bytes(MENU_CART)):
         raise RuntimeError("could not open the standalone development cartridge")
 
-    def advance(frames, keys=0):
-        gba.gba_keys(keys)
-        for _ in range(frames):
-            gba.gba_frame()
+    playback = Playback(gba, checks)
+    advance = playback.advance
+
+    def press(key):
+        advance(key, 3)
+        advance(0, 6)
+
+    def save_bytes():
+        data = (c_uint8 * 32768)()
+        gba.gba_block(0x0e000000, len(data), data)
+        return bytes(data)
 
     def capture(frames, keys=0):
-        advance(frames, keys)
+        advance(keys, frames)
         return picture(gba)
+
+    def defaults(fields):
+        press(8)
+        advance(0, 40)
+        for _ in range(4):  # first empty slot and default settings
+            press(1)
+        for _ in fields:
+            for key in (64, 1, 8):  # Up, Don't Care, accept
+                press(key)
 
     mark = capture(60)
     if crc32(mark.tobytes()) != 0x1f6804a0:
@@ -81,6 +98,30 @@ def main(checks):
                 if screen.getpixel((72+x, 72+y)) != expected:
                     raise ValueError(f"choice {game}: wrong selected label pixel at {x},{y}")
         preview.paste(screen, (240*(game+3), 0))
+        if not game:
+            # Standalone EBBR button-only replay before the EBGSB swap.
+            press(1)
+            checks.select("ebbr")
+            playback.title()
+            fields = (0, 1, 2, 3, 5)
+            defaults(fields)
+            before = save_bytes()
+            playback.beginnings_roll()
+            if save_bytes() != before:
+                raise ValueError("standalone new game changed SRAM after review")
+            press(2)  # preview -> review
+            press(2)  # review -> last name
+            names = suggestions("ebbr", images["ebbr"])
+            for field in reversed(fields):
+                value = bytes(names[field*70:field*70+10]).rstrip(b"\0")
+                for _ in range(len(value)+1):
+                    press(2)
+            for _ in range(4):  # window, sound, speed, files
+                press(2)
+            if picture(gba).tobytes() != screen.tobytes():
+                raise ValueError("Beginnings did not return to the first cartridge")
+            ebbr_save = save_bytes()[:8192]
+            print("mGBA: standalone EBBR title, roll, unchanged review SRAM and selector return verified")
     path = MENU_CART.with_name("launcher-preview.png")
     preview.crop((720, 0, 1200, 160)).save(path.with_name("selection.png"))
     preview.resize((2400, 320), Image.Resampling.NEAREST).save(path)
@@ -88,34 +129,22 @@ def main(checks):
 
     # The second cartridge is selected. Unlike menu-probe-check, use
     # only buttons: no overlay, injected menu state or synthetic records.
-    def press(key):
-        advance(3, key)
-        advance(6)
-
-    def save_bytes():
-        data = (c_uint8 * 32768)()
-        gba.gba_block(0x0e000000, len(data), data)
-        return bytes(data)
-
     press(1)
     checks.select("ebgsb")
     checks.check("giygas-title", 0, capture(20), "giygas-title-0.png")
-    press(8)
-    advance(40)
-    for _ in range(4):  # first empty slot and default settings
-        press(1)
-    for _ in range(7):
-        for key in (64, 1, 8):  # Up, Don't Care, accept
-            press(key)
+    defaults(range(7))
     before = save_bytes()
+    if before[:8192] != ebbr_save:
+        raise ValueError("Giygas setup modified the Beginnings partition")
     press(1)
     checks.check("bedroom", 3950, capture(3880), "onett-ref-3950.png")
-    checks.replay(gba, DOORS, lambda keys, frames: advance(frames, keys))
+    checks.replay(gba, DOORS, advance)
     if save_bytes() != before:
         raise ValueError("standalone new game changed SRAM after review")
     print("mGBA: standalone EBGSB title, bedroom, landing, return and unchanged SRAM verified")
 
 
 if __name__ == "__main__":
-    with Fidelity(MENU_CART, verified_images()) as checks:
-        main(checks)
+    images = dict(verified_images())
+    with Fidelity(MENU_CART, images.items()) as checks:
+        main(checks, images)

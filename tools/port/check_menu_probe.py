@@ -6,6 +6,7 @@ import sys
 from tools.port.menu_probe import BUILD, ROOT, PROBE_CART
 from tools.port.menu_art import verified_images, suggestions
 from tools.port.fidelity import Fidelity, picture
+from tools.port.scene_checks import Playback
 
 ENGINE = 0x08000000
 SAVE = 0x0e000000
@@ -54,39 +55,12 @@ def run(checks, images, retained=None):
         gba.gba_block(address, size, buf)
         return bytes(buf)
 
-    def advance(keys, frames):
-        if frames < 0:
-            raise ValueError("scene checkpoint out of order")
-        gba.gba_keys(keys)
-        for _ in range(frames):
-            gba.gba_frame()
+    playback = Playback(gba, checks)
+    advance = playback.advance
 
     def press(key):
         advance(key, 3)
         advance(0, 5)
-
-    def title_screen(game):
-        from PIL import Image
-
-        phases = []
-        name = "giygas" if game else "beginnings"
-        for i in range(1 if game else 6):
-            with Image.open(checks.reference(f"{name}-title-{i}.png")) as ref:
-                phases.append(ref.convert("RGB").point(lambda c: c & 248).tobytes())
-        for i in range(len(phases)+1):
-            screen = picture(gba)
-            if not i:
-                if screen.tobytes() not in phases:
-                    raise ValueError(f"{name} title does not match any source phase")
-                start = phases.index(screen.tobytes())
-                if any(screen.getpixel((x, y)) != screen.getpixel((0, 0)) for y in range(160)
-                       for x in (0, 1, 2, 3, 236, 237, 238, 239)):
-                    raise ValueError(f"{name} title glow touches screen edge")
-                screen.save(BUILD / f"{name}-title-preview.png")
-            phase = (start+i)%len(phases)
-            checks.check(f"{name}-title", i*10, screen, f"{name}-title-{phase}.png")
-            advance(0, 10)
-        print(f"{name}: title margins and {len(phases)} phase(s) verified")
 
     def upstairs():
         from PIL import Image
@@ -100,35 +74,6 @@ def run(checks, images, retained=None):
             preview.paste(screen, (240*i, 0))
         preview.save(BUILD / "upstairs-preview.png")
         print("Upstairs: bedroom exit, lights and return matched eight source crops")
-
-    def intro():
-        from PIL import Image
-
-        # Synchronize to the first Mode 0 VBlank, not the duration of
-        # party initialization or the preceding Mode 4 page flip.
-        for i in range(12):
-            advance(int(i < 3), 1)
-            if gba.gba_read(0x04000000) & 0xffff == 0x700:
-                break
-        else:
-            raise ValueError("Beginnings intro did not start")
-        timing = list(map(int, checks.reference("intro-timing.txt").read_text().split()))
-        if len(timing) != 31 or timing[-1]-timing[0] != 3881:
-            raise ValueError("unexpected source intro duration")
-        elapsed = different = 0
-        preview = Image.new("RGB", (720, 160))
-        for line in range(1, 30):
-            target = timing[line]-timing[0]+1
-            advance(0, target-elapsed)
-            elapsed = target
-            screen = picture(gba)
-            # Only this screen uses hardware additive blending after quantization.
-            different += checks.check("ebbr-roll", target, screen, f"intro-ref-{line}.png")
-            if line in (2, 5, 14):
-                preview.paste(screen, ((2, 5, 14).index(line)*240, 0))
-        preview.save(BUILD / "intro-preview.png")
-        advance(0, timing[-1]-timing[0]+24-elapsed)
-        print(f"Beginnings: 29 source crops, {different} one-step color differences")
 
     def onett():
         from PIL import Image
@@ -259,7 +204,7 @@ def run(checks, images, retained=None):
         for i, byte in enumerate(seed+growth):
             gba.gba_write8(0x02034040+i, byte)
         gba.gba_write(0x02034020, 0x45424d50)
-        title_screen(game)
+        playback.title()
         press(1 if retained is not None else 8)
         advance(0, 30)
         label(28, 41, "Start New Game")
@@ -354,7 +299,7 @@ def run(checks, images, retained=None):
         if game:
             onett()
         else:
-            intro()
+            playback.beginnings_roll()
         label(21, 128, "Gameplay not ported.")
         label(24, 36, names[0])
         label(130, 36, "30")
