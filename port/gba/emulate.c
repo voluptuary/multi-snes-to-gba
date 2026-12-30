@@ -80,6 +80,16 @@ int gba_next(uint32_t counter)
 
 void gba_frame(void) { run_frame(); }
 
+size_t gba_state_size(void) { return core->stateSize(core); }
+int gba_checkpoint(void *dest, size_t size)
+{
+    return dest && size == core->stateSize(core) && core->saveState(core, dest);
+}
+int gba_restore(const void *src, size_t size)
+{
+    return src && size == core->stateSize(core) && core->loadState(core, src);
+}
+
 /* 0RRRRRGGGGGBBBBB, like the desktop build's picture. */
 void gba_picture(uint16_t *to)
 {

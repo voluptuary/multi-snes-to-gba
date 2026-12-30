@@ -82,7 +82,7 @@ make collection-hardware-test  # includes collection-check; HT1-16M.gba (SuperCa
 
 Use `make collection-check` for an unattended development run. It includes
 `collection-recompile`, rebuilds and byte-compares both SNES patches, runs the host and Thumb
-checks, links the standalone cartridge and test fixture, then replays both
+checks, discovers all `tools/port/test_*.py` modules, links the standalone cartridge and test fixture, then replays both
 games in mGBA. Both links use the same captures **for a given patch**. On subsequent
 runs `build/native/scene-assets.json` verifies the patched images, capture
 tools, core and generated files before reusing them. Editing only one
@@ -126,6 +126,22 @@ checkpoint. All 64 ordered D-pad direction pairs run for eight fields
 per direction plus two released fields. Each link uses its own collision
 ring and object index. Both 16.16 coordinates and the movement result
 must match the original on every input field.
+
+The full gate also runs `python3 -m tools.port.check_walk_video`. It
+records two in-memory mGBA checkpoints during the standalone button
+replay. Once that replay passes, it starts each SNES patch from reset,
+reaches the corresponding checkpoint and compares all 18 displayed
+frames on every generated branch. The crop is (8,32) through (247,191)
+inclusive. No generated branch uses a color tolerance. The shorter
+`launcher-art-check` exercises just the continuous replay.
+
+Inspect `walk_video` in the standalone fidelity report for the anchor,
+input segments and checked fields. `build/native/collection-check.json`
+binds the development results to the current patches, cartridge links,
+isolated Thumb binaries, scene manifest and separate audio probe. A
+new full run clears the old summary before building. Missing coverage,
+stale hashes or mismatched route sets fail the check.
+
 All four queue slots are exercised using each patch's own door scripts as
 data. A separate test carries the same native queue through the Lamp
 encounter or through the first upstairs exit, return and repeat exit.

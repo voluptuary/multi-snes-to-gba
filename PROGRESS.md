@@ -1732,3 +1732,37 @@ per link. EBBR moved 712 times and blocked 312, EBGSB moved 910 times
 and blocked 114. Each had 128 released inputs. Nine live/path tests,
 make, contracts and git diff --check passed. This checks linked Thumb
 state on the initial dry floor, separate from mGBA screen playback.
+
+### Generated walk video and development report
+
+The standalone run saves two in-memory mGBA checkpoints along the
+uninterrupted button replay. Only after that replay passes does it
+branch. For each game SNES9x boots the matching patch, confirms review
+at +200 and advances from the live anchor through the exact idle interval.
+All 64 direction pairs run for 18 fields each in both emulators. The
+comparison uses the (8,32) 240x160 crop and exact five-bit channels.
+Checkpoints are host-only and never survive a run.
+
+The first comparison found 2 EBBR and 16 EBGSB mismatches despite
+matching movement. At simultaneous row/column crossings the SNES scroll
+buffers at $0041..48 sometimes remained unpublished ($002C zero).
+Hold scroll for that field on southbound double crossings in the EBBR
+starting room and both directions in the EBGSB night bedroom. A separate
+local diagnostic with seven hold lengths agreed on 12 EBBR and 21 EBGSB
+crossings. This is an observed room-specific timing rule, not a general
+streaming model. EBGSB dismount ends on step 18 and the actor displays
+two fields after input. Queue the pose separately from the camera.
+
+make collection-check passed both byte-exact rebuilds, 27,232 field
+cases per link, all generated movement and visual paths, 3,759 standalone
+comparisons and 1,410 fixture comparisons. The 18 previously divergent
+frames matched without changing the source reference or tolerance.
+Both links matched 891 EBBR and 595 EBGSB event fields. The final
+collection_report step was added during this run and executed separately
+against its outputs. build/native/collection-check.json tied both ROMs,
+the probes, generated paths and source hashes together. make, contracts,
+git diff --check and separate discovery of 118 port + 3 HiROM tests passed.
+
+Remaining work includes automatic coverage beyond the starting rooms,
+unsupported calls, destination scripts, NPCs, combat resolution, gameplay
+audio and saves, hardware timing and power cycles. No release certification.

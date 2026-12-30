@@ -19,6 +19,15 @@ static void field_control(eb_event_queue_t *queue)
     eb_opening_control(queue, &eb_active_field.events);
 }
 
+/* Initial dry rooms only. When a streamed row and column both change,
+ * $002C can still be zero at VBlank, leaving the last scroll published.
+ * The observed EBBR northbound transfer completes in the same field. */
+static uint16_t hold_scroll(uint32_t x, uint32_t y, const eb_walk_position_t *to, uint16_t ebb)
+{
+    return (x >> 19) != (to->x >> 19) && (y >> 19) != (to->y >> 19)
+           && (!ebb || to->y > y);
+}
+
 static void load_layers(void)
 {
     IO(0) = 128;
@@ -173,6 +182,7 @@ static void beginnings_room(eb_intro_t *intro)
     }
 
     eb_walk_position_t pos = {(uint32_t)intro->x << 16, (uint32_t)intro->y << 16};
+    uint16_t hold = 0;
     eb_lamp_t lamp;
     eb_lamp_start(&lamp);
     field_control(&intro->queue);
@@ -191,11 +201,13 @@ static void beginnings_room(eb_intro_t *intro)
         /* Room origin (7936,3328); crop (8,32), leader (128,112).
          * The camera displays last tick's position. The new sprite
          * reaches the display one tick later than its movement. */
-        IO(0x1c) = IO(0x14) = (pos.x >> 16)-(7936+120);
-        IO(0x1e) = IO(0x16) = (pos.y >> 16)-(3328+79);
-        IO(0x18) = (pos.x >> 16)-(lamp.pos.x >> 16)-112;
-        IO(0x1a) = (pos.y >> 16)-(lamp.pos.y >> 16)-55;
-        IO(8) = 0x1880 | ((pos.y >> 16) < (lamp.pos.y >> 16));
+        if (!hold) {
+            IO(0x1c) = IO(0x14) = (pos.x >> 16)-(7936+120);
+            IO(0x1e) = IO(0x16) = (pos.y >> 16)-(3328+79);
+            IO(0x18) = (pos.x >> 16)-(lamp.pos.x >> 16)-112;
+            IO(0x1a) = (pos.y >> 16)-(lamp.pos.y >> 16)-55;
+            IO(8) = 0x1880 | ((pos.y >> 16) < (lamp.pos.y >> 16));
+        }
         volatile uint16_t *actor = (volatile uint16_t *)0x0600c000;
         for (uint16_t i = 0; i < 8; ++i)
             actor[(7+i/2)*32+14+i%2] = intro_actors[pose*8+i];
@@ -219,7 +231,9 @@ static void beginnings_room(eb_intro_t *intro)
         }
         pose = queued;
         uint16_t dir = eb_field_direction(~IO(0x130), eb_active_field.queue->pending);
+        uint32_t x = pos.x, y = pos.y;
         uint32_t moved = eb_walk_field(&pos, intro_collision, dir, ebbr_objects);
+        hold = hold_scroll(x, y, &pos, 1);
         if (moved == EB_DOOR_RECORD(0xe48) &&
             eb_door_step(eb_active_field.queue, &eb_active_field.events, (uint16_t)moved, 0)) {
             intro->phase = EB_INTRO_LAMP;
@@ -417,35 +431,39 @@ static void bedroom_control(eb_event_queue_t *queue)
 {
     field_control(queue);
     eb_walk_position_t pos = {0x1fb89fe0, 0x04528000};
-    uint16_t facing = 6, pose = 12, ticks = 1;
+    uint16_t hold = 0;
+    uint16_t facing = 6, pose = 12, queued = 12, ticks = 2;
     uint16_t room = BED_NIGHT;
     static const uint8_t *const rings[] = {
         onett_collision, onett_hall_collision, onett_lit_collision
     };
     while (wait_frame()) {
-        house_camera(&pos, room);
+        if (!hold) house_camera(&pos, room);
         bedroom_pose(3+pose);
+        pose = queued;
         uint16_t dir = eb_field_direction(~IO(0x130), queue->pending);
+        uint32_t x = pos.x, y = pos.y;
         uint32_t moved = eb_walk_field(&pos, rings[room], dir, ebgsb_objects);
+        hold = room == BED_NIGHT && hold_scroll(x, y, &pos, 0);
         if (moved == EB_DOOR_RECORD(room == LANDING ? 0x4da : 0x615) &&
             eb_door_step(queue, &eb_active_field.events, (uint16_t)moved, 0)) {
             const uint16_t *door = onett_doors+(room == LANDING ? 5 : 0);
             uint16_t next = room == LANDING ? BED_DAY : LANDING;
             if (!house_door(&pos, door, (uint16_t)moved, next)) return;
             room = next;
+            hold = 0;
             facing = door[4];
-            pose = 2*facing;
+            pose = queued = 2*facing;
             ticks = 0;
             continue;
         }
-        if (dir < 8 && facing != dir) {
+        /* Dismount ends on step 18. The actor reaches the screen two
+         * fields after input. Turning preserves the previous foot phase. */
+        if (dir < 8 && facing != dir)
             facing = dir;
-            continue;
-        }
-        /* Rest returns to the standing pose without losing the fractional
-         * progress toward the next eight-step animation boundary. */
-        ticks = moved == 1 ? (ticks+1) & 15 : ticks & 7;
-        pose = facing*2+(ticks >> 3);
+        else
+            ticks = moved == 1 ? (ticks+1) & 15 : ticks & 7;
+        queued = facing*2+(ticks >> 3);
     }
 }
 
