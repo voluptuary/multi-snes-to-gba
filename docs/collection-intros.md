@@ -110,7 +110,7 @@ The SNES source frames are 256x224; the GBA viewport is 240x160. Checks crop sou
   - exercises setup choices (speed/sound/window) and naming flow.
   - **Beginnings:** 29 source crops compared, reports one-step additive-color differences (835 in the current baseline), then preview/B/restart behavior.
   - **Onett:** three pans and captions matched against 24 source crops; then custom six-byte house-caption test (replaces the default name with `AAAAAA`, replays confirmation, compares the house-caption frame to a source capture made through actual inputs).
-  - **Bedroom:** 18 scripted crops and 18 D-pad-driven crops. The static 64×64 collision ring feeds one native step per VBlank. BG1 wraps through two screen blocks; BG0 displays a centered actor. Only the westward walk, stop and reversal are visually checked; `menu-check` separately compares map decisions in all eight directions.
+  - **Bedroom:** 18 scripted room crops and 131 D-pad-driven walk/return crops (93 west, 38 return) plus 8 door-transition crops. The static 64×64 collision ring feeds one native step per VBlank. BG1 wraps through two screen blocks; BG0 displays a centered actor. Only the westward walk, stop and reversal are visually checked; `menu-check` separately compares map decisions in all eight directions.
 - `make -C port launcher-art-check` (`tools/port/check_launcher_art.py`, standalone `menu-cart` cartridge):
   - verifies automatic Nintendo/credits/splash cards and selector swap/art in mGBA.
   - continues button-only through EBGSB title, default naming/setup confirmation, Onett/bedroom/landing/return, and checks unchanged SRAM from review through return (no overlay/injected save).

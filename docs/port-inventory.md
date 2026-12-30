@@ -170,6 +170,22 @@ None (`// SRC:` comments are not present in this file). Script/data addresses ap
 
 Notes: native GBA Mode 0/Mode 4 display specialization. It renders the Beginnings additive BG/scrolling text preview and the specialized three-shot Onett flyover/caption cards; it is not a lifted SNES PPU/script engine and does not simulate world/player movement or execute queued script bytes past the verified intro state.
 
+## `port/gba/eb_video.h` (shared GBA display/DMA helpers)
+
+**File:** `port/gba/eb_video.h` (header-only inline helpers; no `// SRC:` addresses)
+
+**Exported helpers**
+- `eb_vblank()` — polls VCOUNT (`IO(6)`) for the VBlank window (`>=160` then `<160`).
+- `eb_blackout()` — sets `BLDY=16` and `DISPCNT=0`.
+- `dma3(dest, src, control)` — writes DMA3 source/destination/control (`0x80000000 | control`) with two `nop`s; immediate register helper, no IRQ/completion model.
+- `copy16(dest, src, count)` — 16-bit-halfword DMA3 copy; zero `count` is a no-op guard.
+- `fill16(dest, value, count)` — stores `value` in a volatile stack halfword (RAM-backed fixed source, not a Game Pak source that would advance) and issues fixed-source DMA3 (`0x01000000 | count`); zero `count` is a no-op guard.
+
+**Callers (all in `port/gba/`)**
+- `eb_launcher.c`: uses `copy16`/`LOAD` for VRAM/palette/map loads plus `eb_vblank`/`eb_blackout` and direct IO writes; no `fill16`, no EWRAM scratch pixel composition, no IWRAM glyph loop.
+- `eb_menu_probe.c`: composes Mode 4 byte pixels in EWRAM scratch `EB_PAGE_BUFFER` (`0x02020000`, below save scratch) and DMA3-publishes 9,600 32-bit words (`0x04000000 | (240*160/4)`) to the hidden page before VBlank page flip; uses `fill16`/`copy16` for fills/copies and `eb_vblank`; no IWRAM glyph loop and no Onett display gates.
+- `eb_intro_video.c`: uses `copy16`/`fill16`/`eb_vblank` and `EB_PAGE_BUFFER` for caption scratch. `caption_char` is an IWRAM `noinline,long_call` glyph loop (`.iwram` section) that decodes `$C4:999B`-style font bytes, clips to the 240-wide scratch, and writes palette index 1. Onett/Beginnings display gates are code-path checks (not hardware claims): Beginnings runs only for the specialized intro state (`phase==EB_INTRO_SCENE_LOAD`, `bg_a==0x0122`, `bg_b==0x0121`) and exits on B-button poll; Onett flyover waits for Mode 0/Mode 4 DISPCNT transitions, uses `wait_frame()` B-button polls for early exit, and bedroom control/door transitions gate on `wait_frame()` plus specialized room/door state (forced-blank black backdrop while swapping room maps, palette scaling steps, pose/timing branches).
+
 ## Standalone link and build-time inputs (non-`// SRC:`)
 
 - `port/gba/crt0.s`: standalone GBA startup (ROM header space, register/VRAM/OAM clear, IWRAM/EWRAM copy/clear, calls `main`).
@@ -177,6 +193,18 @@ Notes: native GBA Mode 0/Mode 4 display specialization. It renders the Beginning
 - `tools/port/menu_probe.py`: links `menu-cart` (standalone dev cart) or `menu-probe` (test-only fixture image) with the same native modules; `--cart` embeds patched-build prefixes/markers/seeds, while probe expects injected synthetic fixtures.
 - `tools/port/launcher_art.py`: converts only Mother 1+2 selector graphics/logo slices into `build/native/eb_launcher.h`; imports source data once from `build/inputs/Mother 1+2 (Japan).gba` (CRC32 `0x0a44569c`) and caches verified bytes as `build/native/selector-art.bin` (CRC32 `0x80198ff0`).
 - `tools/port/collection_source.py`: prepares/reuses checksum-verified US patched SNES outputs (`build/01 EBBR.sfc`, `build/02 EBGSB.sfc`) from clean unheadered US EarthBound (`DC9BB451`) + `build/Patches070326.zip`; does not create the final release BPS.
+
+## Fidelity route/tooling (host-only)
+
+Source of truth: `tools/port/fidelity.py` (`Route`, `Fidelity`), `tools/port/check_menu_probe.py`, `tools/port/check_launcher_art.py`, `tools/port/onett_art.py`, `tools/port/test_fidelity.py`.
+
+- **Route shape:** `Route(game, name, segments, samples)`. `segments` is a tuple of `(frame_count, buttons)`; `buttons` is a `+`-joined SNES-style key string (`a,b,select,start,right,left,up,down,r,l`) or empty for idle. `steps()` yields `(tick, buttons_or_0, keys_mask)` with relative ticks starting at 0 (tick 0 is the first input frame). `samples` must be sorted unique frame indices within the route duration. `capture(emu, folder)` replays on a matching source emulator and saves cropped `folder/{name}-ref-{tick}.png` frames.
+- **Matching state / adding a route:** start from a known scene entry (e.g. after a specific menu/intro transition or loaded save state), not by searching adjacent frames. Define segments as input holds/counts from that entry, pick fixed sample ticks, capture references from the verified patch source for that same game, then replay the same route in the GBA harness and compare by exact tick. Keep route names/game IDs stable because reference filenames and cache keys use them.
+- **Per-title reference directories and patch hashes:** `Fidelity(rom, sources)` expects both verified patch sources (`ebbr`, `ebgsb`) with distinct SHA-256 hashes and loads `build/native/scene-assets.json`. The manifest's per-game input hashes must match the supplied patch hashes; reference PNGs are keyed as `<game>/<name>` and must resolve under `build/native/<game>/` with the manifest's recorded output hash. `check(...)` rejects missing/wrong-game references or changed bytes (`changed source reference`).
+- **`checks.select` / cross-game rejection:** set the active title with `checks.select("ebbr"|"ebgsb")` before checking that title's frames. A route whose `route.game` differs from the selected/active game is rejected (`cannot run`), and a live reference cannot validate a different game (`live reference cannot validate ...`). `verify_coverage()` requires every captured PNG for each game to be compared for that same game and reports uncompared/stale references.
+- **Diagnostics and tolerance:** mismatches write `<rom>.fidelity.diff.png` (expected/actual/delta strip) and record bounds/max-channel delta in `<rom>.fidelity.json`; comparisons are frame-locked (no adjacent-frame search). The only built-in tolerance is the additive EBBR roll case (`ebbr` + `ebbr-roll`) at 1 channel step after RGB quantization; other comparisons are strict.
+- **Cache refresh:** `tools/port/menu_probe.py scene_assets()` regenerates `build/native/scene-assets.json` and derived scene assets when manifest inputs/outputs are missing, stale, corrupt, or `--refresh` is requested. Inputs include verified patch image hashes, Pillow version, selected Snes9x core hash, and the hashes of `tools/emu/frontend.py`, `tools/port/menu_art.py`, `tools/port/intro_art.py`, `tools/port/onett_art.py`, and `tools/port/fidelity.py`; outputs are hash-checked before reuse.
+- **CLI names (current):** `python3 -m unittest tools.port.test_fidelity` (host-only route/fidelity/cache regressions), `make -C port menu-probe-check` (`tools.port.check_menu_probe`), `make -C port launcher-art-check` (`tools.port.check_launcher_art`), `make -C port menu-cart`, `make -C port contracts`. `check_menu_probe.py --restart` is an internal fresh-process SRAM carryover check used by the probe flow; it is not a standalone make target.
 
 ## `port/gba/eb_launcher.c` (standalone launcher/startup)
 
@@ -217,4 +245,4 @@ Notes: native development harness for the standalone file-menu cartridge (`menu-
 | SPC700 audio / music/SFX playback | Unported | [docs/collection-intros.md](collection-intros.md) |
 | Real-hardware / power-cycle / whole-game acceptance | Not performed / not accepted | [docs/collection-checklist.md](collection-checklist.md) |
 
-Verification split (prior development evidence, Astra's runs; not rerun by this doc update): `menu-check` 696 map decisions; `menu-probe-check` 18 scripted room + 18 walking + 8 door samples; `launcher-art-check` standalone button-only test (`efc3eb7`) four references (`giygas-title-0.png`, `onett-ref-3950.png`, `door-ref-300.png`, `door-ref-444.png`) and unchanged SRAM from review through return. No hardware, power-cycle, or whole-game acceptance implied. If cited, EBGSB `$C0:449B`, `$C0:5B7B`, `$C0:7526` and `$C0:6ACA` are M=16 X=16 DBR=$7E PBR=$C0; `$CF:0615`/`$CF:04DA` are data.
+Verification split (prior development evidence, Astra's runs; not rerun by this doc update): `menu-check` 696 map decisions; `menu-probe-check` 18 scripted room + 131 walking/return + 8 door samples (`ROOM_SAMPLES`, `WALK`, `RETURN`, `DOORS` in `tools/port/onett_art.py`); `launcher-art-check` standalone button-only test (`efc3eb7`) four references (`giygas-title-0.png`, `onett-ref-3950.png`, `door-ref-300.png`, `door-ref-444.png`) and unchanged SRAM from review through return. No hardware, power-cycle, or whole-game acceptance implied. If cited, EBGSB `$C0:449B`, `$C0:5B7B`, `$C0:7526` and `$C0:6ACA` are M=16 X=16 DBR=$7E PBR=$C0; `$CF:0615`/`$CF:04DA` are data.
