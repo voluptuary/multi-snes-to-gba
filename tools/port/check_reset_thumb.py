@@ -10,7 +10,7 @@ from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_A
                                UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC)
 
 from tools.port.check_reset_state import State, SpriteLists
-from tools.port.check_file_menu import GameSeed, Party, Intro
+from tools.port.check_file_menu import GameSeed, Party, Intro, Queue
 from tools.port.menu_probe import growth_data
 from tools.port.reset_contracts import ROOT, verified_images
 
@@ -79,6 +79,113 @@ def main():
         if cpu.reg_read(UC_ARM_REG_PC) != STOP:
             raise RuntimeError(f"{name} did not return")
         return cpu.reg_read(UC_ARM_REG_R0)
+
+    # $C0:75DD eb_queue_take in isolation on compiled Thumb: native status,
+    # the full 32-byte queue plus canaries either side, and no SRAM traffic.
+    canary_before = b"\x10\x21\x32\x43\x54\x65\x76\x87"
+    canary_after = b"\x98\xa9\xba\xcb\xdc\xed\xfe\x0f"
+    region_addr = RAM + 0x800
+    queue_addr = region_addr + len(canary_before)
+    kinds = (0x0101, 0x2020, 0x4040, 0x8080)
+    scripts = (0x00c5e70b, 0x01d5e70c, 0x7e123456, 0x80fffedc)
+    assert sizeof(Queue) == 32
+
+    def seed_queue(read, write, pending, current=0x1234):
+        q = Queue()
+        for i in range(4):
+            q.kinds[i] = kinds[i]
+            q.scripts[i] = scripts[i]
+        q.read, q.write, q.current, q.pending = read, write, current, pending
+        region = canary_before + bytes(q) + canary_after
+        cpu.mem_write(region_addr, region)
+        return q, region
+
+    def expected_take(q):
+        out = Queue()
+        for i in range(4):
+            out.kinds[i] = q.kinds[i]
+            out.scripts[i] = q.scripts[i]
+        out.read = (q.read + 1) & 3
+        out.write = q.write
+        out.current = q.kinds[q.read]
+        out.pending = 0
+        return out
+
+    def take_case(q, kind, script, expected):
+        region = canary_before + bytes(q) + canary_after
+        cpu.mem_write(region_addr, region)
+        result = call("eb_queue_take", queue_addr, kind, script)
+        actual = bytes(cpu.mem_read(region_addr, len(region)))
+        wanted = region if expected is None else canary_before + bytes(expected) + canary_after
+        if result != (0 if expected is None else 1) or actual != wanted:
+            raise ValueError("Thumb eb_queue_take mismatch")
+
+    writes.clear()
+    taken = rejected = 0
+    for read in range(4):
+        for pending in (0, 1):
+            q, _ = seed_queue(read, (read + 1) & 3, pending)
+            expected = expected_take(q)
+            if read == 3 and expected.read != 0:
+                raise ValueError("slot 3 wrap setup failed")
+            take_case(q, kinds[read], scripts[read], expected)
+            taken += 1
+
+    # Out-of-range reads: 4 and $FFFF, with distinct and equal write.
+    for bad_read in (4, 0xffff):
+        for write in (1, bad_read):
+            q, _ = seed_queue(bad_read, write, 1)
+            take_case(q, 8, 0x00c5e70b, None)
+            rejected += 1
+
+    # Null pointer, with a valid queue region left as an untouched witness.
+    q, region = seed_queue(0, 1, 1)
+    for kind, script in ((8, 0x00c5e70b), (0, 0)):
+        if call("eb_queue_take", 0, kind, script) != 0 or bytes(
+                cpu.mem_read(region_addr, len(region))) != region:
+            raise ValueError("null queue accepted or mutated memory")
+        rejected += 1
+
+    # Empty ring at each read position, even with matching kind and script.
+    for read in range(4):
+        q, _ = seed_queue(read, read, 1)
+        take_case(q, kinds[read], scripts[read], None)
+        rejected += 1
+
+    # Wrong kind at each read position.
+    for read in range(4):
+        q, _ = seed_queue(read, (read + 1) & 3, 1)
+        take_case(q, kinds[read] ^ 1, scripts[read], None)
+        rejected += 1
+
+    # Full 32-bit script mismatch: each byte independently, plus the
+    # explicit cold $C5:E70B -> $C6:E70B bank-only change at slot 0.
+    for read in range(4):
+        q, _ = seed_queue(read, (read + 1) & 3, 1)
+        for delta in (0x00000001, 0x0000e700, 0x005a0000, 0xa5000000):
+            take_case(q, kinds[read], scripts[read] ^ delta, None)
+            rejected += 1
+    q, _ = seed_queue(0, 1, 1)
+    take_case(q, kinds[0], 0x00c6e70b, None)
+    rejected += 1
+
+    # A rejection must leave the ring usable without reseeding it.
+    q, region = seed_queue(2, 3, 1, current=0x2222)
+    if call("eb_queue_take", queue_addr, kinds[2] ^ 1, scripts[2]) != 0:
+        raise ValueError("wrong kind accepted before recovery")
+    rejected += 1
+    if bytes(cpu.mem_read(region_addr, len(region))) != region:
+        raise ValueError("rejection mutated queue before recovery")
+    if call("eb_queue_take", queue_addr, kinds[2], scripts[2]) != 1:
+        raise ValueError("valid dequeue after rejection failed")
+    taken += 1
+    expected = expected_take(q)
+    if bytes(cpu.mem_read(region_addr, len(region))) != (
+            canary_before + bytes(expected) + canary_after):
+        raise ValueError("post-rejection dequeue corrupted queue/canaries")
+    if writes:
+        raise ValueError("eb_queue_take matrix wrote to SRAM")
+    print(f"Thumb: eb_queue_take {taken} success and {rejected} rejection cases passed")
 
     # EBGSB normal walking, including both low-word and 32-bit wrap.
     dx = (0, 63718, 90112, 63718, 0, -63718, -90112, -63718)

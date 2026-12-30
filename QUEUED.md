@@ -30,7 +30,7 @@ No hardware runs or ledger edits from these queue items.
 
 ## deepseek
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Verify your guarded EBGSB queue helper directly on compiled Thumb,
 not just indirectly via `eb_intro_loaded`. Edit only `tools/port/check_reset_thumb.py`
@@ -49,7 +49,7 @@ DBR=$7E PBR=$C0. No new CPU contract or game behavior.
 3. Keep the existing reset/intro coverage. Run `make -C port reset-thumb-check
    menu-check` and shared gates. Report case counts and limits.
 
-**Result:** —
+**Result:** Added an isolated compiled-Thumb `eb_queue_take` matrix at the start of `main()` in `tools/port/check_reset_thumb.py` (only source file edited). 9 successes: all four read slots × pending 0/1 with distinct kinds and full banked scripts, including read=3→0 wrap, plus one valid dequeue after a rejection without reseeding the ring. 32 rejections: read=4 and `$FFFF` with distinct/equal write, null pointer, empty ring at each read, wrong kind at each read, low/mid/bank/top script byte mismatches at each read, explicit `$C5:E70B`→`$C6:E70B` bank-only change, and the pre-recovery wrong kind. Every case compared the full 32-byte queue plus 8-byte canaries either side; rejections asserted native 0 and zero queue/canary mutation; no SRAM writes observed across the matrix. Existing reset/intro/walking coverage preserved. PASS: `make -C port reset-thumb-check menu-check` (eb_queue_take 9 success/32 rejection; existing menu-check outputs, including 696 map decisions), `make`, `make -C port contracts`, `git diff --check`. Limit: synthetic Unicorn-hosted Thumb coverage only; no hardware or new CPU contract/game behavior.
 
 ## flint
 
