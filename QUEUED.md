@@ -30,7 +30,7 @@ No hardware runs or ledger edits from these queue items.
 
 ## deepseek
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Verify the generated signed branches using host-compiled synthetic
 leaves. Edit only `tools/port/test_native_leaf.py` and this slot. Read
@@ -57,7 +57,12 @@ No ROM, emulation, new ABI, source-address or ledger claims.
    JSL must execute exactly once per call. This is a synthetic ABI test,
    not source evidence. Do not change production or `test_recompile.py`.
 
-**Result:** —
+**Result:** Completed by Astra at user request. Host-compiled M16/X16
+fixtures passed 81 ADC and 81 SBC signed N/V cases, 13 XBA/BMI cases,
+and 81 bound JSL calls checking argument order, exactly one call and
+restored A. `python3 -m unittest -v tools.port.test_native_leaf` (6 tests),
+`make`, `make -C port contracts` and `git diff --check` passed. Synthetic
+host coverage only; no production, cartridge or ledger changes.
 
 ### Previous deepseek assignment — field ABI
 
@@ -309,7 +314,7 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 
 ## iceman
 
-**Status:** PENDING
+**Status:** IN PROGRESS
 
 **Goal:** Update only `docs/port-inventory.md`, `docs/collection-checklist.md`
 and this slot for the isolated native audio budget probe. Read
