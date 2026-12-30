@@ -1533,3 +1533,21 @@ corrected the standalone report name and added the documented
 `make -C port field-check` target. It rebuilds both development links and
 matched 19,884 SNES9x results on each. `make`, contracts, reset-thumb-check
 and diff checks passed. No gameplay or physical hardware claim.
+
+### Native audio transport and stereo budget probe
+
+`make collection-audio-check` passed in mGBA using the existing CRT and
+linker with synthetic noise only. The isolated ARM mixer reads eight
+16.16 PCM streams from EWRAM. Timer 0 clocks 304 samples per 280,896-cycle
+field. DMA1 feeds FIFO A, DMA2 feeds FIFO B for stereo. Mono averages the
+gains before clipping and routes FIFO A to both speakers. Timer 2/3 counts
+the mix, including contention from audio DMA.
+
+Each of four modes ran 64 measured fields and produced 35,112 resampled
+output pairs. Python checked each generated buffer, the silent side during
+left/right isolation, channel separation, mono equality, guard bytes and
+shutdown. Peak stereo took 105,563 cycles (37.6%), mono 88,893 (31.6%).
+No missed deadlines in this workload. Report in `build/native/audio-probe.json`.
+This excludes game logic, rendering, sequencing, effects and real hardware.
+Keep stereo selectable pending combined measurements. Neither title plays
+audio yet. The test cartridge and synthetic signal stay out of both links.

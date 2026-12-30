@@ -62,13 +62,22 @@ collection-recompile: collection-source
 	$(PYTHON) -m tools.port.recompile
 
 # One source capture, two independent native links. Never cache test passes.
-collection-check: collection-recompile build/test.so baseline
+collection-check: collection-recompile collection-audio-check build/test.so baseline
 	$(PYTHON) -m unittest collection.test_hirom tools.port.test_collection_source tools.port.test_collection_delta tools.port.test_fidelity tools.port.test_native_leaf tools.port.test_field_maps
 	$(MAKE) -C port menu-check reset-thumb-check
 	$(PYTHON) -m tools.port.menu_probe --both $(if $(filter 1,$(REFRESH)),--refresh)
 	$(PYTHON) -m tools.port.check_field
 	$(PYTHON) -m tools.port.check_launcher_art
 	$(PYTHON) -m tools.port.check_menu_probe
+
+.PHONY: collection-audio-check
+collection-audio-check: build/test.so
+	mkdir -p build/native
+	arm-none-eabi-gcc -mcpu=arm7tdmi -mthumb -Os -Wall -Wextra -Werror -ffreestanding \
+		-nostdlib -Iport/gba -Wl,-T,port/gba/gba.ld port/gba/crt0.s port/gba/eb_audio.c \
+		tools/port/audio_probe.c -lgcc -o build/native/audio-probe.elf
+	arm-none-eabi-objcopy -O binary build/native/audio-probe.elf build/native/audio-probe.bin
+	$(PYTHON) -m tools.port.check_audio
 
 # Require an actual clean source; a cache-only build cannot prove application.
 collection-patch-check: collection-rom build/test.so

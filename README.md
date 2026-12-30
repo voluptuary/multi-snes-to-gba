@@ -75,6 +75,7 @@ library and Thumb test dependencies installed, run from the repository root:
 ```sh
 export PATH="$PWD/build/usr/bin:$PATH"  # if using the local ARM toolchain
 make collection-recompile     # automatic routine discovery, Thumb build and SNES comparisons
+make collection-audio-check   # standalone synthetic PCM timing and routing test in mGBA
 make collection-check
 make collection-hardware-test  # includes collection-check; HT1-16M.gba (SuperCard) + compact TEBC-HT1.gba
 ```
@@ -108,6 +109,12 @@ actual cartridge and compares them with the SNES code on generated inputs.
 Looking up a door does not implement its event or destination. Passing these
 checks covers only the reported routines and routes. Full-game translation,
 audio, gameplay save/resume and physical hardware validation remain open.
+
+`collection-audio-check` builds an isolated ARM7TDMI test cartridge with
+eight looping synthetic PCM sources. It measures mixing time, validates
+sample buffers and checks left, right, stereo, mono and stop behavior in
+mGBA. See `build/native/audio-probe.json`. The measurement excludes gameplay
+and sequencing. The development collection itself is still silent.
 
 The US base ROM is not a gameplay oracle. The games have independent
 references, input paths, timings and coverage gates:

@@ -41,6 +41,13 @@ The end goal of every SNES decompilation → GBA recompilation is a one-to-one r
 
 Target gameplay performance comparable to an officially released GBA game. Verify frame pacing and input responsiveness alongside source fidelity. Document each necessary adaptation, the hardware constraint that requires it, and how it was tested. Development placeholders are not acceptable substitutes for original features in a release.
 
+Preserve the stereo and mono choices while stereo fits the GBA budget.
+If measured gameplay load shows stereo breaks frame pacing, input response
+or continuous audio, use mono only for the collection. Update both games'
+initial setup and existing-file settings together so players are never
+offered an unavailable mode. Test forward and back navigation, existing
+save compatibility, both output channels and the timing improvement.
+
 ## Source of truth
 
 - For The EarthBound Collection, use the two verified SNES patches, EarthBound Beginnings and EarthBound: Giygas Strikes Back. Preserve each hack's maps, scripts, rules, text, graphics, sound and other changes.
