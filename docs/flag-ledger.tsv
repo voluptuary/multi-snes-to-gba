@@ -121,3 +121,14 @@ $C0:449B	eb_walk_step	16	16	$7E	$C0	lifted
 # EBGSB bedroom <-> landing. Tile X/Y in A/X, then A=$0615 or $04DA.
 $C0:7526	map_object_dispatch	16	16	$7E	$C0	verified
 $C0:6ACA	interact_door	16	16	$7E	$C0	verified
+# EBBR default naming, post-roll through the first bedroom. $C1:86B1
+# nested script entries $F3:FEEA/$F3:FF75/$F3:FF0D/$F6:B25D use X8;
+# $F9:0CE9/$C5:EA35/$F3:FFA6 use X16. M16 DBR=$7E throughout.
+$C4:9E58	ebbr_roll_exit	16	16	$7E	$C4	verified
+$C0:75DD	ebbr_first_map_dequeue	16	16	$7E	$C0	lifted
+# EBBR independently verified dry-floor paths, not EBGSB room data.
+$C0:2D8F	ebbr_walk_x	16	16	$7E	$C0	lifted
+$C0:3017	ebbr_walk_y	16	16	$7E	$C0	lifted
+$C0:5B7B	ebbr_walk_collision	16	16	$7E	$C0	lifted
+$C0:404F	ebbr_walk_direction	16	16	$7E	$C0	lifted
+$C0:449B	ebbr_walk_step	16	16	$7E	$C0	lifted

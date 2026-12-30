@@ -45,7 +45,16 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
    repeated clear. Include a clear resulting in a zero byte.
 2. Reject null, 0, first out of range and `$FFFF`; check native returns,
    entire structure, guard bytes either side and absence of SRAM writes.
-   No change to existing dequeue/reset/scene tests. Run
+   Preserve existing dequeue/reset/scene tests.
+3. Extend the EBBR branch of the existing Thumb intro test after the first
+   scroll segment. Verify the new `eb_intro_loaded` barrier rejects
+   `EB_INTRO_TEXT` with y=32, y=959, y=960 with nonzero scroll, wrong
+   foreground and wrong script bank with no mutation. At y=960, scroll=0,
+   `$F3:FEBE` and queued kind 8 `$F3:FFA6`, compare the successful read,
+   current, pending, resume and phase to an independent expected `Intro`.
+   Reject a repeated load. This is only the verified `$C0:75DD`
+   M16/X16 DBR=$7E PBR=$C0 cold queue projection, not the flag program.
+   Do not change any source contracts or infer new event behavior. Run
    `make -C port reset-thumb-check menu-check` plus shared gates.
 
 **Result:** —

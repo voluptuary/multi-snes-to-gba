@@ -28,13 +28,13 @@ enum {
 };
 
 void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script);
-/* $C0:75DD EBGSB cold-map dequeue, native status return. Consumes the
+/* $C0:75DD cold-map dequeue, native status return. Consumes the
  * head event if kind and full 32-bit script match; native guards reject
  * null, read>=4, read==write and mismatches without writes. Success
  * clears pending, sets current=kinds[read] and read=(read+1)&3; slots
  * and write are never modified and pending is not tested. */
 uint32_t eb_queue_take(eb_event_queue_t *queue, uint16_t kind, uint32_t script);
-/* EBGSB dry floor, normal walking style only. Direction 0=N, clockwise.
+/* Both initial rooms, dry floor, normal walking only. Direction 0=N, clockwise.
  * These return candidate 16.16 positions, not collision-approved moves. */
 uint32_t eb_walk_x(uint32_t x, uint16_t direction);
 uint32_t eb_walk_y(uint32_t y, uint16_t direction);

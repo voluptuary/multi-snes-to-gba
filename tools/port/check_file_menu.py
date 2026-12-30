@@ -440,21 +440,90 @@ def trace_intro(emu, game, lib, selected_speed, image):
                     intro.text_rate, intro.text_delay, intro.intro_mode, bytes(intro.flags),
                     intro.foreground):
                 raise ValueError(f"{game}: initial script state mismatch")
-            foreground = emu.read(r["d"]+14, 4)
             trace_foreground(emu, game, image, lib, intro)
-            return foreground
+            return intro
     raise ValueError(f"{game}: intro script not reached")
 
 
-def check_first_walk(emu, lib):
-    """Branch from the same dismount and compare candidate steps before collision."""
-    emu.unwatch()
+def beginnings_handoff(emu, lib, intro):
+    """Follow the default EBBR path only; compare the queue, not unrelated flags."""
+    emu.watch(0xc49e58)
     for _ in range(4100):
-        emu.step(0)
-        if emu.read(0x7e0031, 4) == bytes.fromhex("38 1f e2 03"):
+        if emu.step(0):
             break
     else:
-        raise ValueError("bedroom dismount not reached")
+        raise ValueError("missing EBBR roll exit")
+    r = emu.regs()
+    if r["db"] != 126 or r["e"] or r["m8"] or r["x8"] or r["pbpc"] != 0xc49e58:
+        raise ValueError(f"unexpected EBBR roll exit {r}")
+    before = bytes(intro)
+    if lib.eb_intro_loaded(byref(intro)) or bytes(intro) != before:
+        raise ValueError("premature EBBR map dispatch")
+    for _ in range(29):
+        intro.phase = 2  # same line boundary as the native video loop
+        for _ in range(128):
+            if not lib.eb_intro_scroll(byref(intro)):
+                raise ValueError("early end of EBBR scroll")
+    if intro.scroll_y != 960 or intro.scroll or intro.phase != 3:
+        raise ValueError("wrong EBBR roll exit state")
+    emu.unwatch()
+    for pc in (0xc075dd, 0xc07613, 0xc186b1):
+        emu.watch(pc)
+    start = emu.frame
+    dispatches = [(106, 0xf3feea, True), (552, 0xf3ff75, True), (552, 0xf3ff0d, True),
+                  (565, 0xf90ce9, False), (565, 0xf6b25d, True), (631, 0xc5ea35, False),
+                  (705, 0xf3ffa6, False)]
+    commits = 0
+    # This naming/RNG trace confirms review at +220, not the visual
+    # capture's +200. It reaches the dequeue one frame earlier. Keep
+    # both schedules exact; do not search for a nearby matching frame.
+    while emu.frame-start < 715:
+        hit = emu.step(0)
+        if not hit:
+            continue
+        r = emu.regs()
+        t = emu.frame-start
+        if r["db"] != 126 or r["e"] or r["m8"]:
+            raise ValueError(f"unexpected EBBR map contract {r}")
+        if hit.pc == 0xc186b1:
+            script = int.from_bytes(emu.read(r["d"]+14, 4), "little")
+            if not dispatches or dispatches.pop(0) != (t, script, r["x8"]):
+                raise ValueError(f"unexpected EBBR script ${script:06X} at {t}")
+            if not dispatches and (intro.resume != script or intro.phase != 5):
+                raise ValueError("EBBR cold event did not resume")
+            continue
+        if r["x8"] or t != 705:
+            raise ValueError(f"unexpected EBBR queue contract at {t}: {r}")
+        if hit.pc == 0xc075dd:
+            if (emu.read(0x7e5dea, 6) != bytes.fromhex("08 00 a6 ff f3 00")
+                    or not lib.eb_intro_loaded(byref(intro))):
+                raise ValueError("EBBR queue rejected")
+        else:
+            q = intro.queue
+            for addr, value in ((0x5e02, q.read), (0x5e04, q.write),
+                                (0x5dc0, q.current), (0x5d9a, q.pending)):
+                if emu.read(0x7e0000+addr, 2) != value.to_bytes(2, "little"):
+                    raise ValueError(f"wrong EBBR queue word ${addr:04X}")
+            commits += 1
+    if dispatches or commits != 1 or emu.read(0x7e9875, 8) != bytes.fromhex("00 00 8c 1f 00 00 69 0d"):
+        raise ValueError("incomplete EBBR map transition")
+    emu.unwatch()
+
+
+def check_first_walk(emu, lib, game, intro):
+    """Branch from each game's initial room, before the first walking input."""
+    emu.unwatch()
+    if game == "ebbr":
+        beginnings_handoff(emu, lib, intro)
+        slides = {2: 3, 6: 5}
+    else:
+        for _ in range(4100):
+            emu.step(0)
+            if emu.read(0x7e0031, 4) == bytes.fromhex("38 1f e2 03"):
+                break
+        else:
+            raise ValueError("bedroom dismount not reached")
+        slides = {0: 7, 2: 3}
     state = emu.save_state()
     axes = {0xc02d8f: (lib.eb_walk_x, 0xc03015), 0xc03017: (lib.eb_walk_y, 0xc0329d)}
     for entry, (fn, exit_pc) in axes.items():
@@ -467,8 +536,8 @@ def check_first_walk(emu, lib):
                                       "down", "down+left", "left", "up+left")):
         emu.load_state(state)
         expected = [direction]
-        if direction in (0, 2):
-            expected.append(7 if direction == 0 else 3)  # slide around the bed
+        if direction in slides:
+            expected.append(slides[direction])
         pending = None
         for _ in range(128):
             hit = emu.step(keys)
@@ -496,11 +565,11 @@ def check_first_walk(emu, lib):
                         break
         else:
             raise ValueError(f"walk timeout: {keys}")
-    print(f"ebgsb: {count} dry-floor candidate coordinates matched across eight directions")
-    check_walk_collision(emu, lib, state)
+    print(f"{game}: {count} dry-floor candidate coordinates matched across eight directions")
+    check_walk_collision(emu, lib, state, game)
 
 
-def check_walk_collision(emu, lib, state):
+def check_walk_collision(emu, lib, state, game):
     """Replay each held direction, including repeated contacts at walls."""
     emu.unwatch()
     for pc in (0xc0449b, 0xc0404f, 0xc05b7b, 0xc0460f, 0xc046fe):
@@ -558,7 +627,7 @@ def check_walk_collision(emu, lib, state):
                 pending = None
     if not blocked or not slides or blocked+slides >= calls or accepted != calls-blocked:
         raise ValueError("missing bedroom contact cases")
-    print(f"ebgsb: {calls} map decisions matched ({accepted} moved, {blocked} blocked, {slides} redirected)")
+    print(f"{game}: {calls} map decisions matched ({accepted} moved, {blocked} blocked, {slides} redirected)")
 
 
 def check_names(game, image, presses, speed=2):
@@ -653,11 +722,11 @@ def check_names(game, image, presses, speed=2):
                     if (emu.read(base+25, 14) != bytes(member_seed.items)
                             or emu.read(base+69, 2) != member_seed.scale.to_bytes(2, "little")):
                         raise ValueError(f"{game}: member {i} initial state")
-                foreground = trace_intro(emu, game, lib, speed, image)
-                if not ebb and not presses:
-                    check_first_walk(emu, lib)
+                intro = trace_intro(emu, game, lib, speed, image)
+                if not presses:
+                    check_first_walk(emu, lib, game, intro)
                 print(f"{game}: speed {speed}, {presses} A/field, {len(levels)} levels, RNG, party and "
-                      f"intro ${int.from_bytes(foreground, 'little'):06X} verified")
+                      f"intro ${intro.foreground:06X} verified")
                 return
             index, dest, width, length = fields[0]
             if hit.pc == page:

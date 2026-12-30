@@ -2,6 +2,8 @@
 from collections import Counter
 from struct import unpack_from
 
+from tools.port.beginnings_art import first_room
+
 
 def layer(vram, index, count):
     # $C4:7370: SNES tile bases 0/$1000 and maps $5800/$5C00 (words).
@@ -148,7 +150,9 @@ def scene_header(emu, image, path):
             raise ValueError("intro line reconstruction mismatch")
     data.update(lines=pool, line_offsets=line_offsets, starts=starts,
                 offsets=offsets, double=double)
+    first_room(emu, image, path, data)
     with path.open("w") as out:
         for key, values in data.items():
-            out.write(f"static const uint16_t intro_{key}[] = {{")
+            bits = 8 if key == "collision" else 16
+            out.write(f"static const uint{bits}_t intro_{key}[] = {{")
             out.write(",".join(map(str, values))+"};\n")

@@ -1268,3 +1268,31 @@ queue/canaries and no SRAM writes); `9417f96` added playback, timeout and
 capture/replay mocks; `154c1f1` reconciled the two-title coverage docs.
 Rechecked `make`, `make -C port reset-thumb-check`, the 25 combined source
 and fidelity tests and `git diff --check`. New manual assignments queued.
+
+### EBBR playable bedroom after the opening roll
+
+`$C4:9E58` now leads to the time caption (`$F8:AF3F`, font `$C3:F084`),
+then the EBBR room rather than the party preview. The renderer builds the
+caption from glyphs and uses separate tile layers for terrain and player,
+the EBBR collision ring and 16 directional poses. The GBA camera applies
+the (8,32) crop, a one-tick position lag and two-tick sprite pipeline.
+On the visual route the caption starts at +273, black at +537, room fade
+at +709, input at +717. Rounding to nearest per channel is required here;
+the Onett fade still truncates. B exits to the development preview.
+
+The host follows the nested `$C1:86B1` calls and checks the `$C0:75DD`
+kind-8 handoff to `$F3:FFA6`. A first host run caught a timing assumption:
+the naming/RNG path (confirm +220) reaches dequeue at +705 vs +706 on
+the artwork path (confirm +200). Both schedules are fixed, not searched.
+Verified both sets of `$C0:2D8F/3017/404F/449B/5B7B` entry contracts and
+20 candidate axes per game: EBBR 768 decisions (220 moved, 548 blocked,
+30 slides), EBGSB 696 (280, 416, 46). `$F3:FFA6` script flag effects,
+general field interactions, battle and gameplay saving remain outstanding.
+
+`make`, fresh scene capture, `make collection-check` and `git diff --check`
+passed. Both links matched 39 new transition and 254 consecutive EBBR
+field frames exactly, including held input during fade, idle, wall slides,
+reversal and diagonals. Probe: 514 comparisons, EBBR 328/328 unique PNGs,
+EBGSB 183/183, both restart checks. Standalone: 343 comparisons including
+return through the selector, unchanged SRAM and the EBGSB upstairs route.
+Development link 433,840 bytes before padding. No hardware tests.

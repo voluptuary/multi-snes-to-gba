@@ -121,7 +121,7 @@ def main(checks, images):
             if picture(gba).tobytes() != screen.tobytes():
                 raise ValueError("Beginnings did not return to the first cartridge")
             ebbr_save = save_bytes()[:8192]
-            print("mGBA: standalone EBBR title, roll, unchanged review SRAM and selector return verified")
+            print("mGBA: standalone EBBR title, roll, bedroom, unchanged review SRAM and selector return verified")
     path = MENU_CART.with_name("launcher-preview.png")
     preview.crop((720, 0, 1200, 160)).save(path.with_name("selection.png"))
     preview.resize((2400, 320), Image.Resampling.NEAREST).save(path)

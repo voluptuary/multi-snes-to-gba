@@ -1,6 +1,7 @@
 """Button-only checkpoints shared by the two native collection links."""
 from PIL import Image
 
+from tools.port.beginnings_art import AFTER_ROLL, BEDROOM
 from tools.port.fidelity import picture
 
 
@@ -61,5 +62,15 @@ class Playback:
             if line in (2, 5, 14):
                 preview.paste(screen, ((2, 5, 14).index(line)*240, 0))
         preview.save(self.checks.folder / "intro-preview.png")
-        self.advance(0, timing[-1]-timing[0]+24-elapsed)
+        # Stop immediately before the first completed frame after $C4:9E58.
+        self.advance(0, timing[-1]-timing[0]-1-elapsed)
         print(f"Beginnings: 29 source crops, {different} one-step color differences")
+        shots = self.checks.replay(self.gba, AFTER_ROLL, self.advance, (314,))
+        shots += self.checks.replay(self.gba, BEDROOM, self.advance, (20, 92))
+        for i, screen in enumerate(shots):
+            preview.paste(screen, (240*i, 0))
+        preview.save(self.checks.folder / "beginnings-room-preview.png")
+        print(f"Beginnings: {len(AFTER_ROLL.samples)} transition and "
+              f"{len(BEDROOM.samples)} bedroom frames matched")
+        self.advance(2, 3)  # development exit to party preview
+        self.advance(0, 12)

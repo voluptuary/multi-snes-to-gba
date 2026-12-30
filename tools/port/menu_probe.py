@@ -73,7 +73,7 @@ def scene_assets(refresh=False):
     inputs = {game: sha256(image).hexdigest() for game, image in verified_images()}
     inputs.update(pillow=pillow, core=digest(Path(environ.get("SNES9X_CORE") or DEFAULT_CORE)))
     for module in ("emu/frontend", "port/menu_art", "port/intro_art",
-                   "port/onett_art", "port/fidelity"):
+                   "port/beginnings_art", "port/onett_art", "port/fidelity"):
         inputs[module] = digest(ROOT / f"tools/{module}.py")
     manifest = BUILD / "scene-assets.json"
     if not refresh and manifest.exists():

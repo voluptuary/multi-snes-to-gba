@@ -1,7 +1,7 @@
 #include "eb_intro.h"
 #include "eb_save.h"
 
-/* EBGSB: style zero, no water or speed boost. A=direction, X=surface
+/* Both initial rooms: style zero, no water or speed boost. A=direction, X=surface
  * flags, caller D+14 holds the coordinate. The two CLC/ADC chains at
  * $C0:3000 and $C0:3288 each propagate low-word carry to the high word.
  * Unsigned addition wraps both words; N/Z/V and final C are not consumed.
@@ -85,7 +85,7 @@ static uint16_t horizontal_slide(const uint8_t *ring, uint16_t x, uint16_t y,
 }
 
 // SRC: $C0:5B7B | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
-/* EBGSB A=x, X=y, D+14=direction. Unsigned comparisons
+/* Both initial rooms: A=x, X=y, D+14=direction. Unsigned comparisons
  * model CMP/BCS and BEQ; 16-bit coordinates wrap. No arithmetic flags
  * escape the call. $FFFF/$FF00 preserve the blocking bits in A. */
 static uint16_t map_collision(const uint8_t *ring, uint16_t x, uint16_t y,
@@ -185,7 +185,7 @@ void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
 // SRC: $C0:75DD | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 uint32_t eb_queue_take(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
 {
-    /* EBGSB cold map path only. $C0:75DD consumes one queued event:
+    /* Cold map paths only. $C0:75DD consumes one queued event:
      * INC/AND wrap the read index, not the write index. The source does
      * not test pending, clear slots or advance write. Native guards
      * reject null, read>=4, an empty ring (read==write) or a kind/script
@@ -315,6 +315,18 @@ uint32_t eb_intro_loaded(eb_intro_t *intro)
         /* $C4:9DC9..9DF3: variant 1, command 09 starts a 32px scroll. */
         intro->scene_text = 0xf8ad65;
         intro->phase = EB_INTRO_SCROLL;
+        return 1;
+    }
+
+    /* EBBR only: the last 09 has scrolled out; the time caption and
+     * world load have completed. Project the kind-8 handoff, not the
+     * intervening script effects or the $F3:FFA6 flag program. */
+    if (intro->phase == EB_INTRO_TEXT && intro->foreground == 0xf3febe &&
+        intro->scroll_y == 30*32 && !intro->scroll) {
+        if (!eb_queue_take(&intro->queue, 8, 0xf3ffa6))
+            return 0;
+        intro->resume = 0xf3ffa6;
+        intro->phase = EB_INTRO_FADE;
         return 1;
     }
 

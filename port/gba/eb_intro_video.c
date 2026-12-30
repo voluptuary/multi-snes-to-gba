@@ -41,6 +41,87 @@ static void brightness(uint16_t level)
     }
 }
 
+static uint32_t wait_frame(void)
+{
+    eb_vblank();
+    return IO(0x130) & 2;
+}
+
+/* $C4:9E58 exit. The time caption and EBBR room round channels to
+ * nearest, unlike the Onett fade tables. For 0..472, n*4370 >> 16
+ * exactly computes n/15, with no division in the VBlank loop. */
+static uint16_t rounded_color(uint16_t c, uint16_t level)
+{
+    uint32_t r = (((c & 31u)*level+7)*4370u) >> 16;
+    uint32_t g = ((((c >> 5) & 31u)*level+7)*4370u) >> 16;
+    uint32_t b = ((((c >> 10) & 31u)*level+7)*4370u) >> 16;
+    return r | (g << 5) | (b << 10);
+}
+
+static void beginnings_room(eb_intro_t *intro)
+{
+    volatile uint16_t *pal = (volatile uint16_t *)0x05000000;
+    /* The first completed frame after $C4:9E58 is +1. Reuse the
+     * black intervals to prepare Mode 4, then the new Mode 0 tile pool. */
+    for (uint16_t t = 31; t < 709; ++t) {
+        if (!wait_frame()) return;
+        if (t == 31) {
+            eb_blackout();
+            fill16(0x06000000, 0, 240*160/2);
+            copy16(0x06000000+240*(103-32), intro_caption, sizeof(intro_caption)/2);
+            pal[0] = 0;
+        }
+        if (t >= 273 && t < 537) {
+            uint16_t level = t < 315 ? 1+(t-273)/3 : t < 495 ? 15 : 14-(t-495)/3;
+            pal[1] = rounded_color(0x6fff, level);
+            IO(0x50) = IO(0x54) = 0;
+            IO(0) = 0x404;
+        }
+        if (t == 537) {
+            eb_blackout();
+            copy16(0x06000000, intro_room_tiles, sizeof(intro_room_tiles)/2);
+            fill16(0x0600c000, 0, 3*1024);
+            copy16(0x0600c800, intro_room_map, 512);
+            IO(8) = 0x1880;
+            IO(10) = 0x5981;
+            IO(0x10) = 0;
+            IO(0x12) = 1; /* actor top at source y=87, not Onett's 88 */
+        }
+        if (t == 707 && !eb_intro_loaded(intro)) return;
+    }
+
+    eb_walk_position_t pos = {(uint32_t)intro->x << 16, (uint32_t)intro->y << 16};
+    uint16_t facing = intro->direction, ticks = 6;
+    uint16_t pose = 2*facing, queued = pose, fade = 0;
+    while (wait_frame()) {
+        if (fade <= 28) {
+            if (!(fade & 1))
+                for (uint16_t i = 0; i < sizeof(intro_room_colors)/2; ++i)
+                    pal[i] = rounded_color(intro_room_colors[i], 1+fade/2);
+            IO(0x50) = IO(0x54) = 0;
+            IO(0) = 0x300;
+            ++fade;
+        }
+        /* Room origin (7936,3328); crop (8,32), leader (128,112).
+         * The camera displays last tick's position. The new sprite
+         * reaches the display one tick later than its movement. */
+        IO(0x14) = (pos.x >> 16)-(7936+120);
+        IO(0x16) = (pos.y >> 16)-(3328+79);
+        volatile uint16_t *actor = (volatile uint16_t *)0x0600c000;
+        for (uint16_t i = 0; i < 8; ++i)
+            actor[(7+i/2)*32+14+i%2] = intro_actors[pose*8+i];
+        if (fade <= 8) continue; /* first controllable tick +717 */
+        pose = queued;
+        uint16_t dir = eb_walk_direction(~IO(0x130));
+        uint16_t moved = eb_walk_step(&pos, intro_collision, dir);
+        if (dir < 8 && facing != dir)
+            facing = dir;
+        else
+            ticks = moved ? (ticks+1) & 15 : ticks & 7;
+        queued = facing*2+(ticks >> 3);
+    }
+}
+
 static void beginnings(eb_intro_t *intro)
 {
     if (intro->phase != EB_INTRO_SCENE_LOAD || intro->bg_a != 0x122 || intro->bg_b != 0x121)
@@ -48,13 +129,12 @@ static void beginnings(eb_intro_t *intro)
     load_layers();
     eb_intro_loaded(intro);
     uint16_t line = 0, next = 0;
-    for (uint16_t frame = intro_starts[0]; frame <= intro_starts[30]+16; ++frame) {
-        eb_vblank();
-        if (!(IO(0x130) & 2)) break; /* Development exit to party preview. */
+    for (uint16_t frame = intro_starts[0]; frame < intro_starts[30]+30; ++frame) {
+        if (!wait_frame()) return; /* Development exit to party preview. */
         if (frame <= intro_starts[0]+16)
             brightness(frame-intro_starts[0]);
         if (frame >= intro_starts[30])
-            brightness(intro_starts[30]+16-frame);
+            brightness(15-(frame-intro_starts[30])/2);
         if (line < 30 && frame == intro_starts[line+1]) {
             ++line;
             if (line < 30) {
@@ -82,6 +162,7 @@ static void beginnings(eb_intro_t *intro)
         IO(0x1a) = 33-y;
         IO(0) = 0x0700;
     }
+    beginnings_room(intro);
 }
 
 /* Onett flyover only. Select the next 64-tile row in the 512x256
@@ -131,12 +212,6 @@ static void caption(uint16_t shot, const uint8_t *name)
     }
     fill16(0x06000000, 0, 240*160/2);
     copy16(0x06000000+240*(103-32), (const uint16_t *)dst, 240*16/2);
-}
-
-static uint32_t wait_frame(void)
-{
-    eb_vblank();
-    return IO(0x130) & 2;
 }
 
 static void scale_palette(const uint16_t *colors, uint16_t count, uint16_t level)
