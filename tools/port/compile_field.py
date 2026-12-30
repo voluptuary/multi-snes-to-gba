@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from struct import unpack_from
 
+from tools.port.compile_queue import lower_queue, queue_leaves
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, lower
 from tools.port.reset_contracts import ROOT, verified_images
 
@@ -72,6 +73,8 @@ def compile_field(folder: Path = BUILD) -> None:
     for game, image in verified_images():
         leaves = field_leaves(image)
         code = "".join(lower(image, leaf) for leaf in leaves)
+        queue = queue_leaves()
+        code += "".join(lower_queue(image, leaf) for leaf in queue)
         if routines is not None and code != routines:
             raise UnsupportedLeaf("field logic diverges between patches; split the native bindings")
         routines = code
@@ -83,7 +86,7 @@ def compile_field(folder: Path = BUILD) -> None:
             table_bytes=2*len(values),
             records=Counter(k for entries in sectors for _, _, k, _ in entries),
             routines=[dict(entry=f"${leaf.start:06X}", end_exclusive=f"${leaf.end:06X}",
-                           signature=leaf.signature) for leaf in leaves])
+                           signature=leaf.signature) for leaf in leaves+queue])
     if routines is None or set(report) != {"ebbr", "ebgsb"}:
         raise UnsupportedLeaf("both patches required")
     generated = routines+"".join(tables)
@@ -92,7 +95,7 @@ def compile_field(folder: Path = BUILD) -> None:
     temp.write_text(generated)
     temp.replace(header)
     (folder / "field-build.json").write_text(json.dumps(report, indent=2)+"\n")
-    print("Field compiler: two shared native leaves and both sector indexes generated")
+    print("Field compiler: two movement and three event leaves plus both sector indexes generated")
 
 
 if __name__ == "__main__":

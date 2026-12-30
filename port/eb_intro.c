@@ -300,6 +300,9 @@ uint16_t eb_lamp_step(eb_lamp_t *lamp, const eb_walk_position_t *leader,
 }
 
 // SRC: $C0:64E3 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+#ifndef EB_COMPILED_FIELD
+/* ROM-free host equivalents. Cartridge links use the decoded record
+ * transfers emitted in eb_field.h, with the same native queue layout. */
 void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
 {
     /* CMP/BEQ suppresses the current kind, not the most recent enqueue.
@@ -313,6 +316,17 @@ void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
     queue->pending = 1;
 }
 
+static uint16_t eb_queue_head_kind(const eb_event_queue_t *queue)
+{
+    return queue->kinds[queue->read & 3];
+}
+
+static uint32_t eb_queue_head_script(const eb_event_queue_t *queue)
+{
+    return queue->scripts[queue->read & 3];
+}
+#endif
+
 // SRC: $C0:75DD | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 uint32_t eb_queue_take(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
 {
@@ -325,11 +339,11 @@ uint32_t eb_queue_take(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
     if (!queue)
         return 0;
     const uint16_t slot = queue->read;
-    if (slot >= 4 || slot == queue->write || queue->kinds[slot] != kind ||
-        queue->scripts[slot] != script)
+    if (slot >= 4 || slot == queue->write || eb_queue_head_kind(queue) != kind ||
+        eb_queue_head_script(queue) != script)
         return 0;
     queue->pending = 0;
-    queue->current = queue->kinds[slot];
+    queue->current = kind;
     queue->read = (slot + 1) & 3;
     return 1;
 }

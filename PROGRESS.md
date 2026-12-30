@@ -1593,3 +1593,23 @@ constants and scalar states generate independent boundary cases.
 not an established gameplay call. These test binaries never enter either
 cartridge. 822/764 direct targets remain excluded and each disassembly
 still has 33 issues. Ten synthetic compiler tests and `make` passed.
+
+### Linked event ring compiler
+
+Both cartridge links now compile the enqueue operation `$C0:64E3` and
+the head kind/script reads `$C0:6537/654E` from each patch. The converter
+checks the six-byte index calculation, suppression edge, caller DP offsets,
+word order, wrap and pending write. It maps these to separate native
+kind/script arrays used in the existing cold queue path, not a WRAM image.
+`$C0:654E` returns both halves via caller D+6/D+8. The pending value comes
+from the instruction operand. An in-memory one-bit audit of each patch's
+149 bytes rejected 1,176 changes and translated the other 16 differently;
+none passed unnoticed.
+
+`make collection-hardware-test` passed 79 tests and 23,468 field cases
+per link. Queue probes contributed 1,536 EBBR and 2,048 EBGSB cases,
+covering all four slots, current-kind suppression, wrap, full-width IDs,
+guards and each game's distinct door-script values as data. All image
+references passed on both links and staged sizes. `make collection-patch-check`
+passed 1,450 comparisons on the applied 216,956-byte development delta.
+This does not execute general door scripts or establish hardware timing.

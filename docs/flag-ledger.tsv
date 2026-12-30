@@ -59,7 +59,10 @@ $C0:64D4	eb_party_ready	16	16	$7E	$C0	verified
 # may use X=8; do not generalize the foreground caller's entry widths.
 $C4:6881	eb_intro_schedule	16	16	$7E	$C4	verified
 $C4:6594	eb_intro_lock	16	16	$7E	$C4	verified
-$C0:64E3	eb_event_enqueue	16	16	$7E	$C0	verified
+$C0:64E3	eb_event_enqueue	16	16	$7E	$C0	lifted
+# Four-slot event queue probes; script result in caller D+6 and D+8.
+$C0:6537	eb_queue_head_kind	16	16	$7E	$C0	lifted
+$C0:654E	eb_queue_head_script	16	16	$7E	$C0	lifted
 # EBGSB only before first foreground script.
 $C2:165E	eb_intro_flag	16	16	$7E	$C2	verified
 $C1:FEC9	eb_intro_speed	16	16	$7E	$C1	verified

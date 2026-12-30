@@ -7,8 +7,9 @@ from struct import pack, unpack
 from subprocess import run
 
 from collection.disasm import trace
-from tools.port.check_field import check_direction, check_objects, check_surface
+from tools.port.check_field import check_direction, check_objects, check_queue, check_surface
 from tools.port.compile_field import BUILD, compile_field
+from tools.port.compile_queue import lower_queue, queue_leaves
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, lower
 from tools.port.reset_contracts import ROOT, verified_images
 from tools.port.routine_probe import RAM, ProbeError, Thumb, comparison_report, source_calls
@@ -196,12 +197,37 @@ def compare(game: str, machine: Thumb, candidate, cases) -> int:
     return count
 
 
+def audit_binding(image, leaves, translate):
+    """A strict record rule must consume every source bit it claims.
+
+    This applies to complete templates only, not routines with intentionally
+    dead fields. Mutations are host-only, never run or published.
+    """
+    copy = bytearray(image)
+    rejected = changed = 0
+    for leaf in leaves:
+        original = translate(image, leaf)
+        for pc in range(leaf.start, leaf.end):
+            for bit in range(8):
+                copy[pc-0xc00000] ^= 1 << bit
+                try:
+                    if translate(copy, leaf) == original:
+                        raise ProbeError(f"${pc:06X} bit {bit}: unconsumed source bit")
+                    changed += 1
+                except UnsupportedLeaf:
+                    rejected += 1
+                finally:
+                    copy[pc-0xc00000] ^= 1 << bit
+    return dict(rejected=rejected, changed=changed)
+
+
 def compile_and_compare(report) -> None:
     compile_field()
     for game, image in verified_images():
         accepted, summary = discover(image)
         summary["patch_sha256"] = sha256(image).hexdigest()
         report["games"][game] = summary
+        summary["queue_binding_bits"] = audit_binding(image, queue_leaves(), lower_queue)
         required = {"leaf_c00434", "leaf_c00aa1", "leaf_c0263d", "leaf_c079ec",
                     "leaf_c2effd", "leaf_c2f04e", "leaf_c4fb42", "leaf_efe6e2",
                     "leaf_c47866", "leaf_c14012", "leaf_c14049"}
@@ -224,9 +250,11 @@ def compile_and_compare(report) -> None:
         directions = check_direction(game, (machine,))
         surfaces = check_surface(game, (machine,))
         hits, misses, doors = check_objects(game, image, (machine,))
-        summary.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses, doors=doors)
+        queue = check_queue(game, image, (machine,))
+        summary.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
+                       doors=doors, queue=queue)
         print(f"{game}: {len(cases)} automatically selected leaves, {sum(cases.values())} "
-              f"register/memory cases, {directions+surfaces+hits+misses} field checks, "
+              f"register/memory cases, {directions+surfaces+hits+misses+queue} field checks, "
               f"{len(summary['excluded'])} direct targets outside automatic selection")
 
 

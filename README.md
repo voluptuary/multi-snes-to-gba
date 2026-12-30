@@ -103,12 +103,15 @@ discovered routines stay in isolated test binaries until their callers and
 side effects are understood. See `build/native/recompile.json` for selected
 addresses, comparison counts, unhandled targets and disassembly issues.
 
-Both cartridge links already use the generated normal-walk direction and
-collision-cell routines. The field compiler also packs every sector's map
-objects in source order. The full check calls the Thumb routines from each
+Both cartridge links use generated normal-walk direction, collision-cell,
+event enqueue and queue-head routines. The compiler folds the SNES six-byte
+event records into native arrays and packs each sector's map objects in
+source order. The full check calls the Thumb routines from each
 actual cartridge and compares them with the SNES code on generated inputs.
 `build/native/field-check.json` identifies the tested cartridges and patches.
-Looking up a door does not implement its event or destination. Passing these
+All four queue slots are exercised using each patch's own door scripts as
+data. Looking up a door or moving a script ID through the queue does not
+implement that event or destination. Passing these
 checks covers only the reported routines and routes. Full-game translation,
 audio, gameplay save/resume and physical hardware validation remain open.
 

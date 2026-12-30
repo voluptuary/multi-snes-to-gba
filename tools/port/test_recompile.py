@@ -3,7 +3,9 @@ from dataclasses import replace
 from unittest import TestCase
 
 from tools.port.native_leaf import UnsupportedLeaf, decode, lower
-from tools.port.recompile import bind_probe, input_pairs, isolated_frames, probe_cases, probe_leaf
+from tools.port.recompile import (audit_binding, bind_probe, input_pairs, isolated_frames,
+                                  probe_cases, probe_leaf)
+from tools.port.routine_probe import ProbeError
 
 
 def fixture(body, frame="48 7b 69 f0 ff 5b 68"):
@@ -12,6 +14,13 @@ def fixture(body, frame="48 7b 69 f0 ff 5b 68"):
 
 
 class ProbeTests(TestCase):
+    def test_strict_binding_must_consume_every_bit(self):
+        image, leaf = fixture("a9 34 12")
+        self.assertEqual(audit_binding(image, (leaf,), lambda data, _: bytes(data)),
+                         dict(rejected=0, changed=8*len(image)))
+        with self.assertRaisesRegex(ProbeError, "C00000 bit 0"):
+            audit_binding(image, (leaf,), lambda data, _: data[1:])
+
     def test_scalar_read_write_alias_and_input_generation(self):
         image, leaf = fixture("ad 03 21 c9 11 00 8d 03 21 9c 10 21")
         bound, slots = bind_probe(image, leaf)

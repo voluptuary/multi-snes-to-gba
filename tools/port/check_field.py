@@ -1,7 +1,8 @@
 from hashlib import sha256
+from itertools import product
 from struct import pack, unpack_from
 
-from tools.port.compile_field import BUILD
+from tools.port.compile_field import BUILD, map_sectors
 from tools.port.menu_probe import MENU_CART, PROBE_CART
 from tools.port.reset_contracts import verified_images
 from tools.port.routine_probe import Cartridge, ProbeError, RAM, Thumb, comparison_report, source_calls
@@ -90,6 +91,77 @@ def check_objects(game: str, image: bytes, links: tuple[Thumb, ...]) -> tuple[in
     return hits, misses, doors
 
 
+QUEUE_GUARD = b"\x3c\xa5"*4
+
+
+def queue_snapshot(ram):
+    records = [unpack_from("<HI", ram, 0x5dea+i*6) for i in range(4)]
+    return (QUEUE_GUARD + pack("<4I4H", *(s for _, s in records), *(k for k, _ in records))
+            + bytes(ram[0x5e02:0x5e06]) + bytes(ram[0x5dc0:0x5dc2])
+            + bytes(ram[0x5d9a:0x5d9c]) + QUEUE_GUARD)
+
+
+def queue_inputs(ram, scripts, enqueue):
+    for (i, script), slot, suppress in product(enumerate(scripts), range(4),
+                                               (False, True) if enqueue else (False,)):
+        kind = (0, 2, 8, 0xffff)[(i+slot) & 3]
+        current = kind if suppress else kind ^ 0x8000
+        ram[0x5dc0:0x5dc2] = pack("<H", current)
+        ram[0x5d9a:0x5d9c] = pack("<H", i & 1)
+        for j in range(4):
+            offset = 0x5dea+6*j
+            ram[offset:offset+6] = pack("<HI", 0x8000+j, 0x12345678+j)
+        if enqueue:
+            ram[0x1d0e:0x1d12] = pack("<I", script)
+            ram[0x5e02:0x5e06] = pack("<HH", i & 3, slot)
+        else:
+            ram[0x5e02:0x5e06] = pack("<HH", slot, i & 3)
+            offset = 0x5dea+6*slot
+            ram[offset:offset+6] = pack("<HI", kind, script)
+            ram[0x1d06:0x1d0a] = pack("<I", script ^ 0xffffffff)
+        yield kind, script
+
+
+def check_queue(game: str, image: bytes, links: tuple[Thumb, ...]) -> int:
+    """Probe all ring indices and this patch's own type-2 event arguments.
+
+    Exercise data transfer, not script execution. Project $7E's interleaved
+    six-byte records to the native arrays without sharing compiler logic.
+    """
+    scripts = {0, 0x80000000, 0xffffffff, 0xf3ffa6 if game == "ebbr" else 0xc5e70b}
+    for sector in map_sectors(image):
+        for _, _, kind, arg in sector:
+            if kind == 2:
+                scripts.add(unpack_from("<I", image, 0xf0000+arg)[0])
+    count = 0
+    for address, symbol in ((0xc064e3, "eb_queue_event"), (0xc06537, "eb_queue_head_kind"),
+                            (0xc0654e, "eb_queue_head_script")):
+        with source_calls(game, address, "RTL") as (ram, invoke):
+            enqueue = address == 0xc064e3
+            for kind, script in queue_inputs(ram, sorted(scripts), enqueue):
+                initial = queue_snapshot(ram)
+                source = invoke(kind)
+                if source["m8"]:
+                    raise ProbeError(f"{game} ${address:06X}: unexpected M8 return")
+                expected = queue_snapshot(ram)
+                args = (kind, script) if enqueue else ()
+                result = None
+                if address == 0xc06537:
+                    result = source["a"]
+                elif address == 0xc0654e:
+                    result = unpack_from("<I", ram, 0x1d06)[0]
+                for cart in links:
+                    cart.cpu.mem_write(RAM, initial)
+                    actual = cart.call(symbol, RAM+len(QUEUE_GUARD), *args)
+                    after = bytes(cart.cpu.mem_read(RAM, len(initial)))
+                    if after != expected or (result is not None and actual != result):
+                        raise ProbeError(f"{game} {cart.digest} ${address:06X} "
+                                         f"kind={kind} script={script:#x} initial={initial.hex()} "
+                                         f"expected={expected.hex()}/{result} got={after.hex()}/{actual}")
+                count += 1
+    return count
+
+
 def check_links(report) -> None:
     links = (Cartridge(MENU_CART, BUILD / "menu-cart.elf"),
              Cartridge(PROBE_CART, BUILD / "menu-probe.elf"))
@@ -100,9 +172,11 @@ def check_links(report) -> None:
         directions = check_direction(game, links)
         surfaces = check_surface(game, links)
         hits, misses, doors = check_objects(game, image, links)
-        result.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses, doors=doors)
+        queue = check_queue(game, image, links)
+        result.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
+                      doors=doors, queue=queue)
         print(f"{game}: both Thumb links match SNES9x on {directions} inputs, {surfaces} cells, "
-              f"{hits} objects ({doors} doors) and {misses} misses")
+              f"{hits} objects ({doors} doors), {misses} misses and {queue} queue cases")
 
 
 if __name__ == "__main__":
