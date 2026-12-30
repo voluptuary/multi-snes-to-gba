@@ -154,7 +154,7 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 
 ## flint
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Add independent synthetic regression checks for the PCM oracle.
 Edit only new `tools/port/test_audio_reference.py`, new
@@ -183,7 +183,7 @@ external tools or new packages. Test `reference(mode, frame)` only for audio.
    wait operand changes the reported wait. No production edits. Run
    `python3 -m unittest -v tools.port.test_opening_scripts` and shared gates.
 
-**Result:** —
+**Result:** Added ROM-free `tools/port/test_audio_reference.py` and `tools/port/test_opening_scripts.py` (new files only; this slot only). Audio: independent oracle computes 8 voice PCM streams with the probe's specified LCG (seed=1, continuous across voices) and signed conversion (`((seed>>24)^128)-128`), then advances a stateful 16.16 phase accumulator per voice sequentially from frame 0 with wrap every 256 samples (`length=256<<16`, step=`32768+7439*voice`)—no direct frame-index formula and no internal helper logic copied. For frames 0,1,2,63 and modes 1..4 compared every byte of both returned channels against `reference(mode, frame)` (304 samples each). Confirmed unused-side silence (mode 1 right, mode 2 left all-zero while active side nonzero), signed conversion/range, and arithmetic negative rounding (`-1>>8==-1`, `-256>>8==-1`, `-257>>8==-2`, saturation to -128). Confirmed mono averages raw left+right sums before quantization (explicit diverging case 511/1: raw-avg-then-quantize=1 vs quantized-then-avg=0) and mode 4 returns original right sum as channel 1 while mono channel matches raw-averaged oracle. Synthetic signal does not demonstrate saturation/clipping at mix output (gap noted; no saturation claim). Opening scripts: synthetic zeroed bytearrays + `struct.pack_into` + artificial locations only. Rejections requiring `UnsupportedLeaf`: wrong EBBR gate, wrong EBGSB entry/return gates, nonzero EBGSB return script pointer, malformed EBBR/EBGSB condition and enqueue opcodes, invalid EBGSB queued target (wrong target opcode), wrong EBGSB delayed effect. Valid EBGSB wait-operand-only change (0x05->0x3C) changed reported `light_wait` while script/target bytes before and after the wait byte remained identical. PASS: `python3 -m unittest -v tools.port.test_audio_reference` (4 tests, 0.387s, OK). `python3 -m unittest -v tools.port.test_opening_scripts` (13 tests, 0.005s, OK). `make` PASS. `make -C port contracts` PASS. `git diff --check` PASS. Limitations: synthetic/unit-only; no audio files, game material, hardware/emulator, real probe changes, or gameplay audio coverage claim; build not wired (Astra to add module).
 
 ### Previous flint assignment — map conversion
 
