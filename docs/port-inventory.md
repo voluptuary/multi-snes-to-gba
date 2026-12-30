@@ -132,6 +132,7 @@ Notes: this is a traced new-game projection (fourth-member silent growth / initi
 
 **Exported C functions**
 - `void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script);`
+- `uint32_t eb_queue_take(eb_event_queue_t *queue, uint16_t kind, uint32_t script);`
 - `uint32_t eb_intro_set_flag(eb_intro_t *intro, uint16_t id, uint16_t value);`
 - `uint32_t eb_intro_prepare(eb_intro_t *intro, uint32_t game, uint32_t speed);`
 - `uint32_t eb_intro_start(eb_intro_t *intro);`
@@ -152,10 +153,10 @@ Notes: this is a traced new-game projection (fourth-member silent growth / initi
 | `$C1:86B1` | `eb_intro_foreground` | 16 | 16 | `$7E` | `$C1` | verified |
 | `$C1:86B1` | `eb_intro_nested_ebbr` | 16 | 8 | `$7E` | `$C1` | verified |
 | `$C4:9D6A` | `eb_intro_scene_ebbr` | 16 | 16 | `$7E` | `$C4` | verified |
-| `$C0:75DD` | `eb_intro_dequeue_ebgsb` | 16 | 16 | `$7E` | `$C0` | verified |
+| `$C0:75DD` | `eb_queue_take` | 16 | 16 | `$7E` | `$C0` | verified |
 | `$C4:9D1E` | `eb_intro_scroll_ebbr` | 16 | 16 | `$7E` | `$C4` | verified |
 
-Notes: `$C2:165E` is cited multiple times (prepare/start/loaded paths) and has one ledger contract (M16/X16). `$C1:86B1` is cited with two distinct ledger rows (outer foreground M16/X16, nested EBBR M16/X8); the native code specializes the verified path and does not execute script bytes. Native adapters/guards include `eb_intro_set_flag` bounds/null guard (safety guard, not a claimed SNES branch) and explicit load/scroll barriers; no general event-script interpreter is implemented.
+Notes: `$C2:165E` is cited multiple times (prepare/start/loaded paths) and has one ledger contract (M16/X16). `$C1:86B1` is cited with two distinct ledger rows (outer foreground M16/X16, nested EBBR M16/X8); the native code specializes the verified path and does not execute script bytes. `$C0:75DD` `eb_queue_take` is EBGSB cold-map only (not EBBR): native guards reject null, `read>=4`, `read==write` (empty), or kind/full-32-bit-script mismatch (including bank byte) with no writes; on success it clears `pending`, sets `current=kinds[read]`, advances `read=(read+1)&3`, and does not clear slots, test pending, or advance write. `eb_intro_loaded` uses it only for the verified cold-map dequeue (`kind==8`, `script==0xC5E70B`, flag 18 clear). Native adapters/guards also include `eb_intro_set_flag` bounds/null guard (safety guard, not a claimed SNES branch) and explicit load/scroll barriers; no general event-script interpreter is implemented.
 
 ## `port/gba/eb_intro_video.c` (GBA intro display harness)
 
@@ -199,6 +200,7 @@ Notes: native GBA Mode 0/Mode 4 display specialization. It renders the Beginning
 Source of truth: `tools/port/fidelity.py` (`Route`, `Fidelity`), `tools/port/check_menu_probe.py`, `tools/port/check_launcher_art.py`, `tools/port/onett_art.py`, `tools/port/test_fidelity.py`.
 
 - **Route shape:** `Route(game, name, segments, samples)`. `segments` is a tuple of `(frame_count, buttons)`; `buttons` is a `+`-joined SNES-style key string (`a,b,select,start,right,left,up,down,r,l`) or empty for idle. `steps()` yields `(tick, buttons_or_0, keys_mask)` with relative ticks starting at 0 (tick 0 is the first input frame). `samples` must be sorted unique frame indices within the route duration. `capture(emu, folder)` replays on a matching source emulator and saves cropped `folder/{name}-ref-{tick}.png` frames.
+- **Shared playback order:** `tools/port/scene_checks.py` `Playback.advance(keys, frames)` presses `keys` once, then advances exactly `frames` GBA frames (`frames <= 0` raises). `beginnings_roll()` presses A only on the first three synchronization frames (up to 12 frames waiting for `DISPCNT==0x700`), then advances by source intro timing deltas.
 - **Matching state / adding a route:** start from a known scene entry (e.g. after a specific menu/intro transition or loaded save state), not by searching adjacent frames. Define segments as input holds/counts from that entry, pick fixed sample ticks, capture references from the verified patch source for that same game, then replay the same route in the GBA harness and compare by exact tick. Keep route names/game IDs stable because reference filenames and cache keys use them.
 - **Per-title reference directories and patch hashes:** `Fidelity(rom, sources)` expects both verified patch sources (`ebbr`, `ebgsb`) with distinct SHA-256 hashes and loads `build/native/scene-assets.json`. The manifest's per-game input hashes must match the supplied patch hashes; reference PNGs are keyed as `<game>/<name>` and must resolve under `build/native/<game>/` with the manifest's recorded output hash. `check(...)` rejects missing/wrong-game references or changed bytes (`changed source reference`).
 - **`checks.select` / cross-game rejection:** set the active title with `checks.select("ebbr"|"ebgsb")` before checking that title's frames. A route whose `route.game` differs from the selected/active game is rejected (`cannot run`), and a live reference cannot validate a different game (`live reference cannot validate ...`). `verify_coverage()` requires every captured PNG for each game to be compared for that same game and reports uncompared/stale references.
@@ -245,4 +247,10 @@ Notes: native development harness for the standalone file-menu cartridge (`menu-
 | SPC700 audio / music/SFX playback | Unported | [docs/collection-intros.md](collection-intros.md) |
 | Real-hardware / power-cycle / whole-game acceptance | Not performed / not accepted | [docs/collection-checklist.md](collection-checklist.md) |
 
-Verification split (prior development evidence, Astra's runs; not rerun by this doc update): `menu-check` 696 map decisions; `menu-probe-check` 18 scripted room + 131 walking/return + 8 door samples (`ROOM_SAMPLES`, `WALK`, `RETURN`, `DOORS` in `tools/port/onett_art.py`); `launcher-art-check` standalone button-only test (`efc3eb7`) four references (`giygas-title-0.png`, `onett-ref-3950.png`, `door-ref-300.png`, `door-ref-444.png`) and unchanged SRAM from review through return. No hardware, power-cycle, or whole-game acceptance implied. If cited, EBGSB `$C0:449B`, `$C0:5B7B`, `$C0:7526` and `$C0:6ACA` are M=16 X=16 DBR=$7E PBR=$C0; `$CF:0615`/`$CF:04DA` are data.
+Verification split (prior development evidence, Astra's runs; not rerun by this doc update). Synthetic vs standalone: `menu-probe-check` is the synthetic `menu-probe.gba` fixture (injected in-memory SRAM/seed/growth; restart carries only SRAM bus snapshot), while `launcher-art-check` is the standalone button-only `menu-cart` cartridge (no overlay/injected save). Comparisons vs unique PNGs: fidelity counts frame comparisons separately from unique compared PNGs. B-cancellation vs saving: B navigation/backout (review/naming/file-menu/preview exit paths) is distinct from save-affecting copy/erase/setup confirmation; unchanged-SRAM checks are called out where evidenced.
+
+- `menu-check`: 696 map decisions.
+- `menu-probe-check` (synthetic): 19 scripted room + 131 walking/return + 8 door samples (`len(ROOM_SAMPLES)==19`, `WALK`, `RETURN`, `DOORS` in `tools/port/onett_art.py`); recorded probe milestone reported 221 comparisons covering all 218 generated PNGs plus live EBGSB name substitution; both synthetic restart checks passed.
+- `launcher-art-check` (standalone, recorded milestone, not the earlier aborted standalone EBBR run): same boot verified EBBR six globe phases/loop, 29 roll references (835 one-step pixels), unchanged review SRAM, selector return via B-back path, original 18-frame swap, EBGSB setup without touching the EBBR partition, EBGSB title/bedroom/landing/return, and unchanged SRAM from review through return. Recorded totals: 50 standalone frame comparisons. Historical partial smoke (`efc3eb7`) is not the current coverage claim.
+
+No hardware, power-cycle, or whole-game acceptance implied. If cited, EBGSB `$C0:449B`, `$C0:5B7B`, `$C0:7526` and `$C0:6ACA` are M=16 X=16 DBR=$7E PBR=$C0; `$CF:0615`/`$CF:04DA` are data.

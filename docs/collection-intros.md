@@ -101,19 +101,22 @@ The SNES source frames are 256x224; the GBA viewport is 240x160. Checks crop sou
 
 ### Automated (local mGBA / host checks)
 
+Counts below distinguish development evidence kinds: **synthetic** checks use the test-only `menu-probe.gba` with injected in-memory SRAM/seed/growth fixtures (no `.sav`/ROM written; `--restart` carries only the SRAM bus snapshot), while **standalone** checks use the button-only `menu-cart` cartridge with no overlay/injected save. Fidelity reports count frame **comparisons** (including live/reference checks) separately from unique compared PNGs; B-button navigation/cancellation is distinct from saving (copy/erase/setup confirmation write save records; naming/review/preview B paths do not imply a save).
+
 - `make -C port menu-check`: host-side file-menu trace for both verified images (`ebbr`/`ebgsb`), including file rows, copy, confirmed erase, and setup paths against traced patch behavior.
 - `make -C port reset-thumb-check`: standalone Thumb reset/save/menu checks (development harness, not a cartridge).
-- `make -C port menu-probe-check` (`tools/port/check_menu_probe.py`, test-only `menu-probe.gba` fixture):
-  - opens the test-only probe cartridge in mGBA and injects synthetic SRAM/seed/growth fixtures in memory (no `.sav` or ROM file written); the `--restart` path carries only the SRAM bus snapshot to a fresh process.
+- Shared playback order (`tools/port/scene_checks.py`): `Playback.advance(keys, frames)` presses `keys` once, then advances exactly `frames` GBA frames (positive `frames` required). `beginnings_roll()` presses A only on the first three frames while synchronizing to Mode 0 (`DISPCNT==0x700`) within 12 frames, then advances by source intro timing deltas.
+- `make -C port menu-probe-check` (`tools/port/check_menu_probe.py`, synthetic `menu-probe.gba` fixture):
+  - opens the test-only probe cartridge in mGBA and injects synthetic SRAM/seed/growth fixtures in memory; the `--restart` path carries only the SRAM bus snapshot to a fresh process.
   - checks both launcher choices and synthetic SRAM isolation/prefix behavior.
-  - verifies copy/delete/restart behavior and retained-row restart case.
-  - exercises setup choices (speed/sound/window) and naming flow.
-  - **Beginnings:** 29 source crops compared, reports one-step additive-color differences (835 in the current baseline), then preview/B/restart behavior.
-  - **Onett:** three pans and captions matched against 24 source crops; then custom six-byte house-caption test (replaces the default name with `AAAAAA`, replays confirmation, compares the house-caption frame to a source capture made through actual inputs).
-  - **Bedroom:** 18 scripted room crops and 131 D-pad-driven walk/return crops (93 west, 38 return) plus 8 door-transition crops. The static 64×64 collision ring feeds one native step per VBlank. BG1 wraps through two screen blocks; BG0 displays a centered actor. Only the westward walk, stop and reversal are visually checked; `menu-check` separately compares map decisions in all eight directions.
+  - verifies copy/delete/restart behavior and retained-row restart case (save-affecting operations) and setup choices (speed/sound/window).
+  - exercises naming flow; B/Nope navigation returns through naming/review without treating naming as a saved gameplay record.
+  - **Beginnings:** 29 source crops compared, reports one-step additive-color differences (835 in the recorded baseline), then preview/B/restart behavior.
+  - **Onett:** three pans and captions matched against 24 source crops; then custom six-byte house-caption test (replaces the default name with `AAAAAA`, replays confirmation, compares the house-caption frame to a live source capture made through actual inputs).
+  - **Bedroom (EBGSB):** 19 scripted room crops (`ROOM_SAMPLES`, actual `len(ROOM_SAMPLES)`) and 131 D-pad-driven walk/return crops (93 west, 38 return) plus 8 door-transition crops. The static 64×64 collision ring feeds one native step per VBlank. BG1 wraps through two screen blocks; BG0 displays a centered actor. Only the westward walk, stop and reversal are visually checked; `menu-check` separately compares map decisions in all eight directions.
 - `make -C port launcher-art-check` (`tools/port/check_launcher_art.py`, standalone `menu-cart` cartridge):
   - verifies automatic Nintendo/credits/splash cards and selector swap/art in mGBA.
-  - continues button-only through EBGSB title, default naming/setup confirmation, Onett/bedroom/landing/return, and checks unchanged SRAM from review through return (no overlay/injected save).
+  - recorded standalone milestone (not the earlier aborted standalone EBBR run): same boot verifies EBBR six globe phases/loop, 29 roll references (835 one-step pixels), unchanged review SRAM, selector return via all five EBBR fields/B-back path, original 18-frame swap, EBGSB setup without touching the EBBR partition, EBGSB title/bedroom/landing/return, and unchanged SRAM from review through return (no overlay/injected save). Recorded totals: 50 standalone frame comparisons (EBBR 35/EBGSB 15 in that run); probe 221 comparisons covering all 218 generated PNGs plus live EBGSB name substitution; both synthetic restart checks passed.
 
 ### Manual / not automated
 
@@ -133,7 +136,7 @@ M/X widths are 8/16-bit register widths at the verified entry state.
 | `$C1:86B1` `eb_intro_nested_ebbr` (nested EBBR call) | 16 | 8 | `$7E` | `$C1` | represented by the specialized EBBR foreground path | Nested EBBR call enters with X=8 while the outer foreground entry is M16/X16. The native code does not execute 65816 code; it preserves the verified continuations. |
 | `$C4:9D6A` `eb_intro_scene_ebbr` | 16 | 16 | `$7E` | `$C4` | `eb_intro_start` records EBBR BG pair; `beginnings` loads BG tiles/maps | `A=1` selects the nonzero background pair (`bg_a=0x0122`, `bg_b=0x0121`). Scene load is an explicit barrier (`eb_intro_loaded`). |
 | `$C4:9D1E` `eb_intro_scroll_ebbr` | 16 | 16 | `$7E` | `$C4` | `eb_intro_scroll` | 8.8 fixed-point `+0x40` scroll, high-byte change increments `scroll_y`, wraps at `0x2000` for the 32px segment, advances to `EB_INTRO_TEXT` at segment end. |
-| `$C0:75DD` `eb_intro_dequeue_ebgsb` | 16 | 16 | `$7E` | `$C0` | `eb_intro_loaded` (WORLD_LOAD path) | Consumes one kind-8 queued event only for the cold EBGSB map case (`script==0xC5E70B`, flag 18 clear, expected slot). Sets flags 469 and 11, records resume, enters `EB_INTRO_FADE`. |
+| `$C0:75DD` `eb_queue_take` (EBGSB cold dequeue) | 16 | 16 | `$7E` | `$C0` | `eb_queue_take` + `eb_intro_loaded` (WORLD_LOAD path) | EBGSB cold-map path only (not EBBR). Native guards: reject null, `read>=4`, `read==write` (empty), or kind/full-32-bit-script mismatch (including bank byte) with no writes. On success clears `pending`, sets `current=kinds[read]`, advances `read=(read+1)&3`; does not clear slots, test pending, or advance write. `eb_intro_loaded` uses it only for the cold-map case (`kind==8`, `script==0xC5E70B`, flag 18 clear, expected slot), then sets flags 469/11, records resume, and enters `EB_INTRO_FADE`. |
 | `$C2:165E` `eb_intro_flag` | 16 | 16 | `$7E` | `$C2` | `eb_intro_set_flag` | One-based flag ID over 59-byte prefix (1..472). Value 0 clears; any nonzero 16-bit value sets. Native bounds/null guard is a safety check, not a claimed SNES branch. Extracted and unit-tested across all 472 one-based IDs including `$0100`, zero-byte success, null/out-of-range guards, and rejected alternate-map branch preservation (commit `cb606df`). |
 
 Data/script addresses (not CPU entry-state contracts):

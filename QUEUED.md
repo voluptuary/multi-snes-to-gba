@@ -75,7 +75,7 @@ DBR=$7E PBR=$C0. No new CPU contract or game behavior.
 
 ## iceman
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Reconcile the test coverage inventory after the standalone repair.
 Edit only `docs/collection-intros.md`, `docs/port-inventory.md`,
@@ -95,7 +95,7 @@ and `port/eb_intro.[ch]`. No code, policy, ledger or generated-file edits.
    `python3 -m unittest tools.port.test_fidelity` plus shared gates.
    If any code has advanced since this assignment, use verified evidence.
 
-**Result:** —
+**Result:** Docs-only reconciliation in `docs/collection-intros.md`, `docs/port-inventory.md`, `docs/collection-checklist.md` (only these docs + this slot edited). Documented `eb_queue_take` at `$C0:75DD` M16/X16 DBR=$7E PBR=$C0 (EBGSB cold-map only, not EBBR): native guards reject null/`read>=4`/empty `read==write`/kind or full-32-bit-script mismatch (including bank byte) with no writes; success clears `pending`, sets `current=kinds[read]`, advances `read=(read+1)&3`, leaves slots/write unchanged and does not test pending; `eb_intro_loaded` uses it only for the verified cold-map `kind==8`/`script==0xC5E70B`/flag-18-clear case before setting flags 469/11 and resume. Corrected scripted room count to 19 (`len(ROOM_SAMPLES)`) and kept 131 walk/return (93+38) + 8 door samples. Distinguished synthetic `menu-probe.gba` fixture (injected SRAM/seed/growth; restart carries SRAM bus snapshot only) vs standalone `menu-cart` button-only check (no overlay/injected save), frame comparisons vs unique PNGs, and B navigation/cancellation vs save-affecting copy/erase/setup confirmation. Described shared `Playback.advance(keys, frames)` order (press keys once, then advance exactly N frames; `frames<=0` raises) and `beginnings_roll()` sync (A on first 3 frames only, wait for `DISPCNT==0x700` within 12). Recorded standalone milestone (not earlier aborted standalone EBBR run): EBBR six globe phases/loop, 29 roll refs (835 one-step pixels), unchanged review SRAM, B-back selector return, 18-frame swap, EBGSB setup without touching EBBR partition, EBGSB title/bedroom/landing/return, unchanged SRAM from review through return; 50 standalone frame comparisons. Probe recorded milestone: 221 comparisons covering all 218 generated PNGs plus live EBGSB name substitution; both synthetic restart checks passed. Historical partial `efc3eb7` smoke kept as historical. Verified relative links/CLI names unchanged (`python3 -m unittest tools.port.test_fidelity`, `make -C port menu-probe-check`/`launcher-art-check`/`menu-cart`/`contracts`). Tests: `python3 -m unittest tools.port.test_fidelity` PASS (10 tests). Shared gates: `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. No code/policy/ledger/generated-file edits; no hardware claims.
 
 ## Previous queue — standalone QA (archived)
 
