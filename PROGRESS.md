@@ -1663,3 +1663,29 @@ six callers and times are now required. One native ring initialized
 from cold setup matched 891/595 consecutive source fields per link
 using the observed contact offsets. The standalone mGBA button replay
 passed 1,455 image checks including five on the new lit exit.
+
+### Running-cartridge event fidelity and hardware refresh
+
+`event_trace.py` samples the actual IWRAM queue and field state from
+the linked game during button-only mGBA playback, without injecting
+events. Each source field contributes 36 bytes: the four script IDs,
+four kinds, read/write/current/pending, door latch and one flag (828
+EBBR, 517 EBGSB). The same input tick drives state and pixel checks.
+Missing, truncated, repeated or skipped traces fail the gate. The six
+host-only reference streams total 53,496 bytes. Cache tests now classify
+loose non-image resources by extension, not by position in the manifest.
+
+`make`, `make collection-hardware-test` and `make collection-patch-check`
+passed. Both byte-exact rebuilds, 90 unit tests and 27,104 generated
+field cases per link passed. Each replay matched 891 EBBR + 595 EBGSB
+event fields, including both staged sizes and the applied temporary
+217,843-byte BPS. There were 1,455 image comparisons on each standalone
+variant and 1,410 on the probe. All 1,219/188 title images were covered;
+no loose PNGs remained in the two reference directories. Both local
+hardware-test checksums passed. No physical hardware or release claim.
+
+Next: resume the isolated downstairs converter with the new lit-exit
+route and active queue, keeping moving actors separate from terrain.
+Combat resolution, gameplay audio and saves remain open. The three
+pending worker sections in `QUEUED.md` include additional compiler,
+event-reference and coverage-documentation tasks.

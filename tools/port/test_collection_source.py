@@ -311,6 +311,9 @@ class OpeningCacheTests(unittest.TestCase):
                           else ("eb_onett.h", "onett-palette-ref.bin"))
         (root / header).write_bytes(image)
         (folder / timing).write_bytes(image)
+        for key in menu_probe.SCENE_REQUIRED:
+            if key.startswith(game+"/") and key.endswith("-events.bin"):
+                (root / key).write_bytes(image)
         (folder / "room.png").write_bytes(image)
 
     def invalidate(self, *modules):

@@ -122,6 +122,12 @@ This checks the opening events only, not every destination. Passing these
 checks covers only the reported routines and routes. Full-game translation,
 audio, gameplay save/resume and physical hardware validation remain open.
 
+The mGBA button replays also compare the running cartridge's queue,
+door latch and title-specific flag after each field on six opening routes.
+The `event_checks` section of each fidelity report lists the checked fields
+and first mismatch, separately from pixel comparisons. The SNES event
+references stay in the host cache and are not linked into the cartridge.
+
 `collection-audio-check` builds an isolated ARM7TDMI test cartridge with
 eight looping synthetic PCM sources. It measures mixing time, validates
 sample buffers and checks left, right, stereo, mono and stop behavior in

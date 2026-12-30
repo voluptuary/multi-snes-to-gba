@@ -133,6 +133,26 @@ class SceneTests(unittest.TestCase):
         checks.check("scene", 0, self.black, "scene.png")
         checks.verify_coverage()
 
+    def test_event_coverage_cannot_pass_on_images_alone(self):
+        checks = Fidelity(self.rom, self.sources)
+        for game, _ in self.sources:
+            checks.select(game)
+            checks.check("scene", 0, self.black, "scene.png")
+        key = "ebbr/scene-events.bin"
+        (self.folder / key).write_bytes(bytes(72))
+        checks.outputs[key] = sha256(bytes(72)).hexdigest()
+        with self.assertRaisesRegex(ValueError, "uncompared event traces"):
+            checks.verify_coverage()
+        row = dict(game="ebbr", scene="scene", fields=1)
+        checks.report["event_checks"] = [row]
+        with self.assertRaisesRegex(ValueError, "incomplete event trace"):
+            checks.verify_coverage()
+        row["fields"] = 2
+        checks.verify_coverage()
+        checks.report["event_checks"].append(row)
+        with self.assertRaisesRegex(ValueError, "repeated event trace"):
+            checks.verify_coverage()
+
     def test_wrong_patch_or_route(self):
         with self.assertRaisesRegex(ValueError, "verified patches"):
             Fidelity(self.rom, [("ebbr", b"second"), ("ebgsb", b"first")])
@@ -214,6 +234,7 @@ class SceneTests(unittest.TestCase):
             for name in ("eb_menu_art.h", "eb_intro_art.h", "eb_onett.h"):
                 path.with_name(name).write_bytes(b"derived")
             for name in ("ebbr/intro-timing.txt", "ebgsb/onett-palette-ref.bin",
+                         *(key for key in menu_probe.SCENE_REQUIRED if key.endswith("-events.bin")),
                          "ebbr/beginnings-title-0.png", "ebbr/test-ref-1.png",
                          "ebgsb/giygas-title-0.png", "ebgsb/giygas-ref-1.png"):
                 (path.parent / name).write_bytes(b"derived")
@@ -243,6 +264,7 @@ class SceneAssetCacheTests(unittest.TestCase):
     REQUIRED = (
         "eb_menu_art.h", "eb_intro_art.h", "eb_onett.h",
         "ebbr/intro-timing.txt", "ebgsb/onett-palette-ref.bin",
+        *(key for key in menu_probe.SCENE_REQUIRED if key.endswith("-events.bin")),
         "ebbr/beginnings-title-0.png", "ebgsb/giygas-title-0.png",
         "ebbr/scene-ref-1.png", "ebgsb/scene-ref-2.png",
     )
@@ -328,7 +350,7 @@ class SceneAssetCacheTests(unittest.TestCase):
 
     def test_missing_required_file_recaptures(self):
         self.capture_valid()
-        for name in self.REQUIRED[:5]:
+        for name in (key for key in self.REQUIRED if not key.endswith(".png")):
             with self.subTest(name=name):
                 (self.folder / name).unlink()
                 before = self.captures
@@ -337,7 +359,7 @@ class SceneAssetCacheTests(unittest.TestCase):
 
     def test_missing_packed_reference_recaptures(self):
         manifest = self.capture_valid()
-        for name in self.REQUIRED[5:]:
+        for name in (key for key in self.REQUIRED if key.endswith(".png")):
             with self.subTest(name=name):
                 with ZipFile(self.folder / FRAME_CACHE, "w") as cache:
                     for key, digest in manifest["outputs"].items():

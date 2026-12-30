@@ -22,6 +22,9 @@ SCENE_REQUIRED = frozenset((
     *SCENE_HEADERS,
     "ebbr/intro-timing.txt",
     "ebgsb/onett-palette-ref.bin",
+    "ebbr/lamp-events.bin", "ebbr/swirl-events.bin",
+    "ebbr/lamp-battle-events.bin", "ebbr/lamp-target-events.bin",
+    "ebgsb/door-events.bin", "ebgsb/lit-exit-events.bin",
     "ebbr/beginnings-title-0.png",
     "ebgsb/giygas-title-0.png",
 ))
@@ -170,7 +173,7 @@ def scene_assets(refresh=False):
     inputs = {game: sha256(image).hexdigest() for game, image in images.items()}
     inputs.update(pillow=pillow, core=digest(Path(environ.get("SNES9X_CORE") or DEFAULT_CORE)))
     converters = [m for modules in OPENING_MODULES.values() for m in modules]
-    for module in ("emu/frontend", "port/menu_art", "port/fidelity", *converters):
+    for module in ("emu/frontend", "port/menu_art", "port/fidelity", "port/event_trace", *converters):
         inputs[module] = digest(ROOT / f"tools/{module}.py")
     manifest = BUILD / "scene-assets.json"
     archive = BUILD / FRAME_CACHE

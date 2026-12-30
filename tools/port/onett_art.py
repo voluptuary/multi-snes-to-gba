@@ -1,5 +1,6 @@
 """Pack the three opening Onett map strips, not a recording of the pans."""
 from struct import unpack_from
+from tools.port.event_trace import capture_steps
 from tools.port.fidelity import Route
 
 
@@ -16,8 +17,8 @@ ROOM_SAMPLES = (3034, 3045, 3047, 3095, 3695, 3700, 3704, 3723, 3751, 3761,
 WALK = Route("ebgsb", "walk", ((93, "left"), (6, "")), tuple(range(93)))
 RETURN = Route("ebgsb", "return", ((38, "right"), (6, "")), tuple(range(38)))
 DOORS = Route("ebgsb", "door", ((130, "left"), (171, ""), (4, "right"), (140, "")),
-              (110, 154, 238, 264, 275, 300, 366, 444))
-REEXIT = Route("ebgsb", "lit-exit", ((4, "left"), (146, "")), (0, 44, 103, 140, 149))
+              (110, 154, 238, 264, 275, 300, 366, 444), events=True)
+REEXIT = Route("ebgsb", "lit-exit", ((4, "left"), (146, "")), (0, 44, 103, 140, 149), events=True)
 
 
 def camera(shot, frame):
@@ -122,7 +123,7 @@ def upstairs(emu, path, table, image, state, tile, ink, actors, colors, unique):
     emu.load_state(state)
     night = unpack_from("<128H", emu.wram, 0x300)
     light = []
-    for tick, buttons, _ in DOORS.steps():
+    for tick, buttons, _ in capture_steps(DOORS, emu, path.parent):
         emu.step(buttons)
         if tick in DOORS.samples:
             emu.image().crop((8, 32, 248, 192)).save(path.with_name(f"door-ref-{tick}.png"))

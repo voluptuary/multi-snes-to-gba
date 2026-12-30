@@ -16,8 +16,8 @@ BEDROOM = Route("ebbr", "first-room",
                 tuple(range(254)))
 # Continue from BEDROOM's last idle tick. Door contact is tick 30; the
 # battle transition starts at 251. Never splice in a saved encounter.
-LAMP = Route("ebbr", "lamp", ((16, "left"), (24, "up"), (211, "")), tuple(range(251)))
-SWIRL = Route("ebbr", "swirl", ((151, ""),), tuple(range(151)))
+LAMP = Route("ebbr", "lamp", ((16, "left"), (24, "up"), (211, "")), tuple(range(251)), events=True)
+SWIRL = Route("ebbr", "swirl", ((151, ""),), tuple(range(151)), events=True)
 
 
 def swirl_windows(image):

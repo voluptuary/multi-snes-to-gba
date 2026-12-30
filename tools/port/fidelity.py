@@ -10,6 +10,8 @@ from zipfile import ZipFile
 
 from PIL import Image, ImageChops
 
+from tools.port.event_trace import RECORD, capture_steps, event_observer
+
 FRAME_CACHE = "scene-frames.zip"
 
 
@@ -20,6 +22,7 @@ class Route:
     name: str
     segments: tuple  # (frame count, SNES button string), empty string = idle
     samples: tuple
+    events: bool = False
 
     def steps(self):
         bits = {"a": 1, "b": 2, "select": 4, "start": 8, "right": 16,
@@ -42,7 +45,8 @@ class Route:
     def capture(self, emu, folder):
         if folder.name != self.game:
             raise ValueError(f"{self.name}: wrong source title {folder.name}")
-        for tick, buttons, _ in self.steps():
+        steps = capture_steps(self, emu, folder) if self.events else self.steps()
+        for tick, buttons, _ in steps:
             emu.step(buttons)
             if tick in self.samples:
                 emu.image().crop((8, 32, 248, 192)).save(folder / f"{self.name}-ref-{tick}.png")
@@ -189,14 +193,33 @@ class Fidelity:
                 raise ValueError(f"{game}: uncompared images: {sorted(expected-compared)}; "
                                  f"stale references: {sorted(compared-expected)}")
             print(f"{game}: all {len(expected)} captured images checked")
+        traces = {key for key in self.outputs if key.endswith("-events.bin")}
+        for row in self.report.get("event_checks", ()):
+            key = f"{row['game']}/{row['scene']}-events.bin"
+            if key not in traces:
+                raise ValueError(f"unexpected or repeated event trace: {key}")
+            traces.remove(key)
+            if not row["fields"] or (self.folder / key).stat().st_size != row["fields"]*RECORD.size:
+                raise ValueError(f"incomplete event trace: {key}")
+        if traces:
+            raise ValueError(f"uncompared event traces: {sorted(traces)}")
+        if "event_checks" in self.report:
+            count = sum(row["fields"] for row in self.report["event_checks"])
+            print(f"mGBA: event queue, door latch and title-specific flags matched {count} fields")
 
     def replay(self, gba, route, advance, preview=()):
         if route.game != self.game:
             raise ValueError(f"{route.game} route {route.name} cannot run on {self.game}")
         self.report["routes"].append(dict(game=route.game, name=route.name, segments=route.segments))
+        observe = None
+        if route.events:
+            link = "menu-probe" if self.report["cartridge"] == "menu-probe.gba" else "menu-cart"
+            observe = event_observer(gba, self, route, self.folder / (link+".elf"))
         images = []
         for tick, _, keys in route.steps():
             advance(keys, 1)
+            if observe:
+                observe(tick, keys)
             if tick in route.samples:
                 image = picture(gba)
                 self.check(route.name, tick, image, f"{route.name}-ref-{tick}.png")

@@ -6,6 +6,19 @@
 
 #include "eb_video.h"
 
+/* One foreground owns the field at a time. Keep the live queue in the
+ * intro that created it; door and delayed effects share this IWRAM state. */
+struct {
+    eb_event_queue_t *queue;
+    eb_opening_events_t events;
+} eb_active_field;
+
+static void field_control(eb_event_queue_t *queue)
+{
+    eb_active_field.queue = queue;
+    eb_opening_control(queue, &eb_active_field.events);
+}
+
 static void load_layers(void)
 {
     IO(0) = 128;
@@ -162,8 +175,7 @@ static void beginnings_room(eb_intro_t *intro)
     eb_walk_position_t pos = {(uint32_t)intro->x << 16, (uint32_t)intro->y << 16};
     eb_lamp_t lamp;
     eb_lamp_start(&lamp);
-    eb_opening_events_t events;
-    eb_opening_control(&intro->queue, &events);
+    field_control(&intro->queue);
     uint16_t encounter = 0;
     uint16_t facing = intro->direction, ticks = 6;
     uint16_t pose = 2*facing, queued = pose, fade = 0;
@@ -192,8 +204,9 @@ static void beginnings_room(eb_intro_t *intro)
             /* $CF:0E48 takes the cold $F6:A880 branch, not the room
              * warp. The foreground now owns movement until contact. */
             if (encounter == 1) {
-                intro->resume = eb_door_step(&intro->queue, &events, 0xe48, encounter);
-                if (!intro->resume || !events.lamp_started) return;
+                intro->resume = eb_door_step(eb_active_field.queue, &eb_active_field.events,
+                                             0xe48, encounter);
+                if (!intro->resume || !eb_active_field.events.lamp_started) return;
             }
             if (encounter == 44) pose = 4; /* turn east */
             if (encounter >= 39 && !eb_lamp_step(&lamp, &pos, intro_vectors, intro_slopes)
@@ -205,10 +218,10 @@ static void beginnings_room(eb_intro_t *intro)
             continue;
         }
         pose = queued;
-        uint16_t dir = eb_field_direction(~IO(0x130), intro->queue.pending);
+        uint16_t dir = eb_field_direction(~IO(0x130), eb_active_field.queue->pending);
         uint32_t moved = eb_walk_field(&pos, intro_collision, dir, ebbr_objects);
         if (moved == EB_DOOR_RECORD(0xe48) &&
-            eb_door_step(&intro->queue, &events, (uint16_t)moved, 0)) {
+            eb_door_step(eb_active_field.queue, &eb_active_field.events, (uint16_t)moved, 0)) {
             intro->phase = EB_INTRO_LAMP;
             encounter = 1;
             pose = facing*2;
@@ -359,9 +372,9 @@ static void house_camera(const eb_walk_position_t *pos, uint16_t room)
 /* Style 7, specialized to $CF:0615 and $CF:04DA. The first traversal
  * runs the $C9:9930 light change; later trips keep the lights on. */
 static uint16_t house_door(eb_walk_position_t *pos, const uint16_t *door,
-                           eb_event_queue_t *queue, eb_opening_events_t *events,
                            uint16_t offset, uint16_t to)
 {
+    eb_opening_events_t *events = &eb_active_field.events;
     const uint16_t inks = sizeof(onett_day_colors)/2;
     uint16_t first = !events->lights_on;
     uint16_t start = first ? 107 : to == BED_DAY ? 105 : 104;
@@ -369,7 +382,7 @@ static uint16_t house_door(eb_walk_position_t *pos, const uint16_t *door,
     uint16_t black = to == BED_DAY ? 43 : 44;
     for (uint16_t t = 1; t <= end; ++t) {
         if (!wait_frame()) return 0;
-        if (!eb_door_step(queue, events, offset, t)) return 0;
+        if (!eb_door_step(eb_active_field.queue, events, offset, t)) return 0;
         if (t == 2) bedroom_pose(3+2*door[4]);
         if (t >= black-19 && t < black) {
             IO(0x50) = 0xc3;
@@ -402,8 +415,7 @@ static uint16_t house_door(eb_walk_position_t *pos, const uint16_t *door,
 /* B returns to the development preview. One dry-floor step per VBlank. */
 static void bedroom_control(eb_event_queue_t *queue)
 {
-    eb_opening_events_t events;
-    eb_opening_control(queue, &events);
+    field_control(queue);
     eb_walk_position_t pos = {0x1fb89fe0, 0x04528000};
     uint16_t facing = 6, pose = 12, ticks = 1;
     uint16_t room = BED_NIGHT;
@@ -416,10 +428,10 @@ static void bedroom_control(eb_event_queue_t *queue)
         uint16_t dir = eb_field_direction(~IO(0x130), queue->pending);
         uint32_t moved = eb_walk_field(&pos, rings[room], dir, ebgsb_objects);
         if (moved == EB_DOOR_RECORD(room == LANDING ? 0x4da : 0x615) &&
-            eb_door_step(queue, &events, (uint16_t)moved, 0)) {
+            eb_door_step(queue, &eb_active_field.events, (uint16_t)moved, 0)) {
             const uint16_t *door = onett_doors+(room == LANDING ? 5 : 0);
             uint16_t next = room == LANDING ? BED_DAY : LANDING;
-            if (!house_door(&pos, door, queue, &events, (uint16_t)moved, next)) return;
+            if (!house_door(&pos, door, (uint16_t)moved, next)) return;
             room = next;
             facing = door[4];
             pose = 2*facing;
@@ -581,6 +593,7 @@ void eb_intro_video(eb_intro_t *intro, const uint8_t *name, const eb_member_t *l
             eb_lamp_battle(name, leader);
     } else if (intro->phase == EB_INTRO_WORLD_LOAD)
         onett(intro, name);
+    eb_active_field.queue = 0;
     IO(0) = 128;
     IO(0x50) = IO(0x52) = 0;
     for (uint16_t i = 8; i <= 0x1e; i += 2)

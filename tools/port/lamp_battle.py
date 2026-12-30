@@ -3,6 +3,7 @@ from struct import unpack_from
 
 from PIL import Image
 
+from tools.port.event_trace import capture_steps
 from tools.port.fidelity import Route
 
 
@@ -10,7 +11,7 @@ class BattleRoute(Route):
     def capture(self, emu, folder, image, data):
         if folder.name != self.game:
             raise ValueError("wrong source title for Haunted Lamp battle")
-        for tick, keys, _ in self.steps():
+        for tick, keys, _ in capture_steps(self, emu, folder):
             emu.step(keys)
             if tick == 0:
                 initial = bytes(emu.vram)
@@ -41,13 +42,13 @@ class BattleRoute(Route):
 _moves = ("right", "down", "right", "right", "up", "left", "left")
 _inputs = ((201, ""),) + tuple(step for key in _moves for step in ((3, key), (11, "")))
 _inputs += ((36, "left"), (14, ""))
-BATTLE = BattleRoute("ebbr", "lamp-battle", _inputs, tuple(range(sum(n for n, _ in _inputs))))
+BATTLE = BattleRoute("ebbr", "lamp-battle", _inputs, tuple(range(sum(n for n, _ in _inputs))), events=True)
 
 # Continuous with BATTLE. Cancel Bash during a dark flash, move Down/Right
 # to Check, then cancel again and verify the original cursor is restored.
 _target = ((3, "a"), (23, ""), (3, "b"), (18, ""), (3, "down"), (11, ""),
            (3, "right"), (11, ""), (3, "a"), (36, ""), (3, "b"), (23, ""))
-TARGET = Route("ebbr", "lamp-target", _target, tuple(range(sum(n for n, _ in _target))))
+TARGET = Route("ebbr", "lamp-target", _target, tuple(range(sum(n for n, _ in _target))), events=True)
 
 
 def capture_targets(emu, folder, image):
@@ -63,7 +64,7 @@ def capture_targets(emu, folder, image):
     emu.watch(0xc3e7a7)
     emu.watch(0xc2f85c)
     emu.watch(0xc2f865)
-    for tick, keys, _ in TARGET.steps():
+    for tick, keys, _ in capture_steps(TARGET, emu, folder):
         flash = []
         while hit := emu.step(keys):
             r = emu.regs()
