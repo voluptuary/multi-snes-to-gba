@@ -1689,3 +1689,29 @@ route and active queue, keeping moving actors separate from terrain.
 Combat resolution, gameplay audio and saves remain open. The three
 pending worker sections in `QUEUED.md` include additional compiler,
 event-reference and coverage-documentation tasks.
+
+### Frameless translation and linked queue reset
+
+Both patches now lower M16/X16 REP #$31 routines without a private
+frame. The source shim supplies all 16 N/V/Z/C combinations across the
+input matrix and verifies P on entry. REP clears C and leaves N/V/Z.
+Direct returns retain the final flags. CMP/CPX/CPY against zero emit
+constant carry, with strict host and Thumb compiler warnings enabled.
+The two byte-exact rebuilds yielded 28 EBBR and 25 EBGSB automatic
+probes (41,783 and 39,617 cases). 806/750 direct targets remain excluded,
+with 33 disassembly issues each.
+
+Both links use the generated $C0:64D4 reset from $C1:FE96. It clears
+the two indices and sets current to $FFFF, preserving pending and the
+records in 64 guarded cases per patch. Cold memory clearing stays in
+the caller. Fresh SNES boots split 35/32 watched routines into batches
+under the 64-watch limit. Linked calls matched 1,379/1,488 times per
+link, isolated probes 200/1,982 times. See docs/flag-ledger.tsv for
+the title-specific live and isolated entry evidence.
+
+Reviewed b297046, 1117d6f and c13daf7. Automatic test discovery now
+includes the audio oracle and opening-script regressions. New worker
+tasks are pending in QUEUED.md. make, contracts, git diff --check and
+make collection-check passed, including 112 tests, 27,232 generated
+field cases per link, 1,455 standalone and 1,410 fixture comparisons
+and 1,486 event fields on each. No hardware or full-game claim.

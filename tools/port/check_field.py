@@ -199,6 +199,28 @@ def queue_inputs(ram, scripts, enqueue):
         yield kind, script
 
 
+def check_reset(game: str, links: tuple[Thumb, ...]) -> int:
+    count = 0
+    with source_calls(game, 0xc064d4, "RTL") as (ram, invoke):
+        for read, write, pending in product(range(4), range(4), (0, 1, 0x8000, 0xffff)):
+            ram[0x5dea:0x5e02] = bytes(range(1, 25))
+            ram[0x5e02:0x5e06] = pack("<HH", read, write)
+            ram[0x5dc0:0x5dc2] = pack("<H", (read << 8) | write)
+            ram[0x5d9a:0x5d9c] = pack("<H", pending)
+            initial = queue_snapshot(ram)
+            source = invoke(0)
+            expected = queue_snapshot(ram)
+            for cart in links:
+                cart.cpu.mem_write(RAM, initial)
+                cart.call("eb_queue_reset", RAM+len(QUEUE_GUARD))
+                actual = cart.cpu.mem_read(RAM, len(initial))
+                if source["m8"] or actual != expected:
+                    raise ProbeError(f"{game} {cart.digest} $C0:64D4 initial={initial.hex()} "
+                                     f"expected={expected.hex()} got={actual.hex()}")
+            count += 1
+    return count
+
+
 def check_queue(game: str, image: bytes, links: tuple[Thumb, ...]) -> int:
     """Probe all ring indices and this patch's own type-2 event arguments.
 
@@ -249,14 +271,15 @@ def check_links(report) -> None:
         directions = check_direction(game, links)
         surfaces = check_surface(game, links)
         hits, misses, doors = check_objects(game, image, links)
+        resets = check_reset(game, links)
         queue = check_queue(game, image, links)
         interactions = check_doors(game, image, links)
         filters = check_filter(game, links)
         result.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
-                      doors=doors, queue=queue, interactions=interactions, filters=filters)
+                      doors=doors, resets=resets, queue=queue, interactions=interactions, filters=filters)
         print(f"{game}: both Thumb links match SNES9x on {directions} inputs, {surfaces} cells, "
               f"{hits} objects ({doors} doors), {misses} misses, {queue} queue cases, "
-              f"{interactions} door gates and {filters} queue filters")
+              f"{resets} resets, {interactions} door gates and {filters} queue filters")
 
 
 if __name__ == "__main__":

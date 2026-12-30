@@ -96,7 +96,10 @@ new captures. For a shorter run after a verified rebuild, use
 The shorter `collection-recompile` target works without scene capture or
 launcher art. It traces direct call targets in both verified images, lowers
 eligible 16-bit leaf routines to C, compiles them to ARM7TDMI Thumb and
-compares A/X/Y, N/V/Z/C after PLD and bound scalar memory against SNES9x.
+compares A/X/Y, return N/V/Z/C and bound scalar memory against SNES9x.
+For private frames PLD sets N/Z from the restored direct page. Frameless
+REP #$31 routines clear carry and inherit N/V/Z. The host varies all
+16 arithmetic flag combinations across their generated inputs.
 It also tests register-only candidates outside the decoded graph separately
 from direct targets. Raw call patterns do not establish reachability. Those newly
 discovered routines stay in isolated test binaries until their callers and
@@ -104,7 +107,7 @@ side effects are understood. See `build/native/recompile.json` for selected
 addresses, comparison counts, unhandled targets and disassembly issues.
 
 Both cartridge links use generated normal-walk direction, collision-cell,
-event enqueue, queue-head and door-interaction routines. The compiler folds the SNES six-byte
+queue reset, event enqueue, queue-head and door-interaction routines. The compiler folds the SNES six-byte
 event records into native arrays and packs each sector's map objects in
 source order. The full check calls the Thumb routines from each
 actual cartridge and compares them with the SNES code on generated inputs.
@@ -113,7 +116,10 @@ actual cartridge and compares them with the SNES code on generated inputs.
 It verifies the direct caller on the SNES stack, passes the actual inputs
 to each linked field routine or isolated Thumb probe, and checks the
 observed return. `build/native/live-calls.json` separates linked routines
-from test-only probes and lists unobserved entries per title. This is
+from test-only probes and lists unobserved entries per title. Each
+watch batch starts from reset and reserves one watch for the route
+anchor and two per routine. Linked entries take precedence over isolated
+probes at the same address. This is
 routine-level evidence, not a substitute for the mGBA button replays.
 All four queue slots are exercised using each patch's own door scripts as
 data. A separate test carries the same native queue through the Lamp

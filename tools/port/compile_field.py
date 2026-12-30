@@ -14,7 +14,7 @@ SECTORS = 32 * 40
 BUILD = ROOT / "build/native"
 
 
-def field_leaves(image: bytes) -> tuple[Leaf, Leaf]:
+def field_leaves(image: bytes) -> tuple[Leaf, ...]:
     direction = Leaf(
         0xc0404f, 0xc04116, "uint16_t eb_field_direction(uint16_t keys, uint16_t pending)",
         {"a": "0"},
@@ -29,7 +29,12 @@ def field_leaves(image: bytes) -> tuple[Leaf, Leaf]:
         {0x5da8: "if (object) object[0] = {value};",
          0x5daa: "if (object) object[1] = {value};"},
         {0xe000: ("ring", 4096)}, "RTS")
-    return direction, surface
+    reset = Leaf(
+        0xc064d4, 0xc064e3, "void eb_queue_reset(eb_event_queue_t *queue)",
+        {}, {}, {0x5e04: "queue->write = {value};", 0x5e02: "queue->read = {value};",
+                 0x5dc0: "queue->current = {value};"}, {}, "RTL",
+        returns_a=False, frameless=True)
+    return direction, surface, reset
 
 
 def map_sectors(image: bytes) -> list[list[tuple[int, int, int, int]]]:

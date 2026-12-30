@@ -22,7 +22,7 @@ class CallBinding:
 @dataclass(frozen=True, slots=True)
 class Leaf:
     start: int
-    end: int  # exclusive, including PLD and the return
+    end: int  # exclusive, including the return
     signature: str
     inputs: dict[str, str]
     reads: dict[int, str]
@@ -32,6 +32,7 @@ class Leaf:
     probe: bool = False
     calls: dict[int, CallBinding] = field(default_factory=dict)
     returns_a: bool = True
+    frameless: bool = False
 
 
 def frame_setup(image: bytes, leaf: Leaf) -> tuple[int, int, bool]:
@@ -40,6 +41,11 @@ def frame_setup(image: bytes, leaf: Leaf) -> tuple[int, int, bool]:
     if not 0xc00000 <= pc < end <= 0x1000000 or pc >> 16 != (end-1) >> 16:
         raise UnsupportedLeaf(f"${pc:06X}: invalid HiROM extent")
     body = image[pc-0xc00000:end-0xc00000]
+    if leaf.frameless:
+        # REP #$31 leaves N/V/Z alone and clears C. No private DP words.
+        if len(body) != end-pc or len(body) < 4 or body[:2] != b"\xc2\x31":
+            raise UnsupportedLeaf(f"${pc:06X}: unknown frameless entry")
+        return 2, 0, True
     if len(body) != end-pc or len(body) < 10 or body[:3] != b"\xc2\x31\x0b":
         raise UnsupportedLeaf(f"${pc:06X}: unknown frame setup")
     saved = body[3] == 0x48
@@ -64,9 +70,10 @@ def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
         value = int.from_bytes(body[offset+1:offset+size], "little", signed=mode == "rel8")
         result.append((pc+offset, op, mode, value))
         offset += size
-    if leaf.ret not in ("RTL", "RTS") or [op for _, op, _, _ in result[-2:]] != ["PLD", leaf.ret]:
+    suffix = [leaf.ret] if leaf.frameless else ["PLD", leaf.ret]
+    if leaf.ret not in ("RTL", "RTS") or [i[1] for i in result[-len(suffix):]] != suffix:
         raise UnsupportedLeaf(f"${pc:06X}: wrong return ABI")
-    return result[:-1]
+    return result if leaf.frameless else result[:-1]
 
 
 def lower(image: bytes, leaf: Leaf) -> str:
@@ -82,7 +89,12 @@ def lower(image: bytes, leaf: Leaf) -> str:
             raise UnsupportedLeaf(f"${leaf.start:06X}: unbound direct page")
         unused_input = inputs["a"]
         inputs["a"] = f"out[0] - {frame_size}"
-    if leaf.probe:
+    if leaf.frameless:
+        inputs["carry"] = "0"
+        if leaf.probe:
+            inputs.update(overflow="(out[2] >> 6) & 1", negative="(out[2] >> 7) & 1",
+                          zero="(out[2] >> 1) & 1")
+    elif leaf.probe:
         inputs.update(carry="1", overflow="0", negative="a >> 15", zero="a == 0")
     targets = set()
     incoming = {code[0][0]: {name: int(expr) if expr.isdecimal() else 65535
@@ -192,7 +204,7 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 reg = read("a" if op == "CMP" else op[-1].lower())
                 rhs = operand()
                 assign("zero", f"{reg} == ({rhs})")
-                assign("carry", f"{reg} >= ({rhs})")
+                assign("carry", "1" if rhs == "0" else f"{reg} >= ({rhs})", 1)
                 assign("negative", f"(uint16_t)({reg} - ({rhs})) >> 15")
             case ("ASL" | "LSR"), "imp":
                 assign("carry", read("a")+(" >> 15" if op == "ASL" else " & 1"))
@@ -240,14 +252,19 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 call = leaf.calls[value]
                 lines.append(call.statement.format(*(read(name) for name in call.arguments)))
                 defined = {k: v for k, v in defined.items() if k.startswith("local_")}
-            case "PLD", "imp" if index == len(code)-1:
+            case ("PLD" | "RTS" | "RTL"), "imp" if index == len(code)-1:
                 if leaf.probe:
+                    # PLD sets N/Z from restored D ($0100..$1FEF). A direct
+                    # return leaves the last instruction's N/Z untouched.
+                    flags = f"{read('carry')} | ({read('overflow')} << 6)"
+                    if leaf.frameless:
+                        flags += f" | ({read('negative')} << 7) | ({read('zero')} << 1)"
                     lines.extend([f"out[0] = {read('x')};", f"out[1] = {read('y')};",
-                                  f"out[2] = {read('carry')} | ({read('overflow')} << 6);"])
+                                  f"out[2] = {flags};"])
                 lines.append(f"return {read('a')};" if leaf.returns_a else "return;")
             case _:
                 reject("unsupported instruction or flag effect")
-        if op not in ("JMP", "BRA", "PLD"):
+        if op not in ("JMP", "BRA", "PLD", "RTS", "RTL"):
             edge(code[index+1][0])
         emitted.append((pc, lines))
     if targets - {pc for pc, _ in emitted}:

@@ -8,6 +8,19 @@ from tools.port.routine_probe import ProbeError
 
 
 class LiveTests(TestCase):
+    def test_watch_batches_reserve_anchor_and_linked_pairs_once(self):
+        isolated = {str(i): (SimpleNamespace(start=i), "", ()) for i in range(12)}
+        with (patch.object(live, "MAXWATCH", 9),
+              patch.object(live, "linked_entries", return_value={0: (), 1: (), 2: ()})):
+            batches = list(live.watch_batches(b"", isolated))
+            self.assertEqual([list(b) for b in batches],
+                             [["3"], ["4", "5", "6", "7"], ["8", "9", "10", "11"]])
+            self.assertEqual(list(live.watch_batches(b"", {})), [{}])
+        with (patch.object(live, "MAXWATCH", 4),
+              patch.object(live, "linked_entries", return_value={0: (), 1: ()})):
+            with self.assertRaisesRegex(ProbeError, "capacity"):
+                list(live.watch_batches(b"", isolated))
+
     def test_caller_must_reach_exact_entry(self):
         ram = bytearray(8192)
         image = bytes.fromhex("20 4f 40  22 4f 40 c1")

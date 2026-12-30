@@ -1,5 +1,9 @@
 """Synthetic inputs only: automatic selection and isolated probe ABI."""
+from ctypes import CDLL, POINTER, c_uint16
 from dataclasses import replace
+from pathlib import Path
+from subprocess import run
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from tools.port.native_leaf import CallBinding, UnsupportedLeaf, decode, lower
@@ -14,6 +18,31 @@ def fixture(body, frame="48 7b 69 f0 ff 5b 68"):
 
 
 class ProbeTests(TestCase):
+    def test_frameless_compare_zero_carry_and_return_flags(self):
+        with TemporaryDirectory() as tmp:
+            library = Path(tmp) / "flags.so"
+            code = "#include <stdint.h>\n"
+            for i, op in enumerate((0xc9, 0xe0, 0xc0)):
+                image = bytes((0xc2, 0x31, op, 0, 0, 0x6b))
+                start = 0xc00000+i
+                leaf = probe_leaf(start, start+len(image), "RTL", frameless=True)
+                code += lower(bytes(i)+image, leaf)
+            run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
+                 "-x", "c", "-", "-o", library], input=code, text=True, check=True)
+            lib = CDLL(str(library))
+            for i in range(3):
+                probe = getattr(lib, f"leaf_c0000{i}")
+                probe.argtypes = (c_uint16, c_uint16, c_uint16, POINTER(c_uint16))
+                probe.restype = c_uint16
+                for flags in (0, 0xc3):
+                    for word in (0, 1, 0x7fff, 0x8000, 0xffff):
+                        args = [4, 5, 6]
+                        args[i] = word
+                        out = (c_uint16*3)(0x1d00, 0, flags)
+                        self.assertEqual(probe(*args, out), args[0])
+                        p = 1 | (flags & 64) | (2 if not word else 0) | ((word >> 8) & 128)
+                        self.assertEqual(list(out), [args[1], args[2], p])
+
     def test_bound_calls_require_defined_arguments_and_kill_registers(self):
         def translate(body):
             image, leaf = fixture(body)

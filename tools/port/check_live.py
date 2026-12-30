@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 from struct import unpack_from
 
+from tools.emu.frontend import MAXWATCH
 from tools.port.beginnings_art import AFTER_ROLL, BEDROOM, LAMP, SWIRL
 from tools.port.check_field import (QUEUE_GUARD, door_result, door_snapshot, filter_result,
                                     queue_snapshot)
@@ -22,10 +23,13 @@ from tools.port.routine_probe import RAM, Cartridge, ProbeError, Thumb, comparis
 # calls in one field; a silently shortened route must not pass.
 REQUIRED = {
     "ebbr": {0xc06aca: 1, 0xc064e3: 2, 0xc0404f: 287, 0xc054c9: 1088, 0xc14012: 12,
-             0xc14049: 11, 0xc0263d: 120, 0xc4fb42: 7, 0xc2effd: 3, 0xc2f04e: 1},
+             0xc14049: 11, 0xc0263d: 120, 0xc4fb42: 7, 0xc2effd: 3, 0xc2f04e: 1,
+             0xc064d4: 1, 0xc10036: 1, 0xc1007e: 3, 0xc1ac9b: 3, 0xc44e44: 21,
+             0xc49ca8: 17, 0xc4fd45: 1},
     "ebgsb": {0xc06aca: 3, 0xc06b3d: 6, 0xc064e3: 6, 0xc06537: 1, 0xc0654e: 1,
               0xc0404f: 1060, 0xc054c9: 410, 0xc14012: 15, 0xc14049: 15,
-              0xc00434: 1920, 0xc4fb42: 4, 0xc00aa1: 6},
+              0xc00434: 1920, 0xc4fb42: 4, 0xc00aa1: 6,
+              0xc064d4: 1, 0xc44e44: 18, 0xc49ca8: 3, 0xc4fd45: 1},
 }
 ANCHORS = {"ebbr": (0xc49e58, 4309), "ebgsb": (0xc1ff2a, 389)}
 NESTED = {0xc06aca: {0xc064e3}, 0xc06b3d: {0xc064e3, 0xc06537, 0xc0654e}}
@@ -73,7 +77,10 @@ def linked_result(cart, pc, r, ram):
     head = RAM+len(QUEUE_GUARD)
     initial = queue_snapshot(ram)
     cart.cpu.mem_write(RAM, initial)
-    if pc == 0xc064e3:
+    if pc == 0xc064d4:
+        cart.call("eb_queue_reset", head)
+        result = None
+    elif pc == 0xc064e3:
         script = unpack_from("<I", ram, r["d"]+14)[0]
         cart.call("eb_queue_event", head, r["a"], script)
         result = None
@@ -93,7 +100,7 @@ def source_result(pc, r, ram, slots):
         return r["a"],
     if pc == 0xc054c9:
         return r["a"], bytes(ram[0x5da8:0x5dac]).hex()
-    if pc in (0xc064e3, 0xc06537, 0xc0654e):
+    if pc in (0xc064d4, 0xc064e3, 0xc06537, 0xc0654e):
         result = None
         if pc == 0xc06537:
             result = r["a"]
@@ -145,14 +152,30 @@ class OpeningEvents:
         self.report["event_fields"] += 1
 
 
-def play(emu, game, image, automatic, machine, carts, report):
-    """Watch entry and the actual return opcode after PLD on every call."""
+def linked_entries(image):
+    return {leaf.start: (leaf.end-1, leaf.ret) for leaf in field_leaves(image)+queue_leaves()} | {
+        0xc06aca: (0xc06b20, "RTS"), 0xc06b3d: (0xc06bfe, "RTL")}
+
+
+def watch_batches(image, automatic):
+    linked = linked_entries(image)
+    pending = {name: row for name, row in automatic.items() if row[0].start not in linked}
+    capacity = (MAXWATCH-1)//2
+    if len(linked) > capacity:
+        raise ProbeError("linked calls exceed SNES watch capacity")
+    names = list(pending)
+    first = capacity-len(linked)
+    yield {name: pending[name] for name in names[:first]}
+    for start in range(first, len(names), capacity):
+        yield {name: pending[name] for name in names[start:start+capacity]}
+
+
+def play(emu, game, image, automatic, machine, carts, report, *, probes_only=False):
+    """Watch entry and the actual return opcode on every call."""
     emu.unwatch()
-    linked_leaves = field_leaves(image)+queue_leaves()
-    entry = {leaf.start: leaf.end-1 for leaf in linked_leaves}
-    returns = {leaf.start: leaf.ret for leaf in linked_leaves}
-    entry.update({0xc06aca: 0xc06b20, 0xc06b3d: 0xc06bfe})
-    returns.update({0xc06aca: "RTS", 0xc06b3d: "RTL"})
+    linked = {} if probes_only else linked_entries(image)
+    entry = {pc: end for pc, (end, _) in linked.items()}
+    returns = {pc: ret for pc, (_, ret) in linked.items()}
     slots = {}
     for leaf, _, cells in automatic.values():
         slots[leaf.start] = cells
@@ -164,14 +187,14 @@ def play(emu, game, image, automatic, machine, carts, report):
         emu.watch(pc)
     active = []
     events = None
-    counts = Counter()
-    report["calls"] = counts
-    report["first_entry"] = first = {}
-    report["callers"] = callers = {}
+    counts = report.setdefault("calls", Counter())
+    first = report.setdefault("first_entry", {})
+    callers = report.setdefault("callers", {})
     report["anchor"] = f"${anchor:06X}"
-    report["linked"] = [f"${pc:06X}" for pc in entry if pc not in slots]
-    report["pending_inputs"] = 0
-    report["filters"] = []
+    if not probes_only:
+        report["linked"] = [f"${pc:06X}" for pc in linked]
+        report["pending_inputs"] = 0
+        report["filters"] = []
     routes = (AFTER_ROLL, BEDROOM, LAMP, SWIRL, BATTLE, TARGET) if ebb else (DOORS, REEXIT)
     report["routes"] = {route.name: route.segments for route in routes}
 
@@ -199,9 +222,11 @@ def play(emu, game, image, automatic, machine, carts, report):
                 inputs = dict(caller=site, a=r["a"], x=r["x"], y=r["y"], d=r["d"])
                 if pc in slots:
                     values = tuple(word(ram, p) for p in slots[pc])
+                    inputs["flags"] = r["p"] & 0xc3
                     inputs["words"] = values
                     results = {machine.digest: native_result(machine, f"leaf_{pc:06x}",
-                                                            r["a"], r["x"], r["y"], values, r["d"])}
+                                                            r["a"], r["x"], r["y"], values,
+                                                            r["d"], r["p"])}
                 else:
                     if pc == 0xc0404f:
                         inputs.update(pad=word(ram, 0x65), pending=word(ram, 0x5d9a))
@@ -248,7 +273,7 @@ def play(emu, game, image, automatic, machine, carts, report):
     for route in routes:
         if route.game != game:
             raise ProbeError(f"{game}: wrong route {route.name}")
-        if route.name in ("lamp", "door"):
+        if not probes_only and route.name in ("lamp", "door"):
             events = OpeningEvents(game, carts, report)
         for tick, keys, _ in route.steps():
             step(route.name, tick, keys)
@@ -256,16 +281,16 @@ def play(emu, game, image, automatic, machine, carts, report):
                 events.check(route.name, tick, emu.wram)
     if active:
         raise ProbeError(f"{game}: incomplete leaf at route end")
-    if report["pending_inputs"] != (0 if ebb else 7):
+    if not probes_only and report["pending_inputs"] != (0 if ebb else 7):
         raise ProbeError(f"{game}: unexpected pending input count {report['pending_inputs']}")
     for pc, expected in REQUIRED[game].items():
+        if pc not in entry:
+            continue
         actual = counts[f"${pc:06X}"]
         if actual != expected:
             raise ProbeError(f"{game} ${pc:06X}: expected {expected} live calls, got {actual}")
-    report["unobserved"] = [f"${pc:06X}" for pc in entry if f"${pc:06X}" not in counts]
-    linked = sum(counts[name] for name in report["linked"])
-    print(f"{game}: {linked} live field calls per link, {sum(counts.values())-linked} "
-          "live automatic probe calls matched")
+    report.setdefault("unobserved", []).extend(f"${pc:06X}" for pc in entry if f"${pc:06X}" not in counts)
+    report.setdefault("watch_batches", []).append([f"${pc:06X}" for pc in entry])
 
 
 def check_live(report):
@@ -285,10 +310,21 @@ def check_live(report):
         if (compiled["status"] != "passed" or set(prior["automatic"]) != set(automatic)
                 or any(prior[k] != v for k, v in current.items())):
             raise ProbeError(f"{game}: stale probe link; rerun collection-recompile")
-        captures(game, suggestions(game, image),
-                 lambda emu: play(emu, game, image, automatic, machine, carts, current))
-        if "unobserved" not in current:
-            raise ProbeError(f"{game}: live replay did not finish")
+        for index, batch in enumerate(watch_batches(image, automatic)):
+            captures(game, suggestions(game, image),
+                     lambda emu: play(emu, game, image, batch, machine, carts, current,
+                                      probes_only=index != 0))
+            if len(current.get("watch_batches", [])) != index+1:
+                raise ProbeError(f"{game}: live replay did not finish")
+        watched = [pc for batch in current["watch_batches"] for pc in batch]
+        entries = set(linked_entries(image)) | {leaf.start for leaf, _, _ in automatic.values()}
+        if (len(watched) != len(entries) or set(watched) != {f"${pc:06X}" for pc in entries}
+                or REQUIRED[game].keys()-entries):
+            raise ProbeError(f"{game}: incomplete or duplicate live watch coverage")
+        counts = current["calls"]
+        linked = sum(counts[name] for name in current["linked"])
+        print(f"{game}: {linked} live field calls per link, {sum(counts.values())-linked} "
+              "live automatic probe calls matched")
         required = ([("lamp", 30, 0xe48)] if game == "ebbr" else
                     [("door", 96, 0x615), ("door", 301, 0x4da), ("lit-exit", 0, 0x615)])
         if current.get("contacts") != required:

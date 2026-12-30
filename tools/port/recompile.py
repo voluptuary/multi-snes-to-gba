@@ -8,7 +8,7 @@ from subprocess import run
 
 from collection.disasm import trace
 from tools.port.check_field import (check_direction, check_doors, check_filter, check_objects,
-                                    check_queue, check_surface)
+                                    check_queue, check_reset, check_surface)
 from tools.port.compile_field import BUILD, compile_field
 from tools.port.compile_queue import door_routines, lower_contacts, lower_queue, queue_leaves
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, lower
@@ -29,12 +29,12 @@ def bind_probe(image: bytes, leaf: Leaf):
     return replace(leaf, reads=reads, writes={key: dest+" = {value};" for key, dest in reads.items()}), slots
 
 
-def probe_leaf(start: int, end: int, ret: str) -> Leaf:
+def probe_leaf(start: int, end: int, ret: str, *, frameless=False) -> Leaf:
     name = f"leaf_{start:06x}"
     return Leaf(start, end,
                 f"uint16_t {name}(uint16_t first, uint16_t second, uint16_t third, uint16_t *out)",
                 {"a": "first", "x": "second", "y": "third"},
-                {}, {}, {}, ret, probe=True)
+                {}, {}, {}, ret, probe=True, frameless=frameless)
 
 
 def isolated_frames(image: bytes, owner):
@@ -101,7 +101,9 @@ def discover(image: bytes):
             blocked[label] = "routine overlaps host probe"
             continue
         try:
-            leaf, slots = bind_probe(image, probe_leaf(address, pc+0xc00000, ret))
+            frameless = image[start:start+3] != b"\xc2\x31\x0b"
+            candidate = probe_leaf(address, pc+0xc00000, ret, frameless=frameless)
+            leaf, slots = bind_probe(image, candidate)
             code = lower(image, leaf)
         except UnsupportedLeaf as error:
             blocked[label] = str(error)
@@ -112,6 +114,7 @@ def discover(image: bytes):
         if f"${leaf.start:06X}" not in blocked:
             isolated[f"leaf_{leaf.start:06x}"] = (leaf, code, slots)
     summary = dict(decoded_bytes=len(graph.owner), issues=sorted(graph.issues),
+                   frameless=[name for name, (leaf, _, _) in accepted.items() if leaf.frameless],
                    direct_targets=len(callers), excluded=blocked, isolated_candidates=sorted(isolated),
                    reasons=Counter(reason.split(": ")[-1] for reason in blocked.values()))
     return accepted | isolated, summary
@@ -169,10 +172,10 @@ def probe_cases(image, leaf, slots):
             yield a, 0, 0, tuple(inputs)
 
 
-def native_result(machine, name, a, x, y, words, d):
+def native_result(machine, name, a, x, y, words, d, flags):
     if not 0x100 <= d < 0x1ff0:
         raise ProbeError(f"{name}: unsupported caller D=${d:04X}")
-    frame = pack(f"<{len(words)+3}H", d, 0xbeef, 0xbeef, *words)
+    frame = pack(f"<{len(words)+3}H", d, 0xbeef, flags & 0xc3, *words)
     guard = b"\x5a\xa5"*4
     machine.cpu.mem_write(RAM, guard+frame+guard)
     result = machine.call(name, a, x, y, RAM+len(guard))
@@ -185,22 +188,22 @@ def native_result(machine, name, a, x, y, words, d):
 def compare(game: str, machine: Thumb, candidate, cases) -> int:
     leaf, _, slots = candidate
     name = f"leaf_{leaf.start:06x}"
-    with source_calls(game, leaf.start, leaf.ret) as (ram, invoke):
+    with source_calls(game, leaf.start, leaf.ret, set_flags=leaf.frameless) as (ram, invoke):
         count = 0
         for a, x, y, inputs in cases:
             for offset, value in zip(slots, inputs):
                 ram[offset:offset+2] = pack("<H", value)
-            source = invoke(a, x, y)
-            # PLD restores D=$1D00 and thus clears N/Z. C/V must survive.
+            flags = ((count & 3) | ((count & 12) << 4)) if leaf.frameless else 0
+            source = invoke(a, x, y, flags)
             expected = (source["a"], source["x"], source["y"], source["p"] & 0xc3,
                         *(int.from_bytes(ram[p:p+2], "little") for p in slots))
-            actual = native_result(machine, name, a, x, y, inputs, source["d"])
+            actual = native_result(machine, name, a, x, y, inputs, source["d"], flags)
             if source["m8"] or actual != expected:
                 raise ProbeError(f"{game} {name} A={a:#06x} X={x:#06x} Y={y:#06x} "
-                                 f"words={inputs}: expected {expected}, got {actual}")
+                                 f"flags={flags:#04x} words={inputs}: expected {expected}, got {actual}")
             count += 1
-    if not count:
-        raise ProbeError(f"{game} {name}: no input cases")
+        if count < (16 if leaf.frameless else 1):
+            raise ProbeError(f"{game} {name}: incomplete input coverage")
     return count
 
 
@@ -238,9 +241,13 @@ def compile_and_compare(report) -> None:
         summary["contact_binding_bits"] = audit_binding(image, door_routines()[:1], lower_contacts)
         required = {"leaf_c00434", "leaf_c00aa1", "leaf_c0263d", "leaf_c079ec",
                     "leaf_c2effd", "leaf_c2f04e", "leaf_c4fb42", "leaf_efe6e2",
-                    "leaf_c47866", "leaf_c14012", "leaf_c14049"}
+                    "leaf_c47866", "leaf_c14012", "leaf_c14049",
+                    "leaf_c064d4", "leaf_c0705f", "leaf_c10036", "leaf_c1007e",
+                    "leaf_c1ac9b", "leaf_c2fad2", "leaf_c2fad8", "leaf_c44e44",
+                    "leaf_c49ca8", "leaf_c4fd45", "leaf_efe6cf", "leaf_efe746",
+                    "leaf_efe759", "leaf_efea9e"}
         if game == "ebbr":
-            required.add("leaf_f8e29c")
+            required.update(("leaf_f8e29c", "leaf_c4b587", "leaf_c4b595"))
         if missing := required-accepted.keys():
             reasons = {name: summary["excluded"].get("$"+name[5:].upper(), "undiscovered")
                        for name in sorted(missing)}
@@ -258,12 +265,13 @@ def compile_and_compare(report) -> None:
         directions = check_direction(game, (machine,))
         surfaces = check_surface(game, (machine,))
         hits, misses, doors = check_objects(game, image, (machine,))
+        resets = check_reset(game, (machine,))
         queue = check_queue(game, image, (machine,))
         interactions = check_doors(game, image, (machine,))
         filters = check_filter(game, (machine,))
         summary.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
-                       doors=doors, queue=queue, interactions=interactions, filters=filters)
-        total = directions+surfaces+hits+misses+queue+interactions+filters
+                       doors=doors, resets=resets, queue=queue, interactions=interactions, filters=filters)
+        total = directions+surfaces+hits+misses+resets+queue+interactions+filters
         print(f"{game}: {len(cases)} automatically selected leaves, {sum(cases.values())} "
               f"register/memory cases, {total} field checks, "
               f"{len(summary['excluded'])} direct targets outside automatic selection")

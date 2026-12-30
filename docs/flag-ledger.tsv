@@ -195,3 +195,28 @@ $C0:0AA1	ebgsb_live_c00aa1	16	16	$7E	$C0	verified
 $C0:7C5B	eb_clear_contacts	16	16	$7E	$C0	lifted
 $C0:6B3D	eb_queue_filter	16	16	$7E	$C0	lifted
 $C0:6BFF	eb_opening_door_dispatch	16	16	$7E	$C0	verified
+# Both patches, observed from $C1:FE96 and compiled into both links.
+$C0:64D4	eb_queue_reset	16	16	$7E	$C0	lifted
+# Frameless REP #$31 probes only. Binary arithmetic, D=$1D00, P & $C3 varied.
+$C0:705F	eb_both_leaf_c0705f_probe	16	16	$7E	$C0	verified
+$C1:0036	eb_both_leaf_c10036_probe	16	16	$7E	$C1	verified
+$C1:007E	eb_both_leaf_c1007e_probe	16	16	$7E	$C1	verified
+$C1:AC9B	eb_both_leaf_c1ac9b_probe	16	16	$7E	$C1	verified
+$C2:FAD2	eb_both_leaf_c2fad2_probe	16	16	$7E	$C2	verified
+$C2:FAD8	eb_both_leaf_c2fad8_probe	16	16	$7E	$C2	verified
+$C4:4E44	eb_both_leaf_c44e44_probe	16	16	$7E	$C4	verified
+$C4:9CA8	eb_both_leaf_c49ca8_probe	16	16	$7E	$C4	verified
+$C4:FD45	eb_both_leaf_c4fd45_probe	16	16	$7E	$C4	verified
+$EF:E6CF	eb_both_leaf_efe6cf_probe	16	16	$7E	$EF	verified
+$EF:E746	eb_both_leaf_efe746_probe	16	16	$7E	$EF	verified
+$EF:E759	eb_both_leaf_efe759_probe	16	16	$7E	$EF	verified
+$EF:EA9E	eb_both_leaf_efea9e_probe	16	16	$7E	$EF	verified
+$C4:B587	ebbr_leaf_c4b587_probe	16	16	$7E	$C4	verified
+$C4:B595	ebbr_leaf_c4b595_probe	16	16	$7E	$C4	verified
+# Live caller contracts from the two opening routes, still isolated Thumb.
+$C4:4E44	eb_both_live_c44e44	16	16	$7E	$C4	verified
+$C4:9CA8	eb_both_live_c49ca8	16	16	$7E	$C4	verified
+$C4:FD45	eb_both_live_c4fd45	16	16	$7E	$C4	verified
+$C1:0036	ebbr_live_c10036	16	16	$7E	$C1	verified
+$C1:007E	ebbr_live_c1007e	16	16	$7E	$C1	verified
+$C1:AC9B	ebbr_live_c1ac9b	16	16	$7E	$C1	verified

@@ -476,8 +476,14 @@ uint32_t eb_intro_prepare(eb_intro_t *intro, uint32_t game, uint32_t speed)
     if (!intro || game > EB_GAME_EBGSB || speed < 1 || speed > 3)
         return 0;
     eb_event_queue_t *q = &intro->queue;
+#ifdef EB_COMPILED_FIELD
+    eb_queue_reset(q);
+#else
     q->read = q->write = 0;
     q->current = 0xffff;
+#endif
+    /* $C0:64D4 leaves pending and the records intact. These zeros
+     * come from cold-start RAM, separate from the three reset stores. */
     q->pending = 0;
     for (uint16_t i = 0; i < 4; ++i) {
         q->kinds[i] = 0;

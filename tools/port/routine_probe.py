@@ -71,13 +71,17 @@ class Cartridge(Thumb):
 
 
 @contextmanager
-def source_calls(game: str, entry: int, ret: str):
+def source_calls(game: str, entry: int, ret: str, *, set_flags=False):
     # Host-only reset shim in the in-memory $00:8141 mirror. D=$1D00
     # leaves room for local DP frames below it, S=$1FFF for return frames.
     if not 0xc00000 <= entry <= 0xffffff or ret not in ("RTS", "RTL"):
         raise ProbeError(f"${entry:06X}: unsupported source ABI")
     setup = bytes.fromhex("18 fb 78 d8 a9 7e 48 ab c2 30 a2 ff 1f 9a a9 00 1d 5b")
     load = bytes.fromhex("c2 30 ad 00 00 ae 02 00 ac 04 00")
+    if set_flags:
+        # Push one status byte before loading the three words. PLP restores
+        # the requested arithmetic flags without changing A, X, Y or S.
+        load = bytes.fromhex("e2 20 ad 06 00 48") + load + b"\x28"
     call = (b"\x20"+pack("<H", entry & 65535) if ret == "RTS"
             else b"\x22"+entry.to_bytes(3, "little"))
     begin = 0x8141+len(setup)+4
@@ -97,8 +101,10 @@ def source_calls(game: str, entry: int, ret: str):
         emu.watch(entry)
         emu.watch(resume)
 
-        def invoke(a: int, x: int = 0, y: int = 0):
+        def invoke(a: int, x: int = 0, y: int = 0, flags: int = 0):
             emu.wram[:6] = pack("<3H", a, x, y)
+            if set_flags:
+                emu.wram[6] = (flags & 0xc3) | 4  # IRQ masked, native M16/X16, binary
             for expected in (entry, resume):
                 hit = emu.run(3)
                 r = emu.regs()
@@ -106,6 +112,7 @@ def source_calls(game: str, entry: int, ret: str):
                         or r["db"] != 0x7e or r["d"] != 0x1d00 or r["x8"] or r["p"] & 8):
                     raise ProbeError(f"{game} ${expected:06X}: wrong source contract {r}")
                 if expected == entry and (r["m8"] or (r["a"], r["x"], r["y"]) != (a, x, y)
+                                          or (set_flags and r["p"] & 0xc3 != flags & 0xc3)
                                           or r["s"] != 0x1fff-(2 if ret == "RTS" else 3)):
                     raise ProbeError(f"{game} ${entry:06X}: wrong entry {r}")
             if r["s"] != 0x1fff:
