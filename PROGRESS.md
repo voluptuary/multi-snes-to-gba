@@ -1572,3 +1572,24 @@ and 1,450 each on standalone and both staged files. `make collection-patch-check
 reused the cache and passed 1,450 on the applied development build.
 Both independent opening regenerations matched the full archive and
 manifest byte for byte, with zero loose PNGs. No hardware test implied.
+
+### Expanded automatic Thumb translation and differential probes
+
+Resumed the interrupted compiler work. `make collection-recompile` passed
+both byte-exact rebuilds, 27,481 generated register/memory comparisons on
+12 EBBR leaves and 27,120 on 11 EBGSB leaves, plus 9,836 and 10,048 field
+checks respectively. The automatic probes compare A, X, Y, N/V/Z/C and
+every bound scalar word, checking return stack balance and Thumb guards.
+PLD restores the harness D=$1D00, clearing N/Z; C/V survive. This does
+not establish gameplay entry states. Short calls run in their own PBR.
+
+Both games added `$C0:0AA1/263D/79EC`, `$C1:4012/4049`, `$C2:EFFD/F04E`,
+`$C4:7866/FB42` and `$EF:E6E2`. `$C0:263D` had 21,168 cases per game,
+including the full 128×160 interior and rejected boundaries. New rules
+include signed branches, indexed HiROM reads, distinct non-overlapping
+WRAM words and a second direct-page prologue without PHA/PLA. Compare
+constants and scalar states generate independent boundary cases.
+`$C4:7866` is an isolated private-frame candidate from raw call patterns,
+not an established gameplay call. These test binaries never enter either
+cartridge. 822/764 direct targets remain excluded and each disassembly
+still has 33 issues. Ten synthetic compiler tests and `make` passed.

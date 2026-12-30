@@ -1,15 +1,70 @@
 from collections import Counter, defaultdict
+from dataclasses import replace
 from hashlib import sha256
 from itertools import product
 from pathlib import Path
+from struct import pack, unpack
 from subprocess import run
 
 from collection.disasm import trace
 from tools.port.check_field import check_direction, check_objects, check_surface
 from tools.port.compile_field import BUILD, compile_field
-from tools.port.native_leaf import Leaf, UnsupportedLeaf, lower
+from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, lower
 from tools.port.reset_contracts import ROOT, verified_images
-from tools.port.routine_probe import ProbeError, Thumb, comparison_report, source_calls
+from tools.port.routine_probe import RAM, ProbeError, Thumb, comparison_report, source_calls
+
+
+def bind_probe(image: bytes, leaf: Leaf):
+    cells = set()
+    for pc, op, mode, address in decode(image, leaf):
+        if mode != "abs" or op == "JMP":
+            continue
+        if address < 0x2000 or address == 0xffff or {address-1, address+1} & cells:
+            raise UnsupportedLeaf(f"${pc:06X}: overlapping or reserved scalar")
+        cells.add(address)
+    slots = tuple(sorted(cells))
+    reads = {address: f"out[{index}]" for index, address in enumerate(slots, 3)}
+    return replace(leaf, reads=reads, writes={key: dest+" = {value};" for key, dest in reads.items()}), slots
+
+
+def probe_leaf(start: int, end: int, ret: str) -> Leaf:
+    name = f"leaf_{start:06x}"
+    return Leaf(start, end,
+                f"uint16_t {name}(uint16_t first, uint16_t second, uint16_t third, uint16_t *out)",
+                {"a": "first", "x": "second", "y": "third"},
+                {}, {}, {}, ret, probe=True)
+
+
+def isolated_frames(image: bytes, owner):
+    """Heuristic only: raw JSR patterns are not evidence of a live caller.
+
+    Restrict unknown regions to private words and register operations,
+    with no absolute addresses or hardware access, even in the host probe.
+    """
+    prefix = bytes.fromhex("c2 31 0b 48 7b 69")
+    pos = image.find(prefix)
+    while pos >= 0:
+        start = pos
+        pos = image.find(prefix, start+1)
+        if start in owner:
+            continue
+        end = image.find(b"\x2b\x60", start+10, start+256)
+        if (end < 0 or any(i in owner for i in range(start, end+2))
+                or (start % 65536 < 0x8170 and (end+1) % 65536 >= 0x8141)):
+            continue
+        bank = start & ~65535
+        call = b"\x20"+pack("<H", start & 65535)
+        if image.count(call, bank, bank+65536) < 2:
+            continue
+        leaf = probe_leaf(start+0xc00000, end+2+0xc00000, "RTS")
+        try:
+            if any(mode not in ("dp", "immm", "immx", "imp", "rel8")
+                   for _, _, mode, _ in decode(image, leaf)):
+                continue
+            code = lower(image, leaf)
+        except UnsupportedLeaf:
+            continue
+        yield leaf, code, ()
 
 
 def discover(image: bytes):
@@ -27,9 +82,6 @@ def discover(image: bytes):
             continue
         call, _, _ = next(iter(contracts))
         ret = "RTL" if call == "JSL" else "RTS"
-        if ret == "RTS" and address >> 16 != 0xc0:
-            blocked[label] = "local call outside probe bank"
-            continue
         pc = start
         while pc in graph.insns and pc-start < 1024:
             ins = graph.insns[pc]
@@ -42,20 +94,25 @@ def discover(image: bytes):
         if ins.mnem != ret:
             blocked[label] = "nested call or different return"
             continue
-        name = f"leaf_{address:06x}"
-        leaf = Leaf(address, pc+0xc00000,
-                    f"uint16_t {name}(uint16_t first, uint16_t second)",
-                    {"a": "first", "x": "second"}, {}, {}, {}, ret)
+        bank = (start & ~65535) if ret == "RTS" else 0
+        if start < bank+0x8170 and pc > bank+0x8141:
+            blocked[label] = "routine overlaps host probe"
+            continue
         try:
+            leaf, slots = bind_probe(image, probe_leaf(address, pc+0xc00000, ret))
             code = lower(image, leaf)
         except UnsupportedLeaf as error:
             blocked[label] = str(error)
             continue
-        accepted[name] = (leaf, code)
+        accepted[f"leaf_{address:06x}"] = (leaf, code, slots)
+    isolated = {}
+    for leaf, code, slots in isolated_frames(image, graph.owner):
+        if f"${leaf.start:06X}" not in blocked:
+            isolated[f"leaf_{leaf.start:06x}"] = (leaf, code, slots)
     summary = dict(decoded_bytes=len(graph.owner), issues=sorted(graph.issues),
-                   direct_targets=len(callers), excluded=blocked,
+                   direct_targets=len(callers), excluded=blocked, isolated_candidates=sorted(isolated),
                    reasons=Counter(reason.split(": ")[-1] for reason in blocked.values()))
-    return accepted, summary
+    return accepted | isolated, summary
 
 
 def build_thumb(path: Path, code: str) -> Thumb:
@@ -70,18 +127,73 @@ def build_thumb(path: Path, code: str) -> Thumb:
     return Thumb(elf, binary.read_bytes())
 
 
-def compare(game: str, machine: Thumb, leaf: Leaf) -> int:
-    name = leaf.signature.split("(")[0].split()[-1]
-    edges = (0, 1, 2, 3, 4, 5, 6, 7, 0x7f, 0x80, 0xff, 0x100,
-             0x7ffe, 0x7fff, 0x8000, 0x8001, 0xff00, 0xfffe, 0xffff)
-    with source_calls(game, leaf.start, leaf.ret) as (_, invoke):
-        for a, x in product(edges, repeat=2):
-            source = invoke(a, x)
-            actual = machine.call(name, a, x)
-            if source["m8"] or actual != source["a"]:
-                raise ProbeError(f"{game} {name} A={a:#06x} X={x:#06x}: "
-                                 f"expected {source['a']:#06x}, got {actual:#06x}")
-    return len(edges)**2
+EDGES = (0, 1, 2, 3, 4, 5, 6, 7, 0x7f, 0x80, 0xff, 0x100,
+         0x7ffe, 0x7fff, 0x8000, 0x8001, 0xff00, 0xfffe, 0xffff)
+
+
+def input_pairs(image: bytes, leaf: Leaf) -> list[tuple[int, int]]:
+    code = decode(image, leaf)
+    values = set(EDGES)
+    for _, op, mode, value in code:
+        if op in ("CMP", "CPX") and mode in ("immm", "immx"):
+            values.update(((value-1) & 65535, value, (value+1) & 65535))
+    cases = set(product(values, repeat=2))
+    if ([op for _, op, _, _ in code[:4]] == ["CMP", "BCS", "CPX", "BCS"]
+            and code[0][2] == "immm" and code[2][2] == "immx"):
+        width, height = code[0][3], code[2][3]
+        if (width+1)*(height+1) <= 65536:
+            cases.update(product(range(width+1), range(height+1)))
+    return sorted(cases)
+
+
+def probe_cases(image, leaf, slots):
+    """Exercise compare boundaries independently of scalar inputs.
+
+    In particular a Cartesian A/X sweep with scalar values advancing
+    once per pair can otherwise pin each X to just one memory state.
+    """
+    pairs = input_pairs(image, leaf)
+    values = set(EDGES)
+    for _, op, mode, value in decode(image, leaf):
+        if op in ("CMP", "CPX", "CPY", "LDA") and mode in ("immm", "immx"):
+            values.update(((value-1) & 65535, value, (value+1) & 65535))
+    for index, (a, x) in enumerate(pairs):
+        yield a, x, (a*257+x*73) & 65535, tuple(EDGES[(index+i) % len(EDGES)]
+                                               for i in range(len(slots)))
+    for i in range(len(slots)):
+        for a, word in product(sorted(values), repeat=2):
+            inputs = [0] * len(slots)
+            inputs[i] = word
+            yield a, 0, 0, tuple(inputs)
+
+
+def compare(game: str, machine: Thumb, candidate, cases) -> int:
+    leaf, _, slots = candidate
+    name = f"leaf_{leaf.start:06x}"
+    with source_calls(game, leaf.start, leaf.ret) as (ram, invoke):
+        count = 0
+        for a, x, y, inputs in cases:
+            for offset, value in zip(slots, inputs):
+                ram[offset:offset+2] = pack("<H", value)
+            source = invoke(a, x, y)
+            # PLD restores D=$1D00 and thus clears N/Z. C/V must survive.
+            expected = (source["a"], source["x"], source["y"], source["p"] & 0xc3,
+                        *(int.from_bytes(ram[p:p+2], "little") for p in slots))
+            frame = pack(f"<{len(slots)+3}H", 0xbeef, 0xbeef, 0xbeef, *inputs)
+            guard = b"\x5a\xa5"*4
+            machine.cpu.mem_write(RAM, guard+frame+guard)
+            result = machine.call(name, a, x, y, RAM+len(guard))
+            raw = machine.cpu.mem_read(RAM, len(frame)+2*len(guard))
+            if not raw.startswith(guard) or not raw.endswith(guard):
+                raise ProbeError(f"{game} {name}: out-of-frame store at {(a, x, y, inputs)}")
+            actual = (result, *unpack(f"<{len(slots)+3}H", raw[len(guard):-len(guard)]))
+            if source["m8"] or actual != expected:
+                raise ProbeError(f"{game} {name} A={a:#06x} X={x:#06x} Y={y:#06x} "
+                                 f"words={inputs}: expected {expected}, got {actual}")
+            count += 1
+    if not count:
+        raise ProbeError(f"{game} {name}: no input cases")
+    return count
 
 
 def compile_and_compare(report) -> None:
@@ -90,7 +202,9 @@ def compile_and_compare(report) -> None:
         accepted, summary = discover(image)
         summary["patch_sha256"] = sha256(image).hexdigest()
         report["games"][game] = summary
-        required = {"leaf_c00434"}
+        required = {"leaf_c00434", "leaf_c00aa1", "leaf_c0263d", "leaf_c079ec",
+                    "leaf_c2effd", "leaf_c2f04e", "leaf_c4fb42", "leaf_efe6e2",
+                    "leaf_c47866", "leaf_c14012", "leaf_c14049"}
         if game == "ebbr":
             required.add("leaf_f8e29c")
         if missing := required-accepted.keys():
@@ -98,16 +212,21 @@ def compile_and_compare(report) -> None:
                        for name in sorted(missing)}
             raise ProbeError(f"{game}: lost automatic coverage {reasons}")
         machine = build_thumb(BUILD / f"{game}-routines",
-                              "".join(code for _, code in accepted.values()))
+                              "".join(code for _, code, _ in accepted.values()))
         summary["thumb_sha256"] = machine.digest
-        cases = {name: compare(game, machine, leaf) for name, (leaf, _) in accepted.items()}
+        summary["scalar_words"] = {name: [f"$7E:{w:04X}" for w in slots]
+                                   for name, (_, _, slots) in accepted.items() if slots}
+        summary["results_order"] = ["A", "X", "Y", "P & $C3", "scalar words in address order"]
+        summary["automatic"] = cases = {}
+        for name, candidate in accepted.items():
+            leaf, _, slots = candidate
+            cases[name] = compare(game, machine, candidate, probe_cases(image, leaf, slots))
         directions = check_direction(game, (machine,))
         surfaces = check_surface(game, (machine,))
         hits, misses, doors = check_objects(game, image, (machine,))
-        summary.update(automatic=cases, directions=directions, surfaces=surfaces,
-                       objects=hits, misses=misses, doors=doors)
+        summary.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses, doors=doors)
         print(f"{game}: {len(cases)} automatically selected leaves, {sum(cases.values())} "
-              f"A/X pairs, {directions+surfaces+hits+misses} field checks, "
+              f"register/memory cases, {directions+surfaces+hits+misses} field checks, "
               f"{len(summary['excluded'])} direct targets outside automatic selection")
 
 

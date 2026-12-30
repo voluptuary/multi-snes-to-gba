@@ -96,7 +96,9 @@ new captures. For a shorter run after a verified rebuild, use
 The shorter `collection-recompile` target works without scene capture or
 launcher art. It traces direct call targets in both verified images, lowers
 eligible 16-bit leaf routines to C, compiles them to ARM7TDMI Thumb and
-compares their return values with the original code in SNES9x. Those newly
+compares A/X/Y, N/V/Z/C after PLD and bound scalar memory against SNES9x.
+It also tests register-only candidates outside the decoded graph separately
+from direct targets. Raw call patterns do not establish reachability. Those newly
 discovered routines stay in isolated test binaries until their callers and
 side effects are understood. See `build/native/recompile.json` for selected
 addresses, comparison counts, unhandled targets and disassembly issues.

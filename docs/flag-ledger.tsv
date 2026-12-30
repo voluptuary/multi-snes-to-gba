@@ -165,3 +165,15 @@ $C0:7477	eb_map_object	16	16	$7E	$C0	lifted
 # Isolated test calls only. DBR is supplied by the harness, not inferred for gameplay.
 $C0:0434	eb_both_leaf_c00434_probe	16	16	$7E	$C0	verified
 $F8:E29C	ebbr_leaf_f8e29c_probe	16	16	$7E	$F8	verified
+# Both patches: isolated native-mode probes, D=$1D00, binary arithmetic.
+# $C4:7866 is outside the decoded graph. No live caller contract inferred.
+$C0:0AA1	eb_both_leaf_c00aa1_probe	16	16	$7E	$C0	verified
+$C0:263D	eb_both_leaf_c0263d_probe	16	16	$7E	$C0	verified
+$C0:79EC	eb_both_leaf_c079ec_probe	16	16	$7E	$C0	verified
+$C1:4012	eb_both_leaf_c14012_probe	16	16	$7E	$C1	verified
+$C1:4049	eb_both_leaf_c14049_probe	16	16	$7E	$C1	verified
+$C2:EFFD	eb_both_leaf_c2effd_probe	16	16	$7E	$C2	verified
+$C2:F04E	eb_both_leaf_c2f04e_probe	16	16	$7E	$C2	verified
+$C4:7866	eb_both_leaf_c47866_probe	16	16	$7E	$C4	verified
+$C4:FB42	eb_both_leaf_c4fb42_probe	16	16	$7E	$C4	verified
+$EF:E6E2	eb_both_leaf_efe6e2_probe	16	16	$7E	$EF	verified
