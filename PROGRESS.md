@@ -1522,3 +1522,14 @@ Reviewed `3ca8377` (Thumb walk guards), `957c044` (SuperCard matrix and DMA
 documentation) and `39bd3af` (Flint's staging test result). The five staging
 tests passed in the shared checkout alongside the inherited uncommitted
 frame-cache edits. New manual assignments are in `QUEUED.md`.
+
+### Field regression and worker integration
+
+Astra finished the pending field ABI task. Nine map lookups and twelve
+movement cases passed on compiled Thumb with guarded RAM and an empty
+SRAM write log. Incorporated Flint's 12 synthetic map tests (`b9f8d1b`)
+in `collection-check`. Reviewed Iceman's troubleshooting guide (`9d9b073`),
+corrected the standalone report name and added the documented
+`make -C port field-check` target. It rebuilds both development links and
+matched 19,884 SNES9x results on each. `make`, contracts, reset-thumb-check
+and diff checks passed. No gameplay or physical hardware claim.

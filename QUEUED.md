@@ -30,7 +30,7 @@ No hardware runs or ledger edits from these queue items.
 
 ## deepseek
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Exercise the new compiled field interface through the existing
 Unicorn caller. Edit only `tools/port/check_reset_thumb.py` and this slot.
@@ -51,7 +51,12 @@ PBR=$C0, returning M8. No new source claims or ledger edits.
    guards. Verify map, ring, canaries and SRAM writes after each case.
 3. Run `make -C port reset-thumb-check` and shared gates. Report case counts.
 
-**Result:** Pending.
+**Result:** Completed by Astra while Deepseek was unavailable. Nine synthetic
+Thumb lookups and twelve guarded steps passed, including duplicate ordering,
+edge sectors, aliases, both door directions, slides, clear and blocked floors,
+null pointers and invalid directions. The scratch snapshot and SRAM write
+log remained intact outside expected position changes. Passed `make -C port
+reset-thumb-check field-check`, `make`, contracts and diff checks. No hardware run.
 
 ### Previous deepseek assignment — Thumb walk guards
 

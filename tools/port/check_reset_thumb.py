@@ -295,6 +295,75 @@ def check_repair(cpu, call, game, size):
         raise ValueError("invalid prefix accepted")
 
 
+def check_field_thumb(cpu, call, writes):
+    position, ring, table = RAM+16, RAM+96, RAM+4256
+    origin = pack("<II", 0x1f349fe0, 0x04528000)
+    writes.clear()
+
+    def fixture(entries):
+        offsets, records = [], []
+        for sector in range(1280):
+            offsets.append(1281+len(records))
+            for x, y, kind, arg in entries:
+                if 32*(y//32)+x//32 == sector:
+                    records.extend((kind*1024+(y%32)*32+x%32, arg))
+        offsets.append(1281+len(records))
+        return pack(f"<{offsets[-1]}H", *offsets, *records)
+
+    def guarded_call(name, args, expected):
+        saved = bytes(cpu.mem_read(RAM, 7000))
+        result = call(name, *args)
+        after = bytes(cpu.mem_read(RAM, 7000))
+        if (result != expected or after[:16] != saved[:16] or after[24:] != saved[24:]
+                or writes or (name == "eb_map_object" and saved != after)):
+            raise ValueError(f"Thumb {name}{args}: {result:#x} vs {expected:#x} or guard write")
+        return after[16:24]
+
+    cpu.mem_write(RAM, bytes([0xa5])*7000)
+    cpu.mem_write(position, origin)
+    cpu.mem_write(table, fixture(((0, 0, 0, 0), (31, 31, 2, 0xabcd),
+                                  (31, 31, 1, 0x2222), (32, 0, 3, 0x1234),
+                                  (1023, 1279, 7, 0xffff))))
+    missing = 0xffffffff
+    lookups = ((table, 0, 0, 0), (table, 31, 31, 0x2abcd), (table, 32, 0, 0x31234),
+               (table, 30, 31, missing), (table, 63, 31, missing),
+               (table, 1023, 1279, 0x7ffff), (table, 1024, 0, missing),
+               (table, 0, 1280, missing), (0, 0, 0, missing))
+    for base, x, y, expected in lookups:
+        guarded_call("eb_map_object", (base, x, y), expected)
+
+    steps = 0
+    for x, y, direction, tx, ty, sign in ((7988, 1106, 6, 996, 138, -1),
+                                         (7656, 1000, 2, 958, 125, 1)):
+        start = x*65536+0x9fe0, y*65536+0x8000
+        origin = pack("<II", *start)
+        cells = bytearray(4096)
+        cells[ty%64*64+tx%64] = 0x90
+        cpu.mem_write(ring, bytes(cells))
+        for kind, offset in ((2, 0), (1, 0), (2, 64)):
+            cpu.mem_write(position, origin)
+            cpu.mem_write(table, fixture(((tx-offset, ty, kind, 0x4567),)))
+            door = kind == 2 and not offset
+            args = (position, ring, direction, table)
+            actual = guarded_call("eb_walk_field", args, 0x24567 if door else 1)
+            expected = origin if door else pack("<II", start[0]+sign*63718, start[1]-sign*63718)
+            if actual != expected:
+                raise ValueError(f"Thumb door or slide at {tx},{ty}, kind={kind}, alias={offset}")
+            steps += 1
+
+    for pos, cells, direction, surface, result in (
+            (position, ring, 2, 0, 1), (position, ring, 2, 0xc0, 0),
+            (0, ring, 2, 0, 0), (position, 0, 2, 0, 0),
+            (position, ring, 8, 0, 0), (position, ring, 0xffff, 0, 0)):
+        cpu.mem_write(ring, bytes([surface])*4096)
+        cpu.mem_write(position, origin)
+        actual = guarded_call("eb_walk_field", (pos, cells, direction, table), result)
+        if actual != (pack("<II", start[0]+90112, start[1]) if result else origin):
+            raise ValueError("Thumb field guard or clear-floor coordinate mismatch")
+        steps += 1
+    print(f"Thumb: {len(lookups)} compact map lookups and {steps} guarded field steps passed")
+
+
 def main():
     build = ROOT / "build"
     nm = check_output(["arm-none-eabi-nm", build / "eb-reset.elf"], text=True)
@@ -470,6 +539,7 @@ def main():
         if call("eb_walk_to_door", RAM, ring, direction, door) == 2:
             raise ValueError("Thumb: wrapped collision tile triggered an unrelated door")
     print("Thumb: 32 D-pad combinations and both upstairs door contacts/aliases passed")
+    check_field_thumb(cpu, call, writes)
 
     # Native eb_walk_to_door guards run before either axis calculation.
     # Keep the guard-framed position, 4096-byte ring and door pair in

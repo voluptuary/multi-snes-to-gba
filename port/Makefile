@@ -29,7 +29,11 @@ menu-check: reset-check
 menu-probe: contracts
 	cd .. && $(PYTHON) -m tools.port.menu_probe
 
-.PHONY: menu-cart launcher-art launcher-art-check
+.PHONY: menu-cart launcher-art launcher-art-check field-check
+field-check: contracts
+	cd .. && $(PYTHON) -m tools.port.menu_probe --both
+	cd .. && $(PYTHON) -m tools.port.check_field
+
 launcher-art:
 	cd .. && $(PYTHON) -m tools.port.launcher_art
 
