@@ -113,7 +113,7 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 
 ## flint
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Guard the automatic map converter with ROM-free tests. Edit
 only new `tools/port/test_field_maps.py` and this slot. Read
@@ -132,7 +132,7 @@ Use `unittest`, synthetic bytearrays and `struct.pack_into` only.
 3. Run `python3 -m unittest -v tools.port.test_field_maps` and shared gates.
    Record results here. Astra will integrate this module into the build.
 
-**Result:** Pending.
+**Result:** Added ROM-free `tools/port/test_field_maps.py` (only new file; this slot only). Synthetic 4 MiB bytearray with all 1,280 sectors defaulting to bank-zero high-mirror pointer `0x8000` (empty count at base `0x8000`); sectors 0/31/32/1279 pointed at full HiROM pointers `0xC10000`/`0xC20000`/`0xC20000` (shared list)/`0xC30000` with distinct records and a duplicate cell in sector 0 (`(0,0,0,0x1111),(1,2,3,0x2222),(1,2,5,0x3333)`). `map_sectors` asserted for full ordered 1,280-sector decoded records (including shared sector 31/32 and duplicate cell). `pack_sectors` asserted for full halfword offsets, and packed keys/kinds/arguments checked independently from emitted words. Decode rejection cases: truncated image, invalid bank mapping, split count, bank-crossing record list, local x=32, local y=32, kind=8. Included exact last legal bank-end boundary (`pointer 0xC0FFFE`, count=0 => local+2==65536 accepted). Pack rejection cases: wrong sector count (empty list) and packed 16-bit index overflow (offsets[-1]=65537); also accepted exact 16-bit limit (offsets[-1]==65535). PASS: `python3 -m unittest -v tools.port.test_field_maps` (12 tests, 0.076s, OK). `make` PASS. `make -C port contracts` PASS. `git diff --check` PASS. Limitation: synthetic/unit coverage only, no real ROM inputs, no generated artifacts, no build integration (Astra to wire module into build), no hardware/emulator claims.
 
 ### Previous flint assignment — hardware staging
 
