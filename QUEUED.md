@@ -30,6 +30,78 @@ No hardware runs or ledger edits from these queue items.
 
 ## deepseek
 
+**Status:** PENDING
+
+**Goal:** Verify the event flag helper directly on Thumb before broadening
+the event engine. Edit only `tools/port/check_reset_thumb.py` and this
+slot. Read `port/eb_intro.[ch]`, `tools/port/hal_smoke.c` flag tests,
+`Intro` in `tools/port/check_file_menu.py` and ledger `$C2:165E`
+M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
+
+1. Exercise `eb_intro_set_flag` via the existing Unicorn `call` and
+   patterned `Intro` bytes, using `Intro.flags.offset` and field size.
+   Independently compute one-based byte/bit masks in Python. For every
+   in-range ID check set with `$0100`, repeated set with 1, clear with 0,
+   repeated clear. Include a clear resulting in a zero byte.
+2. Reject null, 0, first out of range and `$FFFF`; check native returns,
+   entire structure, guard bytes either side and absence of SRAM writes.
+   No change to existing dequeue/reset/scene tests. Run
+   `make -C port reset-thumb-check menu-check` plus shared gates.
+
+**Result:** —
+
+## flint
+
+**Status:** PENDING
+
+**Goal:** Prevent incomplete cached asset manifests from silently dropping
+one game's reference set. Edit only `tools/port/menu_probe.py`,
+`tools/port/test_fidelity.py` and this slot. Read `scene_assets`,
+`tools/port/menu_art.py`, `tools/port/fidelity.py`. No CPU contracts.
+
+1. Factor cached output validation out of `scene_assets`. Require all three
+   existing C headers, `ebbr/intro-timing.txt`, `ebgsb/onett-palette-ref.bin`,
+   both titles' phase-zero PNGs (`ebbr/beginnings-title-0.png` and
+   `ebgsb/giygas-title-0.png`) and at least one non-title PNG in **each**
+   game directory. Preserve input digests and verify every output digest.
+   Reject absolute paths, `..`, non-canonical names and PNGs not directly
+   under one game. Invalid cache means **recapture**, not a test pass.
+2. Add synthetic temporary-directory tests for a valid cache, a missing
+   title or timing file, one game's missing scene entries, an altered byte,
+   a missing file, malformed paths and malformed output types. No real cache
+   changes in unit tests. Do not hardcode image counts or weaken replay.
+3. Run `python3 -m unittest -v tools.port.test_fidelity`, `make collection-check`
+   and shared gates. Report capture/reuse and both title results separately.
+
+**Result:** —
+
+## iceman
+
+**Status:** PENDING
+
+**Goal:** Reconcile current user-facing build and gameplay documentation.
+Edit only `README.md`, `docs/collection-checklist.md`, `docs/collection-intros.md`
+and this slot. Read latest `PROGRESS.md`, `tools/port/collection_source.py`,
+`tools/port/{scene_checks,check_launcher_art,check_menu_probe}.py`,
+`port/gba/eb_intro_video.c`, `Makefile` and `port/Makefile`.
+
+1. Distinguish the now-verified clean US **input** → two patches → two
+   byte-exact Asar rebuilds from reuse of cached patch outputs and the
+   still-unreleased single BPS. Include size/CRC, local default paths and
+   override syntax. No archive passwords, download instructions or ROMs.
+2. Refresh manual smoke steps, coverage counts and remaining gameplay
+   limits for both titles using the latest verified milestones. Keep earlier
+   evidence historical. Distinguish field movement from scripts, exits and
+   gameplay saves. Do not credit pending work or assume mirrored rooms.
+3. Check links and CLI examples. Run `python3 -m unittest tools.port.test_collection_source
+   tools.port.test_fidelity` plus shared gates. No ledger or code edits.
+
+**Result:** —
+
+## Previous queue — Thumb and playback QA (archived)
+
+### deepseek
+
 **Status:** DONE
 
 **Goal:** Verify your guarded EBGSB queue helper directly on compiled Thumb,
@@ -51,7 +123,7 @@ DBR=$7E PBR=$C0. No new CPU contract or game behavior.
 
 **Result:** Added an isolated compiled-Thumb `eb_queue_take` matrix at the start of `main()` in `tools/port/check_reset_thumb.py` (only source file edited). 9 successes: all four read slots × pending 0/1 with distinct kinds and full banked scripts, including read=3→0 wrap, plus one valid dequeue after a rejection without reseeding the ring. 32 rejections: read=4 and `$FFFF` with distinct/equal write, null pointer, empty ring at each read, wrong kind at each read, low/mid/bank/top script byte mismatches at each read, explicit `$C5:E70B`→`$C6:E70B` bank-only change, and the pre-recovery wrong kind. Every case compared the full 32-byte queue plus 8-byte canaries either side; rejections asserted native 0 and zero queue/canary mutation; no SRAM writes observed across the matrix. Existing reset/intro/walking coverage preserved. PASS: `make -C port reset-thumb-check menu-check` (eb_queue_take 9 success/32 rejection; existing menu-check outputs, including 696 map decisions), `make`, `make -C port contracts`, `git diff --check`. Limit: synthetic Unicorn-hosted Thumb coverage only; no hardware or new CPU contract/game behavior.
 
-## flint
+### flint
 
 **Status:** DONE
 
@@ -73,7 +145,7 @@ DBR=$7E PBR=$C0. No new CPU contract or game behavior.
 
 **Result:** Added ROM-free mock coverage in `tools/port/test_fidelity.py` (only file edited plus this slot). New `PlaybackTests`: `advance(1, 3)` sends A once (`gba_keys` called once with 1) before exactly 3 `gba_frame` calls, then `advance(0, 10)` sends idle (keys 0) before 10 frame calls; `advance(10, 0)` and negative frame counts raise `ValueError` before any bus call. `beginnings_roll()` with `gba_read` stubbed to stay out of Mode 0 (returns 0) times out after 12 frames (12 frame calls; keys 1,1,1 then 0×9) with `ValueError: Beginnings intro did not start` and no `checks.reference` call (no source file read before synchronization). New `SceneTests.test_route_capture_and_replay_agreement`: synthetic route `((2,"a"),(4,""),(1,"right+left"),(2,"b"))` with samples (2,6); wrong title folder on capture raises `wrong source title`; `Route.capture` with a mocked emulator steps through the route order (a,a,idle×4,right+left,b,b) and saves mock crop images only at sample ticks (rect (8,32,248,192)); `Fidelity.replay` advance args match `(keys, 1)` per step; temporary black 240×160 reference images registered in the manifest and compared via mocks (black vs black). Tests: `python3 -m unittest -v tools.port.test_fidelity` PASS (10 tests, 0 skips). Shared gates: `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. Limitation: synthetic mock coverage only; no emulator/hardware/ROM runs, no production, ledger or Makefile edits.
 
-## iceman
+### iceman
 
 **Status:** DONE
 

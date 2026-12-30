@@ -1252,3 +1252,19 @@ boot now verifies six globe phases and the loop, 29 roll references
 18-frame swap, EBGSB setup without touching EBBR's partition, bedroom,
 landing and return. 50 standalone comparisons; probe 221, all 35 EBBR and
 183 EBGSB images and both restart checks passed. No new CPU contracts.
+
+### Clean US input verified; Thumb and playback worker results
+
+The supplied archive was already available locally. Extracted only the US
+source to the ignored default input path and verified 3,145,728 bytes,
+CRC32 `DC9BB451`. `make collection-source` applied both BPS inputs afresh.
+The resulting EBBR (`51BC901B`) and EBGSB (`F096A9AD`) images each matched
+their previous cached SHA-256 and rebuilt byte-for-byte with Asar. The 33
+decoder issues per game remain; this verifies source preparation, not the
+final distribution patch, which has not been produced.
+
+`b6f97de` added direct Thumb dequeue tests (9 successes, 32 rejections,
+queue/canaries and no SRAM writes); `9417f96` added playback, timeout and
+capture/replay mocks; `154c1f1` reconciled the two-title coverage docs.
+Rechecked `make`, `make -C port reset-thumb-check`, the 25 combined source
+and fidelity tests and `git diff --check`. New manual assignments queued.
