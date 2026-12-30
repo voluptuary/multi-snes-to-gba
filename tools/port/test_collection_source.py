@@ -142,6 +142,49 @@ class CachedOutputTests(SourceGuardTestCase):
         self.assertIn("wrong patched image", str(ctx.exception))
 
 
+class CleanSourceTests(SourceGuardTestCase):
+    def write_cached_outputs(self):
+        build = self.tmp / "build"
+        build.mkdir(exist_ok=True)
+        (build / "01 EBBR.sfc").write_bytes(b"cached ebb r")
+        (build / "02 EBGSB.sfc").write_bytes(b"cached ebg sb")
+
+    def write_default_source(self, data):
+        folder = self.tmp / "build/inputs"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "EarthBound (USA).sfc").write_bytes(data)
+
+    def test_absent_default_requires_input_even_with_cached_outputs(self):
+        self.write_cached_outputs()
+        with self.assertRaises(FileNotFoundError):
+            collection_source.clean_source()
+        self.assertIsNone(collection_source.clean_source(required=False))
+
+    def test_explicit_missing_path_raises_in_both_modes(self):
+        self.write_cached_outputs()
+        self.set_env(EARTHBOUND=str(self.tmp / "missing.sfc"))
+        for required in (True, False):
+            with self.subTest(required=required):
+                with self.assertRaises(FileNotFoundError):
+                    collection_source.clean_source(required=required)
+
+    def test_invalid_default_source_fails_in_both_modes(self):
+        self.write_cached_outputs()
+        wrong_crc = bytearray(3145728)
+        wrong_crc[0] = 1
+        for label, data in (("wrong-length", b"not a rom"),
+                            ("wrong-crc", bytes(wrong_crc))):
+            with self.subTest(case=label):
+                self.write_default_source(data)
+                for required in (True, False):
+                    with self.subTest(required=required):
+                        with self.assertRaises(ValueError) as ctx:
+                            collection_source.clean_source(required=required)
+                        self.assertIn(
+                            "expected clean, unheadered EarthBound (USA)",
+                            str(ctx.exception))
+
+
 class SecondPatchFailureTests(SourceGuardTestCase):
     @unittest.skipUnless(
         (LOCAL / "01 EBBR.sfc").is_file() and (LOCAL / "Patches070326.zip").is_file(),

@@ -70,7 +70,7 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 
 ## flint
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Prevent incomplete cached asset manifests from silently dropping
 one game's reference set; guard clean-source delta checks.
@@ -114,7 +114,7 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 6. Run `python3 -m unittest -v tools.port.test_fidelity tools.port.test_collection_source`, `make collection-check`
    and shared gates. Report capture/reuse and both title results separately.
 
-**Result:** —
+**Result:** Factored cached scene manifest validation into `canonical_scene_output`/`valid_scene_outputs` in `tools/port/menu_probe.py`; `scene_assets` still preserves input digests and verifies every output sha256. It now requires `eb_menu_art.h`, `eb_intro_art.h`, `eb_onett.h`, `ebbr/intro-timing.txt`, `ebgsb/onett-palette-ref.bin`, `ebbr/beginnings-title-0.png`, `ebgsb/giygas-title-0.png`, and at least one non-title PNG directly under each game; rejects absolute/`..`/`.`/backslash/non-canonical/extra-directory/root-PNG names and malformed manifest/output types; invalid cache falls through to recapture. Synthetic temp-dir tests (no real cache writes) cover valid reuse, missing required files/headers, per-game missing non-title PNGs, altered byte, missing listed file, 10 malformed path shapes and 9 malformed type/manifest cases; existing mock generator updated for the required structure. `tools/port/test_fidelity.py`: route diagonal `right+left` -> `up+right` with GBA mask 80 and explicit chronological `Fidelity.replay` advance calls; `Playback.advance` mock-call chronology asserted; swirl fixture (23 mode-1/4 tables at `0x20a040` pointers, 224 rows; empty first/full last, clipped/one-pixel/overlapping spans, repeated vs per-line controls incl count 128 and varying per-line rows, cleared-bit transition) reconstructs all 240×160 bits per frame from emitted changes and rejects short/overlong/invalid-mode tables. `tools/port/test_collection_source.py`: 3 new `CleanSourceTests` verify cached outputs present still require input when default absent (raises at required=True, `None` only required=False), explicit missing path raises both modes, and invalid default size/CRC raises both modes. PASS: `python3 -m unittest -v tools.port.test_fidelity tools.port.test_collection_source` (36 tests, 0 skips, 1.372s); `make collection-check` (capture/reuse: `menu_probe --both` reported `Reusing 1267 verified scene resources`, no recapture; EBBR launcher: `beginnings: title margins and 6 phase(s) verified`, 29 source crops/835 one-step differences, 39 transition/254 bedroom, 251 door/lamp, 151 swirl/349 battle frames, 1079 captured images checked, standalone EBBR verified; EBGSB launcher: `giygas: title margins and 1 phase(s) verified`, 131 bedroom/19 sleep-impact-dismount/16 palette+24 pan-caption crops, 183 captured images checked, standalone EBGSB verified; file-menu 1094 comparisons passed, menu-probe 1265 passed, fresh-process both-choice checks passed); `make`, `make -C port contracts`, `git diff --check` PASS. Limitation: synthetic unit coverage only, no hardware claims; no production changes to `collection_source.py`, delta workflow or `beginnings_art.py`; inherited `menu_probe.py`/`QUEUED.md` hunks preserved and left unstaged.
 
 ## iceman
 

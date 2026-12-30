@@ -3,7 +3,7 @@ import argparse
 from hashlib import sha256
 import json
 from os import environ
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from subprocess import check_output, run
 from tempfile import TemporaryDirectory
 
@@ -12,6 +12,54 @@ from tools.port.contracts import ROOT
 BUILD = ROOT / "build/native"
 MENU_CART = BUILD / "The EarthBound Collection - File Menu.gba"
 PROBE_CART = BUILD / "menu-probe.gba"
+
+SCENE_GAMES = ("ebbr", "ebgsb")
+SCENE_HEADERS = frozenset({"eb_menu_art.h", "eb_intro_art.h", "eb_onett.h"})
+SCENE_REQUIRED = frozenset((
+    *SCENE_HEADERS,
+    "ebbr/intro-timing.txt",
+    "ebgsb/onett-palette-ref.bin",
+    "ebbr/beginnings-title-0.png",
+    "ebgsb/giygas-title-0.png",
+))
+SCENE_TITLE_PREFIXES = {"ebbr": "beginnings-title-", "ebgsb": "giygas-title-"}
+
+
+def canonical_scene_output(name):
+    """Return a canonical relative output path, or None for malformed names."""
+    if not isinstance(name, str) or not name or "\\" in name:
+        return None
+    path = PurePosixPath(name)
+    if path.is_absolute() or "." in path.parts or ".." in path.parts:
+        return None
+    if path.as_posix() != name or path.name != path.parts[-1]:
+        return None
+    if len(path.parts) == 1:
+        return path if name in SCENE_HEADERS else None
+    if len(path.parts) != 2 or path.parts[0] not in SCENE_GAMES:
+        return None
+    return path
+
+
+def valid_scene_outputs(outputs, digest):
+    """Require a complete canonical resource set and verify every digest."""
+    if not isinstance(outputs, dict) or not SCENE_REQUIRED <= outputs.keys():
+        return False
+    non_title = {game: False for game in SCENE_GAMES}
+    for name, expected in outputs.items():
+        path = canonical_scene_output(name)
+        if path is None or not isinstance(expected, str):
+            return False
+        if len(path.parts) == 2 and path.suffix == ".png":
+            game = path.parts[0]
+            if not path.name.startswith(SCENE_TITLE_PREFIXES[game]):
+                non_title[game] = True
+        try:
+            if digest(BUILD / path) != expected:
+                return False
+        except OSError:
+            return False
+    return all(non_title.values())
 
 
 def growth_data(image):
@@ -79,13 +127,9 @@ def scene_assets(refresh=False):
     if not refresh and manifest.exists():
         try:
             cached = json.loads(manifest.read_text())
-            outputs = cached["outputs"]
-            if (cached["inputs"] == inputs and
-                    {"eb_menu_art.h", "eb_intro_art.h", "eb_onett.h"} <= outputs.keys()
-                    and all(not Path(name).is_absolute() and ".." not in Path(name).parts
-                            and digest(BUILD / name) == expected
-                            for name, expected in outputs.items())):
-                print(f"Reusing {len(outputs)} verified scene resources")
+            if (isinstance(cached, dict) and cached.get("inputs") == inputs
+                    and valid_scene_outputs(cached.get("outputs"), digest)):
+                print(f"Reusing {len(cached['outputs'])} verified scene resources")
                 return
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass  # Missing or damaged local cache: regenerate from both patches.
