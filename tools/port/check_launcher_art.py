@@ -7,7 +7,6 @@ from PIL import Image, ImageChops, ImageStat
 from tools.port.launcher_art import BUILD, credits_image, label, question, start_image
 from tools.port.menu_probe import MENU_CART
 from tools.port.fidelity import Fidelity, picture
-from tools.port.onett_art import DOORS
 from tools.port.menu_art import suggestions, verified_images
 from tools.port.scene_checks import Playback
 
@@ -136,12 +135,21 @@ def main(checks, images, cartridge=MENU_CART):
     before = save_bytes()
     if before[:8192] != ebbr_save:
         raise ValueError("Giygas setup modified the Beginnings partition")
-    press(1)
-    checks.check("bedroom", 3950, capture(3880), "onett-ref-3950.png")
-    checks.replay(gba, DOORS, advance)
+    playback.onett()
+    playback.bedroom_walk()
+    if save_bytes() != before:
+        raise ValueError("standalone bedroom walk changed SRAM")
+    # Branch again from a fresh review confirmation. Never inject a save
+    # state, teleport the player or search for the nearest matching frame.
+    press(2)  # bedroom -> party preview
+    advance(0, 12)
+    press(2)  # preview -> review
+    playback.onett()
+    playback.upstairs()
     if save_bytes() != before:
         raise ValueError("standalone new game changed SRAM after review")
     print("mGBA: standalone EBGSB title, bedroom, landing, return and unchanged SRAM verified")
+    checks.verify_coverage()
 
 
 if __name__ == "__main__":

@@ -1,8 +1,11 @@
 """Button-only checkpoints shared by the two native collection links."""
+from ctypes import c_uint8
+
 from PIL import Image
 
 from tools.port.beginnings_art import AFTER_ROLL, BEDROOM, LAMP, SWIRL
 from tools.port.lamp_battle import BATTLE, TARGET
+from tools.port.onett_art import DOORS, RETURN, ROOM_SAMPLES, SHOTS, WALK
 from tools.port.fidelity import picture
 
 
@@ -17,6 +20,15 @@ class Playback:
         self.gba.gba_keys(keys)
         for _ in range(frames):
             self.gba.gba_frame()
+
+    def confirm_review(self, mode, scene):
+        # Stop at the first completed GBA field of the scene. No search
+        # for a matching picture and no adjustment of later checkpoints.
+        for i in range(12):
+            self.advance(int(i < 3), 1)
+            if self.gba.gba_read(0x04000000) & 0xffff == mode:
+                return
+        raise ValueError(f"{scene} did not start")
 
     def title(self):
         checks = self.checks
@@ -40,15 +52,62 @@ class Playback:
             self.advance(0, 10)
         print(f"{name}: title margins and {count} phase(s) verified")
 
+    def onett(self):
+        """From review to the idle bedroom. Both native links use this clock."""
+        self.confirm_review(0x100, "Onett camera")
+        preview = Image.new("RGB", (720, 320))
+        frame = SHOTS[0][0]
+        palette = self.checks.reference("onett-palette-ref.bin").read_bytes()
+        for shot, (start, _, samples, caption) in enumerate(SHOTS):
+            # Probe every first-fade plateau and the forced blank around
+            # each mode switch, even when the next crop is static.
+            levels = {455+8*(14-level)+4: level for level in range(16)} if not shot else {}
+            room = ROOM_SAMPLES if shot == 2 else ()
+            title = (582, 1413, 2613)[shot]
+            modes = {title-1: 128, title: 0x404}
+            if shot:
+                modes.update({start-1: 128, start: 0x100})
+            for target in sorted((*samples, *levels, caption, *room, *modes)):
+                self.advance(0, target-frame)
+                frame = target
+                if target in modes:
+                    mode = self.gba.gba_read(0x04000000) & 0xffff
+                    if mode != modes[target]:
+                        raise ValueError(f"Onett frame {target}: DISPCNT {mode:#x}, expected {modes[target]:#x}")
+                    continue
+                if target in levels:
+                    level = levels[target]
+                    actual = (c_uint8 * 512)()
+                    self.gba.gba_block(0x05000000, len(actual), actual)
+                    if bytes(actual) != palette[512*level:512*(level+1)]:
+                        raise ValueError(f"Onett palette mismatch at level {level}")
+                    continue
+                screen = picture(self.gba)
+                self.checks.check("bedroom" if target in room else "onett", target, screen,
+                                  f"onett-ref-{target}.png")
+                if target in (samples[-2], caption):
+                    preview.paste(screen, (shot*240, 160 if target == caption else 0))
+        preview.save(self.checks.folder / "onett-preview.png")
+        print(f"Onett: 16 palette levels, 24 pan/caption and {len(ROOM_SAMPLES)} bedroom crops matched")
+
+    def bedroom_walk(self):
+        walk = Image.new("RGB", (720, 160))
+        shots = self.checks.replay(self.gba, WALK, self.advance, (8, 92))
+        shots += self.checks.replay(self.gba, RETURN, self.advance, (37,))
+        for i, screen in enumerate(shots):
+            walk.paste(screen, (240*i, 0))
+        walk.save(self.checks.folder / "bedroom-preview.png")
+        print(f"Bedroom: D-pad west and reverse matched {len(WALK.samples)+len(RETURN.samples)} crops")
+
+    def upstairs(self):
+        preview = Image.new("RGB", (720, 160))
+        for i, screen in enumerate(self.checks.replay(self.gba, DOORS, self.advance, (238, 300, 444))):
+            preview.paste(screen, (240*i, 0))
+        preview.save(self.checks.folder / "upstairs-preview.png")
+        print(f"Upstairs: bedroom exit, lights and return matched {len(DOORS.samples)} source crops")
+
     def beginnings_roll(self):
-        # Confirm review here. Do not spend a full keypress advancing past
-        # the first Mode 0 VBlank before starting the scene clock.
-        for i in range(12):
-            self.advance(int(i < 3), 1)
-            if self.gba.gba_read(0x04000000) & 0xffff == 0x700:
-                break
-        else:
-            raise ValueError("Beginnings intro did not start")
+        self.confirm_review(0x700, "Beginnings intro")
         timing = list(map(int, self.checks.reference("intro-timing.txt").read_text().split()))
         if len(timing) != 31 or timing[-1]-timing[0] != 3881:
             raise ValueError("unexpected source intro duration")

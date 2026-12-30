@@ -6,6 +6,7 @@ validation and patch/cached-output validation) and
 synthetic fixtures and temporary module roots. No real build outputs are
 written by the unit tests.
 """
+import json
 import os
 import tempfile
 import unittest
@@ -15,7 +16,7 @@ from zipfile import ZipFile
 from zlib import crc32
 
 from tools.port import collection_source as collection_source
-from tools.port import launcher_art
+from tools.port import launcher_art, menu_probe
 
 # Real repository root, used only for the optional verified local cache.
 REAL_ROOT = collection_source.ROOT
@@ -270,6 +271,89 @@ class SelectorAssetTests(unittest.TestCase):
         data = b"".join(slices)
         self.assertEqual(len(data), SELECTOR_TOTAL)
         self.assertEqual(crc32(data), SELECTOR_CRC)
+
+
+class OpeningCacheTests(unittest.TestCase):
+    """Use independent synthetic patches and no emulator or local ROM input."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.manifest = self.root / "scene-assets.json"
+        self.games = {"ebbr": b"first", "ebgsb": b"second"}
+        self.core = self.root / "core"
+        self.core.write_bytes(b"host")
+        self.enterContext(mock.patch.dict(os.environ, SNES9X_CORE=str(self.core)))
+        self.enterContext(mock.patch.object(menu_probe, "BUILD", self.root))
+        self.enterContext(mock.patch("tools.port.reset_contracts.verified_images",
+                                     side_effect=self.games.items))
+        self.full = self.enterContext(mock.patch("tools.port.menu_art.menu_header",
+                                                 side_effect=self.generate))
+        self.partial = self.enterContext(mock.patch("tools.port.menu_art.recapture_opening",
+                                                    side_effect=self.opening))
+        menu_probe.scene_assets()
+
+    def generate(self, path):
+        path.write_bytes(b"shared menu")
+        for game in self.games:
+            folder = path.parent / game
+            folder.mkdir()
+            (folder / (menu_probe.SCENE_TITLE_PREFIXES[game]+"0.png")).write_bytes(b"title")
+            self.opening(game, self.games[game], path.parent)
+            (folder / "obsolete.png").write_bytes(b"prior samples")
+
+    def opening(self, game, image, root):
+        self.assertEqual(image, self.games[game])
+        folder = root / game
+        folder.mkdir(exist_ok=True)
+        header, timing = (("eb_intro_art.h", "intro-timing.txt") if game == "ebbr"
+                          else ("eb_onett.h", "onett-palette-ref.bin"))
+        (root / header).write_bytes(image)
+        (folder / timing).write_bytes(image)
+        (folder / "room.png").write_bytes(image)
+
+    def invalidate(self, *modules):
+        old = json.loads(self.manifest.read_text())
+        for key in modules:
+            old["inputs"][key] = "old"
+        self.manifest.write_text(json.dumps(old))
+
+    def test_rebuilds_only_affected_opening(self):
+        for game, modules in menu_probe.OPENING_MODULES.items():
+            with self.subTest(game=game):
+                self.invalidate(*modules)
+                before = json.loads(self.manifest.read_text())["outputs"]
+                menu_probe.scene_assets()
+                after = json.loads(self.manifest.read_text())["outputs"]
+                self.assertEqual(set(before)-set(after), {game+"/obsolete.png"})
+                self.assertEqual(after, {k: before[k] for k in after})
+                self.partial.assert_called_once_with(game, self.games[game], mock.ANY)
+                self.partial.reset_mock()
+                menu_probe.scene_assets()
+                self.partial.assert_not_called()
+                self.full.assert_called_once()
+
+    def test_shared_changes_and_corruption_force_full_capture(self):
+        for change in (("port/menu_art",), ("port/lamp_battle", "port/onett_art"), ("ebgsb",)):
+            self.invalidate(*change)
+            menu_probe.scene_assets()
+        self.invalidate("port/lamp_battle")
+        (self.root / "ebgsb/room.png").unlink()
+        menu_probe.scene_assets()
+        self.assertEqual(self.full.call_count, 5)
+        self.partial.assert_not_called()
+
+    def test_rejects_incomplete_or_foreign_opening_before_publication(self):
+        self.invalidate("port/onett_art")
+        before = self.manifest.read_bytes()
+        for file in ("eb_onett.h", "eb_intro_art.h"):
+            self.partial.side_effect = lambda game, image, root: (root / file).write_bytes(b"x")
+            with self.assertRaises(ValueError):
+                menu_probe.scene_assets()
+            self.assertEqual(self.manifest.read_bytes(), before)
+            self.assertEqual((self.root / "eb_onett.h").read_bytes(), b"second")
+            self.assertEqual((self.root / "eb_intro_art.h").read_bytes(), b"first")
 
 
 if __name__ == "__main__":

@@ -210,23 +210,37 @@ def pack_title(path, out, name, atlas):
         out.write(",".join(map(str, data))+"};\n")
 
 
-def menu_header(path):
+OPENING_HEADERS = {"ebbr": "eb_intro_art.h", "ebgsb": "eb_onett.h"}
+
+
+def opening_capture(game, image, root):
+    """Continue at the real review breakpoint for this patch, not a savestate."""
     from tools.port.intro_art import scene_header
     from tools.port.onett_art import onett_header
+
+    folder = root / game
+    folder.mkdir(exist_ok=True)
+    name = OPENING_HEADERS[game]
+    converter = {"ebbr": scene_header, "ebgsb": onett_header}[game]
+
+    def scene(emu):
+        converter(emu, image, folder / name)
+        (folder / name).replace(root / name)
+
+    return scene
+
+
+def recapture_opening(game, image, root):
+    # Keep precisely the same input path from reset as the full converter.
+    captures(game, suggestions(game, image), opening_capture(game, image, root))
+
+
+def menu_header(path):
     games = []
     for game, image in verified_images():
         # Keep all host oracles, including timing and palette data, in
         # the producing patch's namespace. Only C headers leave it.
-        folder = path.parent / game
-        folder.mkdir(exist_ok=True)
-
-        def scene(emu):
-            converter, name = {"ebbr": (scene_header, "eb_intro_art.h"),
-                               "ebgsb": (onett_header, "eb_onett.h")}[game]
-            converter(emu, image, folder / name)
-            (folder / name).replace(path.with_name(name))
-
-        games.append(art(game, image, scene))
+        games.append(art(game, image, opening_capture(game, image, path.parent)))
     with path.open("w") as out:
         beginnings_title(path.parent / "ebbr" / path.name, out)
         giygas_title(path.parent / "ebgsb" / path.name, out)

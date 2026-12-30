@@ -82,8 +82,11 @@ This rebuilds and byte-compares both SNES patches, runs the host and Thumb
 checks, links the standalone cartridge and test fixture, then replays both
 games in mGBA. Both links use the same captures **for a given patch**. On subsequent
 runs `build/native/scene-assets.json` verifies the patched images, capture
-tools, core and generated files before reusing them. Native code and test
-results are never reused. Use `make collection-check REFRESH=1` to force
+tools, core and generated files before reusing them. Editing only one
+game's opening converters recaptures that game's opening from reset,
+retaining the verified menu, titles and other game's scenes. Changes
+to shared inputs or damaged resources force a full capture. Native code
+and test results are never reused. Use `make collection-check REFRESH=1` to force
 new captures. For a shorter run after a verified rebuild, use
 `make -C port menu-probe-check` or `make -C port launcher-art-check`.
 
@@ -105,8 +108,9 @@ Inspect `build/native/*.fidelity.json` for the cartridge and patch hashes,
 per-game coverage, frame numbers, pixel differences and pass/fail status.
 A failed pixel comparison writes
 `*.fidelity.diff.png` showing the reference, GBA output and magnified color
-differences side by side. The probe requires every generated reference PNG
-to be checked. Exact frame numbers matter: it never searches nearby frames
+differences side by side. The probe, standalone, hardware-test and applied
+development BPS runs each require every generated reference PNG to be
+checked. Exact frame numbers matter: playback never searches nearby frames
 for a better match. Only the Beginnings additive roll allows a one-step
 channel difference. The reports cover the implemented scenes, not either
 full game. New logic still needs recovery and a verified input path.

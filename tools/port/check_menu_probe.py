@@ -3,7 +3,7 @@ from ctypes import CDLL, c_uint8
 import subprocess
 import sys
 
-from tools.port.menu_probe import BUILD, ROOT, PROBE_CART
+from tools.port.menu_probe import ROOT, PROBE_CART
 from tools.port.menu_art import verified_images, suggestions
 from tools.port.fidelity import Fidelity, picture
 from tools.port.scene_checks import Playback
@@ -61,76 +61,6 @@ def run(checks, images, retained=None):
     def press(key):
         advance(key, 3)
         advance(0, 5)
-
-    def upstairs():
-        from PIL import Image
-        from tools.port.onett_art import DOORS
-
-        # The custom-name run is still on the house caption. Wait for
-        # control, then drive the actual D-pad through both doorways.
-        advance(0, 1250)
-        preview = Image.new("RGB", (720, 160))
-        for i, screen in enumerate(checks.replay(gba, DOORS, advance, (238, 300, 444))):
-            preview.paste(screen, (240*i, 0))
-        preview.save(BUILD / "upstairs-preview.png")
-        print("Upstairs: bedroom exit, lights and return matched eight source crops")
-
-    def onett():
-        from PIL import Image
-        from tools.port.onett_art import SHOTS, ROOM_SAMPLES, WALK, RETURN
-
-        for i in range(12):
-            advance(int(i < 3), 1)
-            if gba.gba_read(0x04000000) & 0xffff == 0x100:
-                break
-        else:
-            raise ValueError("Onett camera did not start")
-        preview = Image.new("RGB", (720, 320))
-        # The first visible Mode 0 frame is the first camera sample.
-        frame = SHOTS[0][0]
-        palette = checks.reference("onett-palette-ref.bin").read_bytes()
-        for shot, (start, _, samples, caption) in enumerate(SHOTS):
-            # Sample the middle of every fade-out plateau and forced
-            # blank before the caption replaces palette entries 0 and 1.
-            levels = {455+8*(14-level)+4: level for level in range(16)} if not shot else {}
-            room = ROOM_SAMPLES if shot == 2 else ()
-            # Catch a missed VBlank even when the next crop is static.
-            title = (582, 1413, 2613)[shot]
-            modes = {title-1: 128, title: 0x404}
-            if shot:
-                modes.update({start-1: 128, start: 0x100})
-            for target in sorted((*samples, *levels, caption, *room, *modes)):
-                advance(0, target-frame)
-                frame = target
-                if target in modes:
-                    mode = gba.gba_read(0x04000000) & 0xffff
-                    if mode != modes[target]:
-                        raise ValueError(f"Onett frame {target}: DISPCNT {mode:#x}, expected {modes[target]:#x}")
-                    continue
-                if target in levels:
-                    level = levels[target]
-                    if read(0x05000000, 512) != palette[512*level:512*(level+1)]:
-                        raise ValueError(f"Onett palette mismatch at level {level}")
-                    continue
-                screen = picture(gba)
-                checks.check("bedroom" if target in room else "onett", target, screen,
-                             f"onett-ref-{target}.png")
-                if target in (samples[-2], caption):
-                    preview.paste(screen, (shot*240, 160 if target == caption else 0))
-        preview.save(BUILD / "onett-preview.png")
-        # Branch from idle, cross the wrapped west screen block, stop,
-        # and reverse. No injected coordinates or forced camera movement.
-        walk = Image.new("RGB", (720, 160))
-        shots = checks.replay(gba, WALK, advance, (8, 92))
-        shots += checks.replay(gba, RETURN, advance, (37,))
-        for i, screen in enumerate(shots):
-            walk.paste(screen, (240*i, 0))
-        walk.save(BUILD / "bedroom-preview.png")
-        press(2)
-        advance(0, 12)
-        print(f"Bedroom: D-pad west and reverse matched {len(WALK.samples)+len(RETURN.samples)} crops")
-        print(f"Bedroom: {len(ROOM_SAMPLES)} sleep, impact and dismount crops matched")
-        print("Onett: 16 palette levels and 24 pan/caption crops matched")
 
     def label(x, y, text):
         # Decode the source glyphs independently of the packed native font.
@@ -297,7 +227,10 @@ def run(checks, images, retained=None):
             press(8)
         label(32, 134, "Are you sure?")
         if game:
-            onett()
+            playback.onett()
+            playback.bedroom_walk()
+            press(2)
+            advance(0, 12)
         else:
             playback.beginnings_roll()
         label(21, 128, "Gameplay not ported.")
@@ -338,7 +271,8 @@ def run(checks, images, retained=None):
             advance(0, 2625)
             checks.check("custom-house", 2780, picture(gba), custom_house_reference(),
                          live_source="ebgsb")
-            upstairs()
+            advance(0, 1250)  # custom house caption to player control
+            playback.upstairs()
             press(2)
             label(24, 36, names[0])
             press(2)

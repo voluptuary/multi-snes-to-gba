@@ -23,6 +23,12 @@ SCENE_REQUIRED = frozenset((
     "ebgsb/giygas-title-0.png",
 ))
 SCENE_TITLE_PREFIXES = {"ebbr": "beginnings-title-", "ebgsb": "giygas-title-"}
+# Only these converters can be refreshed independently. The menu, titles,
+# core, base libraries and the two verified source hashes are shared gates.
+OPENING_MODULES = {
+    "ebbr": ("port/intro_art", "port/beginnings_art", "port/lamp_battle"),
+    "ebgsb": ("port/onett_art",),
+}
 
 
 def canonical_scene_output(name):
@@ -111,26 +117,35 @@ def scene_assets(refresh=False):
     """Cache only host-derived resources, never the native code or test result."""
     from PIL import __version__ as pillow
     from tools.emu.frontend import DEFAULT_CORE
-    from tools.port.menu_art import menu_header
+    from tools.port.menu_art import OPENING_HEADERS, menu_header, recapture_opening
     from tools.port.reset_contracts import verified_images
 
     def digest(path):
         return sha256(path.read_bytes()).hexdigest()
 
     # Always check the patched images against Asar, even on a cache hit.
-    inputs = {game: sha256(image).hexdigest() for game, image in verified_images()}
+    images = dict(verified_images())
+    inputs = {game: sha256(image).hexdigest() for game, image in images.items()}
     inputs.update(pillow=pillow, core=digest(Path(environ.get("SNES9X_CORE") or DEFAULT_CORE)))
-    for module in ("emu/frontend", "port/menu_art", "port/intro_art",
-                   "port/beginnings_art", "port/lamp_battle", "port/onett_art", "port/fidelity"):
+    converters = [m for modules in OPENING_MODULES.values() for m in modules]
+    for module in ("emu/frontend", "port/menu_art", "port/fidelity", *converters):
         inputs[module] = digest(ROOT / f"tools/{module}.py")
     manifest = BUILD / "scene-assets.json"
+    opening = None
     if not refresh and manifest.exists():
         try:
             cached = json.loads(manifest.read_text())
-            if (isinstance(cached, dict) and cached.get("inputs") == inputs
+            prior = cached.get("inputs")
+            if (isinstance(prior, dict) and prior.keys() == inputs.keys()
                     and valid_scene_outputs(cached.get("outputs"), digest)):
-                print(f"Reusing {len(cached['outputs'])} verified scene resources")
-                return
+                changed = {key for key in inputs if inputs[key] != prior[key]}
+                if not changed:
+                    print(f"Reusing {len(cached['outputs'])} verified scene resources")
+                    return
+                for game, modules in OPENING_MODULES.items():
+                    if changed.issubset(modules):
+                        opening = game
+                        break
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass  # Missing or damaged local cache: regenerate from both patches.
 
@@ -138,17 +153,39 @@ def scene_assets(refresh=False):
     # previous runs may be counted as outputs of the current converters.
     with TemporaryDirectory(dir=BUILD) as tmp:
         folder = Path(tmp)
-        menu_header(folder / "eb_menu_art.h")
-        outputs = {str(p.relative_to(folder)): digest(p)
-                   for p in sorted(folder.rglob("*")) if p.is_file()}
+        retained = {}
+        if opening:
+            def owned(name):
+                return (name == OPENING_HEADERS[opening] or
+                        (name.startswith(opening+"/") and
+                         not Path(name).name.startswith(SCENE_TITLE_PREFIXES[opening])))
+
+            retained = {k: v for k, v in cached["outputs"].items() if not owned(k)}
+            recapture_opening(opening, images[opening], folder)
+        else:
+            menu_header(folder / "eb_menu_art.h")
+        fresh = {str(p.relative_to(folder)): digest(p)
+                 for p in sorted(folder.rglob("*")) if p.is_file()}
+        if opening and not all(owned(name) for name in fresh):
+            raise ValueError(f"{opening} converter wrote outside its opening")
+        outputs = dict(sorted((retained | fresh).items()))
+        def staged_digest(path):
+            name = path.relative_to(BUILD).as_posix()
+            return digest(folder / name if name in fresh else path)
+
+        if not valid_scene_outputs(outputs, staged_digest):
+            raise ValueError("incomplete scene capture; previous cache left intact")
         manifest.unlink(missing_ok=True)
-        for name in outputs:
+        for name in fresh:
             (BUILD / name).parent.mkdir(exist_ok=True)
             (folder / name).replace(BUILD / name)
         stamp = folder / manifest.name
         stamp.write_text(json.dumps(dict(inputs=inputs, outputs=outputs), indent=2)+"\n")
         stamp.replace(manifest)
-        print(f"Captured {len(outputs)} scene resources from both verified rebuilds")
+        if opening:
+            print(f"Recaptured {len(fresh)} {opening} resources; retained {len(retained)} verified resources")
+        else:
+            print(f"Captured {len(outputs)} scene resources from both verified rebuilds")
 
 
 def link(cart, logo):

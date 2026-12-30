@@ -1451,3 +1451,25 @@ and both staged versions passed 1,234 comparisons each. These include
 Updated local `HT1-16M.gba` SHA-256
 `cf60d856b9c80501a5c6b08743c289e6f0b7258f7c4b843851a72c98b9523506`;
 not tested with the SuperCard patcher or on physical hardware.
+
+### Per-title incremental capture and full standalone coverage
+
+`make collection-hardware-test REFRESH=1` passed 46 tests, both byte-exact
+SNES rebuilds, 1,407 resources and full reference coverage on every link.
+Both the standalone and probe now run the same Onett pan, caption, palette,
+mode-switch, bedroom and walk checks. Standalone takes the alternative
+door path by backing out to review and confirming again, without injecting
+state. Its EBGSB coverage increased from 10 to 183/183 PNGs; EBBR remains
+1,219/1,219. Probe passed 1,405 comparisons; standalone and each staged
+image passed 1,450 (including repeated Onett checks). `make collection-patch-check`
+also passed 1,450 on the applied 198,483-byte temporary BPS. ROMs unchanged.
+
+`scene_assets` now invalidates only the affected opening when the only
+changes are in its own converter set. It rebuilds that route from reset,
+removes obsolete samples from the manifest, and validates both the retained
+and freshly staged files before publishing. Shared dependencies, invalid
+resources and source changes still trigger full regeneration. In isolated
+copies, invalidating `lamp_battle` recaptured 1,215 files and retained 192;
+invalidating `onett_art` recaptured 184 and retained 1,223. Both complete
+manifests matched the forced rebuild. This automates reference generation
+and comparison, not discovery or implementation of missing gameplay.
