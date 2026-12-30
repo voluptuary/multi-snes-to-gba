@@ -41,7 +41,8 @@ class Thumb:
         self.digest = sha256(payload).hexdigest()
         symbols = check_output(["arm-none-eabi-nm", "--defined-only", elf], text=True)
         self.symbols = {name: int(address, 16) for address, kind, name in
-                        (line.split() for line in symbols.splitlines()) if kind in ("T", "R")}
+                        (line.split() for line in symbols.splitlines())
+                        if kind in ("T", "R") or (kind in ("t", "r") and name.endswith("_collision"))}
         self.cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         self.cpu.mem_map(ROM, (len(payload)+4095) & ~4095, UC_PROT_READ | UC_PROT_EXEC)
         self.cpu.mem_write(ROM, payload)

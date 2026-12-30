@@ -121,6 +121,11 @@ watch batch starts from reset and reserves one watch for the route
 anchor and two per routine. Linked entries take precedence over isolated
 probes at the same address. This is
 routine-level evidence, not a substitute for the mGBA button replays.
+The `walk_paths` section branches from each title's first free-walk
+checkpoint. All 64 ordered D-pad direction pairs run for eight fields
+per direction plus two released fields. Each link uses its own collision
+ring and object index. Both 16.16 coordinates and the movement result
+must match the original on every input field.
 All four queue slots are exercised using each patch's own door scripts as
 data. A separate test carries the same native queue through the Lamp
 encounter or through the first upstairs exit, return and repeat exit.

@@ -17,6 +17,7 @@ from tools.port.onett_art import DOORS, REEXIT, ROOM_SAMPLES
 from tools.port.recompile import discover, native_result
 from tools.port.reset_contracts import verified_images
 from tools.port.routine_probe import RAM, Cartridge, ProbeError, Thumb, comparison_report
+from tools.port.walk_paths import check_paths
 
 
 # Per-title baselines are intentionally different. Counts include repeated
@@ -270,9 +271,12 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
     if not ebb:
         for tick in range(ROOM_SAMPLES[-1]+1):
             step("onett", tick, 0)
+    walk_entry = None
     for route in routes:
         if route.game != game:
             raise ProbeError(f"{game}: wrong route {route.name}")
+        if not probes_only and route.name in ("first-room", "door"):
+            walk_entry = emu.save_state()
         if not probes_only and route.name in ("lamp", "door"):
             events = OpeningEvents(game, carts, report)
         for tick, keys, _ in route.steps():
@@ -291,6 +295,8 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
             raise ProbeError(f"{game} ${pc:06X}: expected {expected} live calls, got {actual}")
     report.setdefault("unobserved", []).extend(f"${pc:06X}" for pc in entry if f"${pc:06X}" not in counts)
     report.setdefault("watch_batches", []).append([f"${pc:06X}" for pc in entry])
+    if walk_entry is not None:
+        check_paths(emu, game, walk_entry, carts, report)
 
 
 def check_live(report):
@@ -318,6 +324,8 @@ def check_live(report):
                 raise ProbeError(f"{game}: live replay did not finish")
         watched = [pc for batch in current["watch_batches"] for pc in batch]
         entries = set(linked_entries(image)) | {leaf.start for leaf, _, _ in automatic.values()}
+        if "walk_paths" not in current:
+            raise ProbeError(f"{game}: missing generated movement checks")
         if (len(watched) != len(entries) or set(watched) != {f"${pc:06X}" for pc in entries}
                 or REQUIRED[game].keys()-entries):
             raise ProbeError(f"{game}: incomplete or duplicate live watch coverage")

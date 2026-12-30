@@ -1715,3 +1715,20 @@ tasks are pending in QUEUED.md. make, contracts, git diff --check and
 make collection-check passed, including 112 tests, 27,232 generated
 field cases per link, 1,455 standalone and 1,410 fixture comparisons
 and 1,486 event fields on each. No hardware or full-game claim.
+
+### Generated field-control paths
+
+The first live watch batch now retains an in-memory SNES checkpoint
+before EBBR first-room or EBGSB door input. After the continuous
+opening replay, all 64 ordered direction pairs run from that checkpoint.
+Each link starts with the same coordinates, then carries its own position
+through two eight-field holds and two release fields. The harness checks
+the linked 4 KiB collision ring against source memory, uses the linked
+object table, and compares $C0:449B position and movement on each field.
+No search across display frames. The same M16/X16 contract applies.
+
+python3 -m tools.port.check_live passed 1,152 additional fields per game
+per link. EBBR moved 712 times and blocked 312, EBGSB moved 910 times
+and blocked 114. Each had 128 released inputs. Nine live/path tests,
+make, contracts and git diff --check passed. This checks linked Thumb
+state on the initial dry floor, separate from mGBA screen playback.
