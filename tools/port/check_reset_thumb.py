@@ -471,6 +471,72 @@ def main():
             raise ValueError("Thumb: wrapped collision tile triggered an unrelated door")
     print("Thumb: 32 D-pad combinations and both upstairs door contacts/aliases passed")
 
+    # Native eb_walk_to_door guards run before either axis calculation.
+    # Keep the guard-framed position, 4096-byte ring and door pair in
+    # explicit separate scratch regions; rejections must leave all three
+    # plus the SRAM write log byte-identical.
+    guard_ring = RAM
+    pos_outer = RAM + 0x1000
+    pos_addr = pos_outer + len(GUARD_BEFORE)
+    door_outer = RAM + 0x1100
+    door_addr = door_outer + len(GUARD_BEFORE)
+    pos_bytes = pack("<II", 0x0002a000, 0x0003c000)
+    door_bytes = pack("<HH", 0x0123, 0x0456)
+    pos_whole = len(GUARD_BEFORE) + len(pos_bytes) + len(GUARD_AFTER)
+    door_whole = len(GUARD_BEFORE) + len(door_bytes) + len(GUARD_AFTER)
+    ring_pattern = bytes((0x5b + i * 13) & 0xff for i in range(4096))
+    cpu.mem_write(guard_ring, ring_pattern)
+    cpu.mem_write(pos_outer, GUARD_BEFORE + pos_bytes + GUARD_AFTER)
+    cpu.mem_write(door_outer, GUARD_BEFORE + door_bytes + GUARD_AFTER)
+
+    def guard_state():
+        return (bytes(cpu.mem_read(pos_outer, pos_whole)),
+                bytes(cpu.mem_read(guard_ring, len(ring_pattern))),
+                bytes(cpu.mem_read(door_outer, door_whole)),
+                list(writes))
+
+    writes.clear()
+    rejected_guards = 0
+    for label, pos_arg, ring_arg, direction in (
+            ("null position", 0, guard_ring, 2),
+            ("null ring", pos_addr, 0, 2),
+            ("direction 8", pos_addr, guard_ring, 8),
+            ("direction 0xffff", pos_addr, guard_ring, 0xffff)):
+        before = guard_state()
+        if call("eb_walk_to_door", pos_arg, ring_arg, direction, door_addr) != 0:
+            raise ValueError(f"Thumb: eb_walk_to_door accepted {label}")
+        if guard_state() != before:
+            raise ValueError(f"Thumb: eb_walk_to_door mutated state for {label}")
+        rejected_guards += 1
+
+    # A valid due-east step on a zero-filled ring with the null optional door
+    # commits exactly 90112 (0x16000) to 16.16 x, crossing a fractional carry
+    # (0x0002a000 -> 0x00040000), and leaves y, ring, door scratch and SRAM
+    # untouched.
+    cpu.mem_write(guard_ring, bytes(4096))
+    cpu.mem_write(pos_outer, GUARD_BEFORE + pos_bytes + GUARD_AFTER)
+    cpu.mem_write(door_outer, GUARD_BEFORE + door_bytes + GUARD_AFTER)
+    before = guard_state()
+    if call("eb_walk_to_door", pos_addr, guard_ring, 2, 0) != 1:
+        raise ValueError("Thumb: eb_walk_to_door rejected valid due-east step")
+    moved = bytes(cpu.mem_read(pos_addr, len(pos_bytes)))
+    expected = pack("<II", 0x00040000, 0x0003c000)
+    if moved != expected:
+        raise ValueError("Thumb: due-east 16.16 step or fractional carry mismatch")
+    (after_x, after_y), = iter_unpack("<II", moved)
+    if ((after_x - 0x0002a000) & 0xffffffff, after_y) != (90112, 0x0003c000):
+        raise ValueError("Thumb: due-east step delta or y mismatch")
+    after_ring = bytes(cpu.mem_read(guard_ring, len(ring_pattern)))
+    if after_ring != bytes(4096):
+        raise ValueError("Thumb: due-east step changed zero ring")
+    if (cpu.mem_read(pos_outer, len(GUARD_BEFORE)) != GUARD_BEFORE
+            or cpu.mem_read(pos_addr + len(pos_bytes), len(GUARD_AFTER)) != GUARD_AFTER
+            or bytes(cpu.mem_read(door_outer, door_whole)) != before[2]
+            or writes != before[3]):
+        raise ValueError("Thumb: due-east step touched guards, door scratch or SRAM")
+    print(f"Thumb: eb_walk_to_door {rejected_guards} native guards and due-east "
+          "fractional-carry step passed")
+
     state, sprites = State(), SpriteLists()
     host = CDLL(str(build / "eb-reset-test.so"))
     host.eb_reset_prepare.argtypes = [POINTER(State), POINTER(SpriteLists)]

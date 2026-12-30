@@ -30,7 +30,7 @@ No hardware runs or ledger edits from these queue items.
 
 ## deepseek
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Small follow-up when quota permits. Extend the existing Thumb
 walk guard checks only in `tools/port/check_reset_thumb.py` and this slot.
@@ -44,7 +44,7 @@ x including fractional carry, y unchanged. Use the existing Thumb caller,
 no new host ABI or trace. These guards are native, **not** new SNES claims.
 Run `make -C port reset-thumb-check` and shared gates. Preserve prior notes.
 
-**Result:** —
+**Result:** Extended compiled-Thumb `eb_walk_to_door` native-guard coverage in `tools/port/check_reset_thumb.py` only (plus this slot): explicit separate scratch regions for a guard-framed 8-byte position, a 4096-byte patterned ring and a guard-framed door pair. Four rejection calls (null position, null ring, direction 8, direction `0xffff`) each returned 0 with the guarded position, entire 4096-byte ring, door pair/guards and SRAM write log byte-identical before/after. A valid due-east step on a zero-filled ring with the null optional door returned 1 and advanced 16.16 x `0x0002a000`→`0x00040000` (delta 90112 with fractional carry), leaving y (`0x0003c000`), ring zeros, position guards, door scratch and SRAM unchanged. Existing flag/queue/walk/door/lamp/file tests preserved. PASS: `make -C port reset-thumb-check` (new `Thumb: eb_walk_to_door 4 native guards and due-east fractional-carry step passed` line plus previous lines), `make`, `make -C port contracts`, `git diff --check`. Limitation: synthetic Unicorn-hosted Thumb only, no hardware; native guard behavior only, no new SNES/source/contract/ledger claim or host ABI/trace.
 
 ### Previous deepseek assignment — Thumb flag and lamp coverage
 
