@@ -1,8 +1,8 @@
 # TEBC-HT1 — local GBA hardware test
 
 **SuperCard: use `HT1-16M.gba`** (16 MiB). The compact HT1 build failed
-with SuperCard auto-patching enabled. The larger file leaves 16,292,872
-bytes of trailing `FF` space for the patcher instead of 39,944. Keep
+with SuperCard auto-patching enabled. The larger file leaves over 15 MiB
+of trailing `FF` space for the patcher at the current link size. Keep
 that padding intact: disable ROM trimming. For a baseline boot, turn
 off automatic patching if your firmware allows it, then test again with
 your usual settings. The extra space is not a guarantee of compatibility.
@@ -30,12 +30,15 @@ format,” press B and check the save type and file before trying again.
    Look for the shaking lamp, spiral, charge, swirl, brief blackout and
    confrontation text. At the command window, move around with the D-pad.
    Check for flicker in the animated background, readable name and HP/PP,
-   and cursor response. Commands do not execute attacks yet.
+   and cursor response. Try A on **Bash**. The target window should
+   appear and the lamp should blink. Press B to cancel, then Down, Right
+   and A for **Check**. B should return to Check, not Bash. Attacks and
+   Check results aren't implemented yet.
 4. **Giygas Strikes Back:** let the three camera pans, earthquake and
    automatic dismount finish. Hold Left to the bedroom exit, release
    during the fade, and wait for the landing lights. Tap Right from
    the arrival point to return to the lit bedroom.
-5. B exits the scene to the party preview; release and tap B again to
+5. Outside target selection, B exits to the party preview; release and tap B again to
    return to review. Back out through setup and press B at file selection
    for the selector. Follow your cart's normal save-flush procedure before
    turning off. Check whether it remembers the last selected game.

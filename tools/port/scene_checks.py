@@ -2,7 +2,7 @@
 from PIL import Image
 
 from tools.port.beginnings_art import AFTER_ROLL, BEDROOM, LAMP, SWIRL
-from tools.port.lamp_battle import BATTLE
+from tools.port.lamp_battle import BATTLE, TARGET
 from tools.port.fidelity import picture
 
 
@@ -88,5 +88,7 @@ class Playback:
             preview.paste(screen, (240*i, 0))
         preview.save(self.checks.folder / "beginnings-battle-preview.png")
         print(f"Beginnings: {len(BATTLE.samples)} Haunted Lamp battle frames matched")
+        self.checks.replay(self.gba, TARGET, self.advance)
+        print(f"Beginnings: {len(TARGET.samples)} Bash and Check targeting frames matched")
         self.advance(2, 3)  # development exit to party preview
         self.advance(0, 12)

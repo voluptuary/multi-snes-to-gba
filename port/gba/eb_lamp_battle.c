@@ -1,4 +1,4 @@
-/* Beginnings: the first encounter through the command prompt. */
+/* Beginnings: the first encounter through single-enemy targeting. */
 #include "../eb_party.h"
 #include "eb_video.h"
 #include "eb_intro_art.h"
@@ -60,6 +60,8 @@ static void battle_load(uint16_t frame, const uint8_t *name, const eb_member_t *
         counter(17, leader->pp);
         for (uint16_t i = 0; i < 8; ++i)
             copy16(ENEMY_MAP+(4+i)*64+26, intro_fight_enemy+4*i, 4);
+        for (uint16_t i = 0; i < 5; ++i)
+            copy16(ENEMY_MAP+(21+i)*64+26, intro_fight_target_enemy+4*i, 4);
         IO(8) = 0x1880;
         IO(10) = 0x1981;
         IO(12) = 0x1a0a;
@@ -73,14 +75,16 @@ static void battle_load(uint16_t frame, const uint8_t *name, const eb_member_t *
     }
 }
 
-static void battle_colors(uint16_t level, uint16_t rotation)
+static void battle_colors(uint16_t level, uint16_t rotation, uint16_t dim)
 {
     volatile uint16_t *pal = (volatile uint16_t *)0x05000000;
     for (uint16_t i = 0; i < 64; ++i) {
         uint16_t j = i;
         if (i >= 49 && i <= 62)
             j = i < 49+rotation ? i+14-rotation : i-rotation;
-        pal[i] = rounded_color(intro_fight_colors[j], level);
+        uint16_t color = rounded_color(intro_fight_colors[j], level);
+        if (dim && i >= 32 && i < 48) color = (color & 0x739c) >> 2;
+        pal[i] = color;
     }
 }
 
@@ -90,16 +94,18 @@ static void battle_colors(uint16_t level, uint16_t rotation)
  * product is pre-scaled at build time; C/N/Z/V do not leave the loop.
  * DMA0 reads from aligned RAM, not Game Pak; line zero is written
  * directly. Line 160 covers the final visible line's HBlank. */
-static void wave(uint16_t phase, uint16_t commands)
+static void wave(uint16_t phase, uint16_t commands, uint16_t target)
 {
     uint16_t *lines = (uint16_t *)EB_PAGE_BUFFER;
-    uint16_t end = commands ? 109 : 101;
-    for (uint16_t y = 48; y < end; ++y) {
+    uint16_t start = target ? 56 : 48, end = commands ? 109 : 101;
+    for (uint16_t y = start; y < end; ++y) {
         uint16_t bias = y >= 96 && !commands ? 55 : 47;
+        if (target && y < 96) bias = y < 90 ? 40 : 45;
         uint16_t angle = (4*(y+bias)+phase) & 255;
         lines[y] = 1+bias+intro_fight_wave[angle];
     }
-    IO(0x44) = (48 << 8) | end;
+    IO(0x16) = target ? 112 : 0;
+    IO(0x44) = (start << 8) | end;
     IO(0x1a) = 0;
     volatile uint32_t *dma = (volatile uint32_t *)0x040000b0;
     dma[0] = (uint32_t)(lines+1);
@@ -124,6 +130,20 @@ static uint16_t move_cursor(uint16_t current, uint16_t keys, uint16_t repeat)
     return next;
 }
 
+/* Transitions are field counts relative to the input, never a playback
+ * timeline. The source holds the current cursor until the window opens. */
+enum {
+    COMMAND, OPEN_1, OPEN_2, OPEN_3, SHOW, TARGET, CANCEL_1, CANCEL_2, RESUME
+};
+
+// SRC: $C2:F85C | ENTRY M=16 X=16 | DBR=$7E PBR=$C2
+static uint16_t selected_palette(uint16_t clock)
+{
+    /* AND #$00ff / AND #$0008: BEQ uses Z for the normal palette.
+     * N clears; C/V unchanged and not consumed by the selection. */
+    return clock & 8;
+}
+
 void eb_lamp_battle(const uint8_t *name, const eb_member_t *leader)
 {
     for (uint16_t frame = 84; frame <= 151; ++frame) {
@@ -135,16 +155,26 @@ void eb_lamp_battle(const uint8_t *name, const eb_member_t *leader)
     IO(0x50) = IO(0x54) = 0;
     uint16_t phase = 6, rotation = 0, cycle = 2, blink = 0, printed = 0;
     uint16_t selection = 0, held = 0, delay = 0;
+    uint16_t mode = COMMAND, previous = 0;
+    uint16_t clock = intro_fight_clock[0];
     for (uint16_t t = 0;;) {
+        uint16_t pad = ~IO(0x130), pressed = pad & ~previous;
+        previous = pad;
+        if (mode == COMMAND && (pressed & 2)) return;
+        uint16_t target = mode == SHOW || mode == TARGET || mode == CANCEL_1;
         /* The source holds the wave while replacing the dialogue box.
          * Keep its palette clock separate from the scanline phase. */
-        if (t == 1 || t == 131) phase += 4;
-        else if (t && t != 121 && (t <= 122 || t >= 130)) phase += 2;
-        if (t && (t <= 122 || t >= 130) && ++cycle == 5) {
+        if (t == 1 || t == 131 || mode == RESUME) phase += 4;
+        else if (t && t != 121 && (t <= 122 || t >= 130)
+                 && mode != OPEN_1 && mode != OPEN_2 && mode != CANCEL_1) phase += 2;
+        if (t && (t <= 122 || t >= 130) && mode != OPEN_2 && mode != OPEN_3
+                && ++cycle == 5) {
             cycle = 0;
             if (++rotation == 14) rotation = 0;
         }
-        battle_colors(t < 28 ? 1+t/2 : 15, rotation);
+        /* Unlike the wave, the OAM field clock never pauses for windows. */
+        battle_colors(t < 28 ? 1+t/2 : 15, rotation, target && selected_palette(clock));
+        ++clock;
         if (t < 123) {
             /* $F7:F44F default speed: bullet, first character, then
              * one character every two ticks including spaces. */
@@ -156,7 +186,23 @@ void eb_lamp_battle(const uint8_t *name, const eb_member_t *leader)
             }
         } else if (t == 123) {
             fill16(UI_MAP, 0, 192);
+        } else if (mode >= OPEN_1 && mode <= OPEN_3) {
+            ++mode;
+        } else if (mode == SHOW || mode == TARGET) {
+            if (mode == SHOW) {
+                copy16(UI_MAP, intro_fight_menu, 96);
+                copy16(UI_MAP+3*64, intro_fight_target, 128);
+            }
+            mode = pressed & 2 ? CANCEL_1 : TARGET;
+        } else if (mode == CANCEL_1) {
+            mode = CANCEL_2;
+        } else if (mode == CANCEL_2) {
+            copy16(UI_MAP, intro_fight_menu, 192);
+            fill16(UI_MAP+6*64, 0, 32);
+            blink = held = 0;
+            mode = RESUME;
         } else if (t >= 130) {
+            mode = COMMAND;
             volatile uint16_t *map = (volatile uint16_t *)UI_MAP;
             uint16_t cell = intro_fight_cells[selection];
             /* Movement publishes the solid cursor one field before
@@ -166,8 +212,10 @@ void eb_lamp_battle(const uint8_t *name, const eb_member_t *leader)
             map[cell] = intro_fight_cursor[index];
             map[cell+32] = intro_fight_cursor[index+1];
             if (++blink >= 20) blink = 0;
-            uint16_t keys = ~IO(0x130) & 0xf0;
-            if (keys && !(keys & (keys-1))) {
+            uint16_t keys = pad & 0xf0;
+            if ((pressed & 1) && (selection == 0 || selection == 4)) {
+                mode = OPEN_1; /* Bash / Check; no action resolution yet */
+            } else if (keys && !(keys & (keys-1))) {
                 if (keys != held || !--delay) {
                     selection = move_cursor(selection, keys, keys == held);
                     delay = keys == held ? 4 : 21;
@@ -176,11 +224,10 @@ void eb_lamp_battle(const uint8_t *name, const eb_member_t *leader)
             }
             held = keys;
         }
-        wave(phase, t >= 130);
+        wave(phase, t >= 130, target);
         IO(0) = 0x2700;
         eb_vblank();
         IO(0xba) = 0;
-        if (!(IO(0x130) & 2)) return;
-        if (t < 132) ++t; /* command idle; combat actions not yet lifted */
+        if (t < 132) ++t;
     }
 }

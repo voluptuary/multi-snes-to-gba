@@ -15,10 +15,12 @@ class BattleRoute(Route):
             if tick == 0:
                 initial = bytes(emu.vram)
                 colors = unpack_from("<144H", emu.wram, 0x200)
+                # Newly displayed OAM was prepared on the preceding field.
+                data["fight_clock"] = [(emu.wram[2]-1) & 255]
             if tick == 130:
                 commands = bytes(emu.vram)
             if tick == 140:
-                convert(image, data, initial, commands, bytes(emu.vram), colors)
+                blink = bytes(emu.vram)
             if tick == 200:
                 ready = emu.save_state()
             if tick in self.samples:
@@ -30,6 +32,8 @@ class BattleRoute(Route):
                 for y, top, h in ((0, 7, 48), (48, 95, 48), (96, plate, 64)):
                     view.paste(src.crop((8, top, 248, top+h)), (0, y))
                 view.save(folder / f"{self.name}-ref-{tick}.png")
+        target = capture_targets(emu, folder, image)
+        convert(image, data, initial, commands, blink, colors, target)
         # Exploration starts only *after* recording the continuous route.
         command_graph(emu, ready, data)
 
@@ -38,6 +42,65 @@ _moves = ("right", "down", "right", "right", "up", "left", "left")
 _inputs = ((201, ""),) + tuple(step for key in _moves for step in ((3, key), (11, "")))
 _inputs += ((36, "left"), (14, ""))
 BATTLE = BattleRoute("ebbr", "lamp-battle", _inputs, tuple(range(sum(n for n, _ in _inputs))))
+
+# Continuous with BATTLE. Cancel Bash during a dark flash, move Down/Right
+# to Check, then cancel again and verify the original cursor is restored.
+_target = ((3, "a"), (23, ""), (3, "b"), (18, ""), (3, "down"), (11, ""),
+           (3, "right"), (11, ""), (3, "a"), (36, ""), (3, "b"), (23, ""))
+TARGET = Route("ebbr", "lamp-target", _target, tuple(range(sum(n for n, _ in _target))))
+
+
+def capture_targets(emu, folder, image):
+    """Verify both enemy-name lookups, independent of the displayed glyphs."""
+    name = image[0x15a7e6:0x15a7ff].split(b"\0")[0]
+    lookups = []
+    for start in (0, 75):
+        lookups.extend((start, 0xc23b7d, 25-i, 0xa9b9+i, 0xd5a7e6+i)
+                       for i in range(len(name)+1))
+        article_tick = 1 if start == 0 else start
+        lookups.append((article_tick, 0xc3e7a7, 0x125c, 94, 0xd5a7e5))
+    emu.watch(0xc23b7d)
+    emu.watch(0xc3e7a7)
+    emu.watch(0xc2f85c)
+    emu.watch(0xc2f865)
+    for tick, keys, _ in TARGET.steps():
+        flash = []
+        while hit := emu.step(keys):
+            r = emu.regs()
+            if r["pbpc"] != hit.pc or r["e"] or r["m8"] or r["x8"] or r["db"] != 126:
+                raise ValueError(f"unexpected EBBR target contract at {tick}: {r}")
+            if hit.pc in (0xc2f85c, 0xc2f865):
+                flash.append(hit.pc)
+                if hit.pc == 0xc2f865:
+                    bit = emu.wram[2] & 8
+                    if r["a"] != bit or r["p"] & 0x82 != (0 if bit else 2):
+                        raise ValueError(f"wrong target blink decision at {tick}")
+                continue
+            addr = (int.from_bytes(emu.read(r["d"]+6, 3), "little")
+                    if hit.pc == 0xc23b7d else 0xd59589+r["x"])
+            if not lookups or lookups.pop(0) != (tick, hit.pc, r["x"], r["y"], addr):
+                raise ValueError(f"unexpected EBBR target lookup at {tick}: {r}")
+        active = 3 <= tick < 27 or 78 <= tick < 115
+        if flash != ([0xc2f85c, 0xc2f865] if active else []):
+            raise ValueError(f"unexpected EBBR target flash at {tick}")
+        if tick == 4:
+            target = bytes(emu.vram)
+        # The target adds one tile row. Take the space from empty strips
+        # around the lamp and its shadow, not from the text or HP/PP.
+        visible = unpack_from("<H", emu.vram, 0xf914)[0] == 0x3c13
+        if visible != (4 <= tick < 28 or 79 <= tick < 116):
+            raise ValueError(f"unexpected target window timing at {tick}")
+        strips = ((7, 56), (96, 34), (135, 6)) if visible else ((7, 48), (95, 48))
+        src, view = emu.image(), Image.new("RGB", (240, 160))
+        y = 0
+        for top, height in (*strips, (143, 64)):
+            view.paste(src.crop((8, top, 248, top+height)), (0, y))
+            y += height
+        view.save(folder / f"{TARGET.name}-ref-{tick}.png")
+    emu.unwatch()
+    if lookups:
+        raise ValueError("missing EBBR target name or article")
+    return target
 
 
 def command_graph(emu, ready, data):
@@ -106,7 +169,7 @@ def lettering(image, data):
         data[label+"_font"] = image[glyphs:glyphs+height*96]
 
 
-def convert(image, data, initial, commands, blink, colors):
+def convert(image, data, initial, commands, blink, colors, target):
     from tools.port.beginnings_art import planar
 
     lettering(image, data)
@@ -174,6 +237,10 @@ def convert(image, data, initial, commands, blink, colors):
             else:
                 plate.append(add(cell(initial, (x+1) % 32, y+19)))
     data["fight_message"], data["fight_menu"], data["fight_plate"] = message, menu, plate
+    # Only rows 3..6 change under the target box. Keep the live command
+    # header, and remove the command cursor when showing the overlay.
+    data["fight_target"] = [add(cell(target, (x+1) % 32, y+1))
+                            for y in range(3, 7) for x in range(32)]
     data["fight_cursor"] = [add(cell(v, 2, y)) for v in (commands, blink) for y in (2, 3)]
     menu[33], menu[65] = (add(ui(commands, word)) for word in (0x204f, 0x205f))
     data["fight_digits"] = [
@@ -190,4 +257,15 @@ def convert(image, data, initial, commands, blink, colors):
     if len(tiles) > 512:
         raise ValueError("battle UI exceeds two charblocks")
     data["fight_enemy"] = enemy
+    # Source y=79 is the top of the OBJs. Keep all nontransparent pixels.
+    rows = (*range(96-79, 130-79), *range(135-79, 141-79))
+    def sprite(x, y):
+        return tiles[enemy[4*(y//8)+x//8]][8*(y%8)+x%8]
+    if any(sprite(x, y) for y in range(64) if y not in rows for x in range(32)):
+        raise ValueError("target viewport clips the enemy")
+    data["fight_target_enemy"] = [
+        add(sprite(x*8+i%8, rows[y*8+i//8]) for i in range(64))
+        for y in range(5) for x in range(4)]
+    if len(tiles) > 512:
+        raise ValueError("battle target exceeds two charblocks")
     data["fight_tiles"] = [n for tile in tiles for n in unpack_from("<32H", tile)]

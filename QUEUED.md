@@ -30,6 +30,24 @@ No hardware runs or ledger edits from these queue items.
 
 ## deepseek
 
+**Status:** PENDING
+
+**Goal:** Small follow-up when quota permits. Extend the existing Thumb
+walk guard checks only in `tools/port/check_reset_thumb.py` and this slot.
+Read `port/eb_intro.{c,h}`. Exercise the native guard of `eb_walk_to_door`
+before either axis calculation: null position, null ring, directions 8 and
+`0xffff`. Each must return 0; compare guarded position, 4096-byte ring,
+door pair and SRAM write log before/after. Use explicitly separate scratch
+regions. Also exercise a valid due-east step on a zero-filled ring with a
+null door (valid optional argument): return 1, add exactly 90112 to 16.16
+x including fractional carry, y unchanged. Use the existing Thumb caller,
+no new host ABI or trace. These guards are native, **not** new SNES claims.
+Run `make -C port reset-thumb-check` and shared gates. Preserve prior notes.
+
+**Result:** —
+
+### Previous deepseek assignment — Thumb flag and lamp coverage
+
 **Status:** DONE
 
 **Goal:** Verify the event flag helper directly on Thumb before broadening
@@ -69,6 +87,29 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 **Result:** Added compiled-Thumb verification in `tools/port/check_reset_thumb.py` only (plus this slot): `eb_intro_set_flag` `$C2:165E` over all 472 IDs (computed from `Intro.flags.offset`/`.size`; independent one-based byte/bit masks): 472×4 valid calls with `$0100`/1/0/0 writing full patterned `Intro`+16-byte guards, plus ID 17 clear-to-zero; 10 rejection calls covering null, 0, 473 and `$FFFF` with 0/nonzero values returned 0 with entire structure/guards unchanged and no SRAM writes. EBBR post-scroll barrier rejects y=32, y=959, y=960+scroll=1, wrong foreground and wrong script bank with no mutation; y=960/scroll=0/`$F3FEBE`/kind-8 `$F3FFA6` succeeds with independent expected `Intro` (read=1, current=8, pending=0, resume=`$F3FFA6`, phase=5), and repeated load rejects unchanged. Lamp checks compare `eb_lamp_start` and all 177 successful `eb_lamp_step` calls byte-for-byte against host C using EBBR `lamp_event` vectors/slopes in guarded non-overlapping RAM and hero (7980,3416); final position independently equals (`0x1f39edf6`,`0x0d526e00`), two stationary calls return 0, and hero/table copies/SRAM/guards are unchanged. Existing dequeue/reset/scene/walk/file-action tests preserved. PASS: `make -C port reset-thumb-check menu-check` (new Thumb lines plus menu-check ebbr 768 / ebgsb 696 map decisions and lamp/swirl evidence), `make`, `make -C port contracts`, `git diff --check`. Limitation: synthetic Unicorn-hosted Thumb only, no hardware; EBBR barrier is only verified `$C0:75DD` M16/X16 DBR=$7E PBR=$C0 cold queue projection, not the `$F3:FFA6` flag program; no source/contract/ledger changes.
 
 ## flint
+
+**Status:** PENDING
+
+**Goal:** When quota permits, add ROM-free hardware staging tests in
+`tools/port/test_fidelity.py` only, plus this slot. Read `hardware_test.py`,
+`fidelity.py` and `check_launcher_art.py` under `tools/port/`. Use temporary
+files, synthetic non-game byte buffers, and mocks. No emulator, no real
+header/logo, no `build/` or `hardware-test/` access.
+
+1. Exercise `Fidelity(staged, sources, resources=...)` with the ROM outside
+   the synthetic manifest directory. Assert it hashes the staged bytes
+   and loads references only from resources. Cover changed reference bytes.
+2. Exercise `hardware_test.stage` with mocked `replay` and a synthetic
+   resources directory. Check success (bytes, checksum, report digest,
+   no leaked temp folder) and failure (replay exception and mutated staged
+   file must preserve a prior cartridge, checksum and adjacent `.sav`).
+   Use a fresh directory for each case; the failure report can change.
+3. Run `python3 -m unittest tools.port.test_fidelity` and shared gates.
+   No production edits or new dependencies. Preserve prior notes.
+
+**Result:** —
+
+### Previous flint assignment — cache and mask tests
 
 **Status:** DONE
 
@@ -117,6 +158,29 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 **Result:** Factored cached scene manifest validation into `canonical_scene_output`/`valid_scene_outputs` in `tools/port/menu_probe.py`; `scene_assets` still preserves input digests and verifies every output sha256. It now requires `eb_menu_art.h`, `eb_intro_art.h`, `eb_onett.h`, `ebbr/intro-timing.txt`, `ebgsb/onett-palette-ref.bin`, `ebbr/beginnings-title-0.png`, `ebgsb/giygas-title-0.png`, and at least one non-title PNG directly under each game; rejects absolute/`..`/`.`/backslash/non-canonical/extra-directory/root-PNG names and malformed manifest/output types; invalid cache falls through to recapture. Synthetic temp-dir tests (no real cache writes) cover valid reuse, missing required files/headers, per-game missing non-title PNGs, altered byte, missing listed file, 10 malformed path shapes and 9 malformed type/manifest cases; existing mock generator updated for the required structure. `tools/port/test_fidelity.py`: route diagonal `right+left` -> `up+right` with GBA mask 80 and explicit chronological `Fidelity.replay` advance calls; `Playback.advance` mock-call chronology asserted; swirl fixture (23 mode-1/4 tables at `0x20a040` pointers, 224 rows; empty first/full last, clipped/one-pixel/overlapping spans, repeated vs per-line controls incl count 128 and varying per-line rows, cleared-bit transition) reconstructs all 240×160 bits per frame from emitted changes and rejects short/overlong/invalid-mode tables. `tools/port/test_collection_source.py`: 3 new `CleanSourceTests` verify cached outputs present still require input when default absent (raises at required=True, `None` only required=False), explicit missing path raises both modes, and invalid default size/CRC raises both modes. PASS: `python3 -m unittest -v tools.port.test_fidelity tools.port.test_collection_source` (36 tests, 0 skips, 1.372s); `make collection-check` (capture/reuse: `menu_probe --both` reported `Reusing 1267 verified scene resources`, no recapture; EBBR launcher: `beginnings: title margins and 6 phase(s) verified`, 29 source crops/835 one-step differences, 39 transition/254 bedroom, 251 door/lamp, 151 swirl/349 battle frames, 1079 captured images checked, standalone EBBR verified; EBGSB launcher: `giygas: title margins and 1 phase(s) verified`, 131 bedroom/19 sleep-impact-dismount/16 palette+24 pan-caption crops, 183 captured images checked, standalone EBGSB verified; file-menu 1094 comparisons passed, menu-probe 1265 passed, fresh-process both-choice checks passed); `make`, `make -C port contracts`, `git diff --check` PASS. Limitation: synthetic unit coverage only, no hardware claims; no production changes to `collection_source.py`, delta workflow or `beginnings_art.py`; inherited `menu_probe.py`/`QUEUED.md` hunks preserved and left unstaged.
 
 ## iceman
+
+**Status:** PENDING
+
+**Goal:** Write a short physical SuperCard test matrix and correct the
+DMA wording in your previous inventory. Edit only `docs/collection-checklist.md`,
+`docs/port-inventory.md` and this slot. Read `hardware-test/README.md`,
+`tools/port/{hardware_test,check_launcher_art}.py`, `port/gba/eb_lamp_battle.c`
+and latest verified `PROGRESS.md`. No ROMs or new measurements.
+
+1. Include compact vs padded, auto-patch off/on, trimming off, firmware
+   version, save type, last visible boot screen, selector preference after
+   a power cycle. Mark results untested except the user-reported compact
+   auto-patching issue. Never claim padding guarantees a hardware pass.
+   Distinguish the unmodified input digest from loader-modified output.
+2. Correct any “fixed-source” description of the wave DMA: the EWRAM
+   source **increments**, the BG2VOFS destination is fixed. Document
+   only the latest verified target-window functionality, if recorded,
+   and preserve earlier milestones as historical. Keep this concise.
+   Run shared gates. Preserve prior notes.
+
+**Result:** —
+
+### Previous iceman assignment — HT1 battle documentation
 
 **Status:** DONE
 

@@ -153,3 +153,8 @@ $C1:86B1	ebbr_lamp_confront_script	16	8	$7E	$C1	verified
 # EBBR first battle only: vertical wave setup and signed offset store.
 $C0:AF24	ebbr_lamp_wave	16	16	$7E	$C0	lifted
 $C0:AF53	ebbr_lamp_wave_store	16	16	$7E	$C0	verified
+# EBBR Bash and Check: single-target name, article and OAM palette decision.
+$C2:3B7D	ebbr_target_name_read	16	16	$7E	$C2	verified
+$C3:E7A7	ebbr_target_article	16	16	$7E	$C3	verified
+$C2:F85C	ebbr_target_palette	16	16	$7E	$C2	lifted
+$C2:F865	ebbr_target_palette_branch	16	16	$7E	$C2	verified

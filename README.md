@@ -17,7 +17,7 @@ SNES emulator, CPU interpreter, or fallback game.
 
 The collection is **not a playable-game release**. Local builds include the
 launcher, file operations, setup and the opening of each game. Beginnings
-reaches the Haunted Lamp command window (navigation only); Giygas Strikes
+reaches Haunted Lamp targeting (Bash and Check, B cancels); Giygas Strikes
 Back reaches the upstairs landing and lit bedroom return. Combat actions,
 gameplay saves and audio are not implemented. Real-hardware timing and
 power-cycle persistence have not been verified. See [PROGRESS.md](PROGRESS.md) and the

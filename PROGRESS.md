@@ -1425,3 +1425,29 @@ staged SHA-256 hashes matched on all 1,094 comparisons. VisualBoyAdvance
 1.8.0 also reached the selector and Beginnings title on both files.
 These runs did not apply SuperCard patches; padded hardware boot remains
 unverified.
+
+### EBBR Haunted Lamp targeting
+
+Reviewed Iceman's HT1 documentation commit `45e9698`. New manual queue
+items cover Thumb guard inputs, staging regression tests and hardware
+test documentation. No automatic dispatch.
+
+From Bash or Check, A opens the single-enemy window, B restores the
+original command and a fresh B exits. No attack resolution or Check
+result yet. The extra target row uses eight previously empty scanlines
+around the enemy: source rows 7–62, 96–129, 135–140 and 143–206. Build
+conversion rejects any clipped enemy pixels, retains its shadow and uses
+the existing live name and counters. The source looks up the name from
+`$D5:A7E6` at `$C2:3B7D` and the article at `$C3:E7A7` (`X=$125C`).
+The `$C2:F85C`/`$C2:F865` palette decision uses bit 3 of the field
+counter, not wave phase. Traced both opens, including all 61 A/Z
+decisions. The clock continues during wave holds; its initial phase is
+from the default visual route, not a general global timer model.
+
+`make collection-hardware-test` passed: 43 tests, 1,407 resources,
+1,405 probe comparisons (EBBR 1,219/1,219, EBGSB 183/183); standalone
+and both staged versions passed 1,234 comparisons each. These include
+140 uninterrupted new target frames after the 349 battle samples.
+Updated local `HT1-16M.gba` SHA-256
+`cf60d856b9c80501a5c6b08743c289e6f0b7258f7c4b843851a72c98b9523506`;
+not tested with the SuperCard patcher or on physical hardware.
