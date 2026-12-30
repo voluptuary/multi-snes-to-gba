@@ -1,117 +1,93 @@
-# Super Mario All-Stars + Super Mario World — disassembly
+# The EarthBound Collection — SNES-to-GBA native port
 
-A work-in-progress disassembly of the SNES cartridge *Super Mario All-Stars + Super Mario World*,
-covering both the **USA** and the **Europe** release. The source rebuilds both ROMs byte for byte.
+This repository is working toward a single Game Boy Advance cartridge with an
+English launcher for the two verified patched SNES games:
 
-## Progress
+- **EarthBound Beginnings** (EBBR)
+- **EarthBound: Giygas Strikes Back** (EBGSB)
 
-<!-- progress:start -->
-| ROM | Overall | Classified bytes | Named routines |
-|---|---|---:|---:|
-| USA | **100.00%** `██████████████████████████████` | 100.00% | 100.00% (7903/7903; 1561 derived) |
-| EUR | **100.00%** `██████████████████████████████` | 100.00% | 100.00% (7916/7916; 1325 derived) |
-<!-- progress:end -->
+The goal is to recover each patch's game logic and compile it ahead of time to
+native ARM7TDMI code. The patches—not the stock Japanese games—are the source
+of truth for maps, scripts, rules, text, graphics, sound, and behavior. Preserve
+the original experience except for adaptations required by GBA hardware,
+screen dimensions, or controls. The finished port must not depend on a runtime
+SNES emulator, CPU interpreter, or fallback game.
 
-Details per module and per bank: [PROGRESS.md](PROGRESS.md). How the numbers are computed is
-explained at the top of that file.
+## Current status
 
-## Playing it
+The collection is **not a playable-game release**. Local development builds
+exercise the launcher, file menu, save-slot operations, setup and selected
+opening/intro previews. Core gameplay, full audio and broader runtime coverage
+remain incomplete; real-hardware timing and power-cycle save persistence have
+not been verified. See [PROGRESS.md](PROGRESS.md) and the
+[collection preview guide](docs/collection-intros.md) for evidence and gaps.
 
-All five games run natively on Linux, and on the Game Boy Advance as one cartridge image. Both are built on your
-computer from your own ROM: [how to build and play](port/README.md).
+`The EarthBound Collection.gba` is reserved for the finished port. Development
+images and generated game content belong under `build/` and must not be
+committed or distributed.
 
-## Supported ROMs
+## Development build and checks
 
-You need your own copies of the cartridges. ROM images are **not** part of this repository and
-must never be committed (`.gitignore` blocks `*.sfc` / `*.smc`).
+With no supplied source ROMs, plain `make` runs the ROM-free baseline checks.
+It validates native port contracts, compiles the host HAL smoke test, checks
+selected GBA-conditional sources, and compiles the generator. It does **not**
+build a cartridge or verify gameplay.
 
-| File to create | Release | Size | SHA-1 |
-|---|---|---|---|
-| `baserom_usa.sfc` | USA (internal title `ALL_STARS + WORLD`) | 2,621,440 bytes, no copier header | `d245e41a2b590f7d63666b0772cbddfb26f254a2` |
-| `baserom_eur.sfc` | Europe (internal title `MARIO_ALLSTARS+WORLD`) | 2,621,440 bytes, no copier header | `be560f0a8de05e432b34be768198ef3defb13cb6` |
+The collection targets require local verified inputs and toolchain/assets.
+Follow [collection/README.md](collection/README.md) for the current setup and
+build procedure. Relevant checks include:
 
-## Building
-
-Requirements: Python 3.9+, GNU make, and the [asar](https://github.com/RPGHacker/asar)
-assembler v1.91. `make` builds asar into `tools/bin/` automatically the first time
-(needs git, cmake and a C++ compiler); or point `ASAR=` at an existing asar 1.91 binary.
-
-```bash
+```sh
 make
+make -C port contracts
+make -C port menu-check reset-thumb-check
 ```
 
-This assembles `src/usa/main.asm` and `src/eur/main.asm` into `build/smas_smw_usa.sfc` and
-`build/smas_smw_eur.sfc` and checks their SHA-1 against the table above.
+Additional preview checks may need the local opening image, artwork, ARM
+toolchain, and mGBA test library:
 
-## How the source is produced
-
-The assembly in `src/` is **generated** — do not edit it by hand. It comes from:
-
-1. the base ROMs, and
-2. the hand-written annotations in [`config/<region>/*.cfg`](config/) — entry points, names,
-   comments, data declarations, pointer tables, unused-content notes.
-
-```bash
-make disasm      # regenerate src/, progress/, docs/generated/ and PROGRESS.md
-make             # verify the result still rebuilds both ROMs
+```sh
+make -C port menu-cart menu-probe-check
+make -C port launcher-art-check
 ```
 
-The generator (`tools/disasm/`) is a recursive-descent 65C816 tracer. It follows every branch,
-jump and call from the hardware vectors and the configured entry points, tracks the M/X
-register widths (including routines that return in a different width), resolves "jump engine"
-routines that are followed by inline pointer tables, recognises pointer tables that feed
-`JMP (abs,x)` and `JMP (ptr)` / `JML [ptr]`, and handles the NES-style `BIT abs` skip trick
-used by the ported games. Guessed tables are traced speculatively and truncated if they lead
-into garbage. Along each path it also tracks constants and table loads, so it can see the
-source and size of every DMA and of every call to a data-loading routine; `tools/disasm/data.py`
-turns those into exact graphics / sound / data regions. Everything it cannot classify yet is emitted as `incbin` ranges of the base ROM, so
-the build is always exact while the disassembly grows.
+These tests use local development inputs and synthetic save fixtures where
+documented. Passing them is not a claim of complete gameplay, physical-cartridge
+compatibility, or real-hardware verification.
 
-See [docs/workflow.md](docs/workflow.md) for the annotation syntax and day-to-day workflow.
+## Native port policy
 
-## Extracting graphics, sprites and samples
+- Compile recovered game logic ahead of time for ARM7TDMI; use GBA graphics,
+  DMA, timers, interrupts, input, audio, and cartridge saves.
+- Keep hardware access behind the native HAL. Do not put raw SNES WRAM or PPU
+  addresses into recovered game logic.
+- Track 65816 accumulator/index widths and bank-register entry contracts for
+  lifted routines in [`docs/flag-ledger.tsv`](docs/flag-ledger.tsv).
+- Keep ROMs, extracted assets, generated cartridges, and local archives out of
+  version control.
+- Give each game three independent save slots, preserving both physical
+  records per slot and isolating operations between slots and titles. Verify
+  all six slots across power cycles before claiming acceptance.
 
-`make assets` writes the graphics, palettes, sound samples and assembled sprites of your own ROM
-to `build/assets/` as PNG, GIMP palette and WAV files, plus a zip. Nothing extracted is part of this repository.
-See [docs/assets.md](docs/assets.md).
+See [AGENTS.md](AGENTS.md) for the full repository policy.
 
-## Layout
+## Repository contents
 
-| Path | What |
+| Path | Purpose |
 |---|---|
-| `src/usa/`, `src/eur/` | generated asar source, one file per 32 KiB bank |
-| `src/spc/` | generated source of the sound programs, songs and effects, shared by both versions |
-| `config/usa/`, `config/eur/` | annotations: the real source of truth |
-| `config/spc/` | annotations for the sound programs |
-| `config/ram/` | words for RAM addresses, used to name branch targets and tables by rule |
-| `tools/disasm/` | tracer, emitter, classifier, unused-code finder |
-| `tools/progress.py` | builds `PROGRESS.md` and the table above |
-| `port/`, `tools/port/` | the native Linux port ([how to build and play](port/README.md)): hand-written runtime, C generator, comparison with the emulator |
-| `tools/romdiff.py` | USA vs EUR comparison report |
-| `docs/` | ROM map, unused/hidden content, roadmap; `docs/generated/` is tool output |
-| `progress/` | raw per-region statistics (JSON) |
+| `collection/` | EarthBound patch analysis and current collection build flow |
+| `port/` | Native GBA HAL, save/menu code, development previews, and build targets |
+| `tools/port/` | Port generators, contract checks, and test utilities |
+| `docs/` | Port notes, verified coverage, workflow, and remaining gaps |
+| `PROGRESS.md` | Detailed evidence and progress log |
+| `src/`, `config/`, `tools/disasm/` | Super Mario All-Stars + Super Mario World reference disassembly and tooling from the upstream project |
 
-## Documentation
+The Mario disassembly and its Linux/GBA prototype are historical reference
+material for the workflow and tools; they are not the current release target
+and their old README claims do not describe the EarthBound Collection.
 
-* [ROM map](docs/rom_map.md) — what lives in which bank.
-* [Sound](docs/sound.md) — the two sound programs, the song and effect formats, what plays when.
-* [Unused and hidden content](docs/unused_and_hidden.md) — findings from the disassembly.
-* [Unused-routine candidates (USA)](docs/generated/unused_candidates_usa.md) /
-  [(EUR)](docs/generated/unused_candidates_eur.md) — automatic, unverified.
-* [Data map (USA)](docs/generated/data_map_usa.md) / [(EUR)](docs/generated/data_map_eur.md) —
-  graphics, sound and other data located from the code, with provenance.
-* [USA vs EUR differences](docs/generated/region_diff.md).
-* [Comparison with the original Super Mario All-Stars](docs/comparison/README.md) —
-  what this cartridge changed, bank by bank and game by game.
-* [Wiki articles](wiki/README.md) — MediaWiki-style articles about the cartridge, each
-  game, save data, debug features, unused content and version differences
-* [Emulator harness](docs/emulator.md) — scriptable snes9x for checking findings
-  (`make emu`); checks live in `tools/checks/`.
-* [Roadmap](docs/roadmap.md) — including the planned MediaWiki articles and ports.
-* [Port plan](docs/ports.md) — how the game is being brought to Linux and other platforms.
+## License and game data
 
-## License
-
-The tools and documentation in this repository are released under CC0 (see `LICENSE`). The game
-itself, and any data derived from it, remain the property of their owners; this project
-distributes no ROM data beyond what is needed to describe the code.
+Tools and documentation are released under CC0 (see [LICENSE](LICENSE)).
+The games and their derived data remain the property of their respective
+owners. This repository does not provide game ROMs or extracted game content.
