@@ -103,6 +103,81 @@ def queue_snapshot(ram):
             + bytes(ram[0x5d9a:0x5d9c]) + QUEUE_GUARD)
 
 
+DOOR_WORDS = (0x0a34, 0x98a5, 0x4dba, 0x5d60, 0x5dc2, 0x5d58)
+
+
+def door_snapshot(ram):
+    # Contact words 24..29 follow the native input/latch words.
+    return (queue_snapshot(ram) + b"".join(bytes(ram[p:p+2]) for p in DOOR_WORDS)
+            + bytes(ram[0x119a:0x11a6]) + QUEUE_GUARD)
+
+
+def door_result(cart, offset, initial):
+    cart.cpu.mem_write(RAM, initial)
+    cart.call("eb_interact_door", RAM+len(QUEUE_GUARD), RAM+32+2*len(QUEUE_GUARD), offset)
+    return bytes(cart.cpu.mem_read(RAM, len(initial)))
+
+
+def filter_result(cart, initial):
+    cart.cpu.mem_write(RAM, initial)
+    cart.call("eb_queue_filter", RAM+len(QUEUE_GUARD))
+    return bytes(cart.cpu.mem_read(RAM, len(initial)))
+
+
+def check_doors(game, image, links):
+    offsets = {arg for sector in map_sectors(image) for _, _, kind, arg in sector if kind == 2}
+    if not offsets:
+        raise ProbeError(f"{game}: missing door records")
+    # Every distinct offset on the clear path, then independent gate
+    # combinations, sign-bit aliases, suppression and a nonempty queue.
+    cases = [(arg, 1, 0, 0, 0, 0, 0xffff) for arg in sorted(offsets)]
+    cases.extend(product((0, min(offsets) | 0x8000, 0xffff), (0, 0x100), (0, 2, 0x102),
+                         (0, 0x100), (0, 0x100), (0, 0x8000), (2, 8)))
+    with source_calls(game, 0xc06aca, "RTS") as (ram, invoke):
+        for i, (arg, enabled, mode, lock_a, lock_b, pending, current) in enumerate(cases):
+            for p, value in zip(DOOR_WORDS, (enabled, mode, lock_a, lock_b, 0xabcd, i & 1)):
+                ram[p:p+2] = pack("<H", value)
+            ram[0x119a:0x11a6] = pack("<6H", 0xffff, 0x8000, 0x7fff, 0x1234, 0xabcd, 0x8080)
+            ram[0x5dea:0x5e02] = bytes(range(24))
+            ram[0x5e02:0x5e06] = pack("<HH", (i >> 2) & 3, i & 3)
+            ram[0x5dc0:0x5dc2] = pack("<H", current)
+            ram[0x5d9a:0x5d9c] = pack("<H", pending)
+            initial = door_snapshot(ram)
+            source = invoke(arg)
+            expected = door_snapshot(ram)
+            for cart in links:
+                actual = door_result(cart, arg, initial)
+                if source["m8"] or actual != expected:
+                    raise ProbeError(f"{game} {cart.digest} $C0:6ACA offset={arg:#x} "
+                                     f"initial={initial.hex()} expected={expected.hex()} got={actual.hex()}")
+    return len(cases)
+
+
+def check_filter(game, links):
+    count = 0
+    # 0 = discarded, 1 = retained, 2 = retained zero terminator.
+    with source_calls(game, 0xc06b3d, "RTL") as (ram, invoke):
+        for read, length, current, pending in product(range(4), range(4), (2, 10), (0, 1)):
+            for choices in product(range(3), repeat=length):
+                ram[0x5dea:0x5e02] = bytes(range(24))
+                for index, choice in enumerate(choices):
+                    p = 0x5dea + 6*((read+index) & 3)
+                    ram[p:p+6] = pack("<HI", 10 if choice else 8, 0 if choice == 2 else 0x10000 << index)
+                ram[0x5e02:0x5e06] = pack("<HH", read, (read+length) & 3)
+                ram[0x5dc0:0x5dc2] = pack("<H", current)
+                ram[0x5d9a:0x5d9c] = pack("<H", pending)
+                initial = queue_snapshot(ram)
+                source = invoke(0)
+                expected = queue_snapshot(ram)
+                for cart in links:
+                    actual = filter_result(cart, initial)
+                    if source["m8"] or actual != expected:
+                        raise ProbeError(f"{game} {cart.digest} $C0:6B3D initial={initial.hex()} "
+                                         f"expected={expected.hex()} got={actual.hex()}")
+                count += 1
+    return count
+
+
 def queue_inputs(ram, scripts, enqueue):
     for (i, script), slot, suppress in product(enumerate(scripts), range(4),
                                                (False, True) if enqueue else (False,)):
@@ -175,10 +250,13 @@ def check_links(report) -> None:
         surfaces = check_surface(game, links)
         hits, misses, doors = check_objects(game, image, links)
         queue = check_queue(game, image, links)
+        interactions = check_doors(game, image, links)
+        filters = check_filter(game, links)
         result.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
-                      doors=doors, queue=queue)
+                      doors=doors, queue=queue, interactions=interactions, filters=filters)
         print(f"{game}: both Thumb links match SNES9x on {directions} inputs, {surfaces} cells, "
-              f"{hits} objects ({doors} doors), {misses} misses and {queue} queue cases")
+              f"{hits} objects ({doors} doors), {misses} misses, {queue} queue cases, "
+              f"{interactions} door gates and {filters} queue filters")
 
 
 if __name__ == "__main__":

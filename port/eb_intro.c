@@ -332,6 +332,24 @@ static uint32_t eb_queue_head_script(const eb_event_queue_t *queue)
 }
 #endif
 
+/* $C0:6B3D, M16/X16, DBR=$7E PBR=$C0. Before a warp, drain the
+ * nonempty ring, preserving only kind 10. The signed loop limit
+ * (4 - i - 1 >= 0) bounds the scan. A zero script terminates replay
+ * but not the drain. No carry/overflow/negative/zero results escape. */
+void eb_queue_filter(eb_event_queue_t *queue)
+{
+    if (!queue || queue->read >= 4 || queue->write >= 4) return;
+    uint32_t saved[4];
+    uint16_t n = 0;
+    while (queue->read != queue->write) {
+        if (eb_queue_head_kind(queue) == 10)
+            saved[n++] = eb_queue_head_script(queue);
+        queue->read = (queue->read + 1) & 3;
+    }
+    for (uint16_t i = 0; i < n && saved[i]; ++i)
+        eb_queue_event(queue, 10, saved[i]);
+}
+
 // SRC: $C0:75DD | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 uint32_t eb_queue_take(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
 {
@@ -352,6 +370,82 @@ uint32_t eb_queue_take(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
     queue->read = (slot + 1) & 3;
     return 1;
 }
+
+#ifdef EB_COMPILED_FIELD
+/* $C0:7683..769B runs only after the dispatched script has returned.
+ * CMP/BEQ publishes whether another event remains. */
+static void event_return(eb_event_queue_t *queue)
+{
+    queue->pending = queue->read != queue->write;
+    queue->current = 0xffff;
+}
+
+void eb_opening_control(eb_event_queue_t *queue, eb_opening_events_t *events)
+{
+    event_return(queue); /* cold kind 8 has released the player */
+    events->door.enabled = 1;
+    events->door.mode = events->door.lock_a = events->door.lock_b = 0;
+    events->door.active = events->door.contacts_enabled = 0;
+    for (uint16_t i = 0; i < 6; ++i) events->door.contacts[i] = 0;
+    events->lights_on = events->lamp_started = 0;
+}
+
+/* $C0:75DD..7610 dispatches the head without clearing pending. The
+ * cold-map helper above instead projects a completed handoff. */
+static uint32_t event_begin(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
+{
+    if (!queue->pending || queue->read == queue->write || queue->current != 0xffff ||
+        eb_queue_head_kind(queue) != kind || eb_queue_head_script(queue) != script)
+        return 0;
+    queue->current = kind;
+    queue->read = (queue->read+1) & 3;
+    return 1;
+}
+
+// SRC: $C0:6ACA | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+/* One update per displayed field, zero at contact. Only the three
+ * verified opening records are bound. $C0:6BFF follows the queued
+ * record's script before checking the destination gate. */
+uint32_t eb_door_step(eb_event_queue_t *queue, eb_opening_events_t *events,
+                      uint16_t offset, uint16_t elapsed)
+{
+    if (offset != 0xe48 && offset != 0x615 && offset != 0x4da) return 0;
+    if (!elapsed) {
+        eb_interact_door(queue, &events->door, offset);
+        return events->door.active && queue->pending;
+    }
+    if (elapsed == 1) {
+        if (!event_begin(queue, 2, 0xcf0000u | offset)) return 0;
+        if (offset == 0xe48) {
+            /* $F6:A880: flag 785 clear on this path. The foreground
+             * owns the queue throughout the encounter, not a warp. */
+            events->lamp_started = 1;
+            return ebbr_lamp_script;
+        }
+        if (offset == 0x615 && !events->lights_on)
+            eb_queue_event(queue, 10, ebgsb_light_script);
+    }
+    if (offset == 0xe48) return events->lamp_started;
+    if (elapsed == (offset == 0x615 ? 2 : 1)) eb_queue_filter(queue);
+
+    /* Style 7: first west warp returns after 124 fields, repeat
+     * west after 121, east after 122. Kind 10 starts one field later. */
+    uint16_t warp = offset == 0x4da ? 122 : events->lights_on ? 121 : 124;
+    if (elapsed == warp) {
+        events->door.active = 0;
+        event_return(queue);
+    } else if (elapsed == warp+1 && queue->pending) {
+        if (!event_begin(queue, 10, ebgsb_light_script)) return 0;
+    }
+    if (queue->current == 10) {
+        /* $C9:9945: wait operand counts from the next script field;
+         * lighting and the final script return have distinct barriers. */
+        if (elapsed == 126+ebgsb_light_wait) events->lights_on = 1;
+        if (elapsed == 192) event_return(queue);
+    }
+    return 1;
+}
+#endif
 
 // SRC: $C2:165E | ENTRY M=16 X=16 | DBR=$7E PBR=$C2
 uint32_t eb_intro_set_flag(eb_intro_t *intro, uint16_t id, uint16_t value)

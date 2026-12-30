@@ -49,6 +49,13 @@ No ROM, emulation, new ABI, source-address or ledger claims.
    of the exchanged low byte, not bit 15 of the word. Avoid source-text
    assertions on C. Run `python3 -m unittest -v tools.port.test_native_leaf`
    and shared gates. Preserve all other tests.
+3. In the same test module add one ROM-free `CallBinding` test. On a
+   synthetic saved-A frame use STX $02, STA $04, a bound JSL consuming
+   A and local_2, then LDA $04 and PLD/RTS. Provide a C stub that stores
+   its two uint16_t args into distinct observable cells. For all 81 pairs
+   above, check both arguments in order and the original A return. The
+   JSL must execute exactly once per call. This is a synthetic ABI test,
+   not source evidence. Do not change production or `test_recompile.py`.
 
 **Result:** —
 
@@ -145,10 +152,11 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 **Status:** PENDING
 
 **Goal:** Add independent synthetic regression checks for the PCM oracle.
-Edit only new `tools/port/test_audio_reference.py` and this slot. Read
+Edit only new `tools/port/test_audio_reference.py`, new
+`tools/port/test_opening_scripts.py` and this slot. Read
 `tools/port/check_audio.py`, `tools/port/audio_probe.c` and
 `port/gba/eb_audio.{c,h}`. No audio files, game material, hardware,
-external tools or new packages. Test `reference(mode, frame)` only.
+external tools or new packages. Test `reference(mode, frame)` only for audio.
 
 1. Compute expected output with a stateful 16.16 phase accumulator per
    voice, wrapping every 256 samples. Use the synthetic probe's specified
@@ -161,6 +169,14 @@ external tools or new packages. Test `reference(mode, frame)` only.
 2. Run `python3 -m unittest -v tools.port.test_audio_reference` and shared
    gates. Report evidence here. Astra will add the module to the build.
    Do not change the real probe or claim gameplay audio coverage.
+3. Separately, add synthetic ROM-free rejection cases for `opening_scripts`
+   from `tools/port/compile_queue.py`. Use a zeroed bytearray (no local
+   ROMs), `struct.pack_into` and artificial script locations. Exercise
+   wrong EBBR gate, nonzero EBGSB return script, malformed condition and
+   enqueue opcodes, invalid queued target, and wrong delayed effect.
+   Require `UnsupportedLeaf` on each. Check that changing only the valid
+   wait operand changes the reported wait. No production edits. Run
+   `python3 -m unittest -v tools.port.test_opening_scripts` and shared gates.
 
 **Result:** —
 
@@ -310,6 +326,14 @@ and this slot for the isolated native audio budget probe. Read
    recommend removing stereo based on this isolated test. No edits to
    gameplay, settings, ledger, build, hardware guide or policy. Shared
    gates only; no need to regenerate test data.
+3. Refresh the coverage table and troubleshooting section in
+   `docs/port-inventory.md` for `check_live` and `field-check`. Use the
+   latest verified PROGRESS evidence; read `tools/port/check_live.py`,
+   `check_field.py`, `onett_art.py` and `scene_checks.py`. Separate
+   per-link synthetic inputs, direct live JSR/JSL comparisons, persistent
+   ring comparisons and mGBA images. Keep prior milestones historical.
+   Explain how to read a linked divergence vs an isolated probe mismatch,
+   and why a door argument match does not certify a destination.
 
 **Result:** —
 

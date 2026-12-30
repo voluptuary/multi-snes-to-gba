@@ -5,13 +5,14 @@ import json
 from struct import unpack_from
 
 from tools.port.beginnings_art import AFTER_ROLL, BEDROOM, LAMP, SWIRL
-from tools.port.check_field import QUEUE_GUARD, queue_snapshot
+from tools.port.check_field import (QUEUE_GUARD, door_result, door_snapshot, filter_result,
+                                    queue_snapshot)
 from tools.port.compile_field import BUILD, field_leaves
 from tools.port.compile_queue import queue_leaves
 from tools.port.lamp_battle import BATTLE, TARGET
 from tools.port.menu_art import captures, suggestions
 from tools.port.menu_probe import MENU_CART, PROBE_CART
-from tools.port.onett_art import DOORS, ROOM_SAMPLES
+from tools.port.onett_art import DOORS, REEXIT, ROOM_SAMPLES
 from tools.port.recompile import discover, native_result
 from tools.port.reset_contracts import verified_images
 from tools.port.routine_probe import RAM, Cartridge, ProbeError, Thumb, comparison_report
@@ -20,12 +21,14 @@ from tools.port.routine_probe import RAM, Cartridge, ProbeError, Thumb, comparis
 # Per-title baselines are intentionally different. Counts include repeated
 # calls in one field; a silently shortened route must not pass.
 REQUIRED = {
-    "ebbr": {0xc064e3: 2, 0xc0404f: 287, 0xc054c9: 1088, 0xc14012: 12,
+    "ebbr": {0xc06aca: 1, 0xc064e3: 2, 0xc0404f: 287, 0xc054c9: 1088, 0xc14012: 12,
              0xc14049: 11, 0xc0263d: 120, 0xc4fb42: 7, 0xc2effd: 3, 0xc2f04e: 1},
-    "ebgsb": {0xc064e3: 5, 0xc06537: 1, 0xc0654e: 1, 0xc0404f: 1028, 0xc054c9: 405,
-              0xc14012: 13, 0xc14049: 13, 0xc00434: 1920, 0xc4fb42: 4, 0xc00aa1: 5},
+    "ebgsb": {0xc06aca: 3, 0xc06b3d: 6, 0xc064e3: 6, 0xc06537: 1, 0xc0654e: 1,
+              0xc0404f: 1060, 0xc054c9: 410, 0xc14012: 15, 0xc14049: 15,
+              0xc00434: 1920, 0xc4fb42: 4, 0xc00aa1: 6},
 }
 ANCHORS = {"ebbr": (0xc49e58, 4309), "ebgsb": (0xc1ff2a, 389)}
+NESTED = {0xc06aca: {0xc064e3}, 0xc06b3d: {0xc064e3, 0xc06537, 0xc0654e}}
 
 
 def word(ram, addr):
@@ -53,6 +56,10 @@ def caller_site(image, ram, pc, stack, ret):
 
 
 def linked_result(cart, pc, r, ram):
+    if pc == 0xc06aca:
+        return door_result(cart, r["a"], door_snapshot(ram)).hex(),
+    if pc == 0xc06b3d:
+        return filter_result(cart, queue_snapshot(ram)).hex(),
     if pc == 0xc0404f:
         if r["a"] != 0:
             raise ProbeError("unsupported nonzero field control style")
@@ -78,6 +85,10 @@ def linked_result(cart, pc, r, ram):
 
 
 def source_result(pc, r, ram, slots):
+    if pc == 0xc06aca:
+        return door_snapshot(ram).hex(),
+    if pc == 0xc06b3d:
+        return queue_snapshot(ram).hex(),
     if pc == 0xc0404f:
         return r["a"],
     if pc == 0xc054c9:
@@ -92,12 +103,56 @@ def source_result(pc, r, ram, slots):
     return r["a"], r["x"], r["y"], r["p"] & 0xc3, *(word(ram, p) for p in slots)
 
 
+class OpeningEvents:
+    """Carry one native ring across contacts, without reseeding it from SNES."""
+    QUEUE, STATE = RAM+0x2000, RAM+0x2100
+
+    def __init__(self, game, carts, report):
+        self.game, self.carts, self.report = game, carts, report
+        self.offset = self.elapsed = 0
+        report["event_fields"] = 0
+        report["contacts"] = []
+        for cart in carts:
+            if (not cart.call("eb_intro_prepare", self.QUEUE, int(game == "ebgsb"), 1)
+                    or not cart.call("eb_queue_take", self.QUEUE, 8,
+                                     0xf3ffa6 if game == "ebbr" else 0xc5e70b)):
+                raise ProbeError(f"{game} {cart.digest}: cold event initialization failed")
+            cart.call("eb_opening_control", self.QUEUE, self.STATE)
+
+    def contact(self, scene, tick, offset):
+        self.offset, self.elapsed = offset, 0
+        self.report["contacts"].append((scene, tick, offset))
+
+    def check(self, scene, tick, ram):
+        # Flags 828 and 517 are in different games. Do not project the
+        # other game's unrelated flag, even if its number also exists.
+        lamp = self.game == "ebbr"
+        flag = (828 if lamp else 517)-1
+        expected = (queue_snapshot(ram)[8:-8].hex(), word(ram, 0x5dc2),
+                    (ram[0x9c08+flag//8] >> (flag & 7)) & 1)
+        for cart in self.carts:
+            if self.offset and not cart.call("eb_door_step", self.QUEUE, self.STATE,
+                                             self.offset, self.elapsed):
+                raise ProbeError(f"{self.game} {scene}+{tick} {cart.digest}: rejected "
+                                 f"door {self.offset:#x}+{self.elapsed}")
+            state = cart.cpu.mem_read(self.STATE, 28)
+            actual = (cart.cpu.mem_read(self.QUEUE, 32).hex(), word(state, 8),
+                      word(state, 26 if lamp else 24))
+            if actual != expected:
+                raise ProbeError(f"{self.game} {scene}+{tick} {cart.digest} door "
+                                 f"{self.offset:#x}+{self.elapsed}: expected {expected}, got {actual}")
+        self.elapsed += 1
+        self.report["event_fields"] += 1
+
+
 def play(emu, game, image, automatic, machine, carts, report):
     """Watch entry and the actual return opcode after PLD on every call."""
     emu.unwatch()
     linked_leaves = field_leaves(image)+queue_leaves()
     entry = {leaf.start: leaf.end-1 for leaf in linked_leaves}
     returns = {leaf.start: leaf.ret for leaf in linked_leaves}
+    entry.update({0xc06aca: 0xc06b20, 0xc06b3d: 0xc06bfe})
+    returns.update({0xc06aca: "RTS", 0xc06b3d: "RTL"})
     slots = {}
     for leaf, _, cells in automatic.values():
         slots[leaf.start] = cells
@@ -107,7 +162,8 @@ def play(emu, game, image, automatic, machine, carts, report):
     anchor, anchor_tick = ANCHORS[game]
     for pc in (anchor, *entry, *entry.values()):
         emu.watch(pc)
-    active = None
+    active = []
+    events = None
     counts = Counter()
     report["calls"] = counts
     report["first_entry"] = first = {}
@@ -115,11 +171,11 @@ def play(emu, game, image, automatic, machine, carts, report):
     report["anchor"] = f"${anchor:06X}"
     report["linked"] = [f"${pc:06X}" for pc in entry if pc not in slots]
     report["pending_inputs"] = 0
-    routes = (AFTER_ROLL, BEDROOM, LAMP, SWIRL, BATTLE, TARGET) if ebb else (DOORS,)
+    report["filters"] = []
+    routes = (AFTER_ROLL, BEDROOM, LAMP, SWIRL, BATTLE, TARGET) if ebb else (DOORS, REEXIT)
     report["routes"] = {route.name: route.segments for route in routes}
 
     def step(scene, tick, keys):
-        nonlocal active
         while hit := emu.step(keys):
             pc = hit.pc
             if pc == anchor:
@@ -133,10 +189,12 @@ def play(emu, game, image, automatic, machine, carts, report):
                     or r["m8"] or r["x8"] or not 0x100 <= r["d"] < 0x1ff0):
                 raise ProbeError(f"{where}: invalid live contract {r}")
             if pc in entry:
-                if active:
-                    raise ProbeError(f"{where}: nested call in a leaf")
+                if active and pc not in NESTED.get(active[-1][0], ()):
+                    raise ProbeError(f"{where}: unexpected nested call")
                 name = f"${pc:06X}"
                 site = caller_site(image, ram, pc, r["s"], returns[pc])
+                if pc == 0xc06b3d:
+                    report["filters"].append((scene, tick, site))
                 first.setdefault(name, dict(scene=scene, tick=tick, d=r["d"], s=r["s"]))
                 inputs = dict(caller=site, a=r["a"], x=r["x"], y=r["y"], d=r["d"])
                 if pc in slots:
@@ -151,16 +209,21 @@ def play(emu, game, image, automatic, machine, carts, report):
                     elif pc == 0xc054c9:
                         inputs.update(ring_sha256=sha256(ram[0xe000:0xf000]).hexdigest(),
                                       contact=bytes(ram[0x5da8:0x5dac]).hex())
+                    elif pc == 0xc06aca:
+                        if events is None:
+                            raise ProbeError(f"{where}: door before field control")
+                        events.contact(scene, tick, r["a"])
+                        inputs.update(door=door_snapshot(ram).hex())
                     else:
                         inputs.update(queue=queue_snapshot(ram).hex())
                         if pc == 0xc064e3:
                             inputs.update(script=unpack_from("<I", ram, r["d"]+14)[0])
                     results = {cart.digest: linked_result(cart, pc, r, ram) for cart in carts}
-                active = pc, r, inputs, results, where
+                active.append((pc, r, inputs, results, where))
                 continue
             if not active:
                 raise ProbeError(f"{where}: unmatched return")
-            start, before, inputs, results, origin = active
+            start, before, inputs, results, origin = active.pop()
             if pc != entry[start] or (r["d"], r["s"]) != (before["d"], before["s"]):
                 raise ProbeError(f"{origin}: bad return at {where}")
             expected = source_result(start, r, ram, slots.get(start, ()))
@@ -169,7 +232,6 @@ def play(emu, game, image, automatic, machine, carts, report):
                     raise ProbeError(f"{origin} {inputs} {digest}: expected {expected}, got {actual}")
             counts[f"${start:06X}"] += 1
             callers.setdefault(f"${start:06X}", Counter())[inputs["caller"]] += 1
-            active = None
         return False
 
     # Same +200 review confirmation and first completed field as the
@@ -186,11 +248,15 @@ def play(emu, game, image, automatic, machine, carts, report):
     for route in routes:
         if route.game != game:
             raise ProbeError(f"{game}: wrong route {route.name}")
+        if route.name in ("lamp", "door"):
+            events = OpeningEvents(game, carts, report)
         for tick, keys, _ in route.steps():
             step(route.name, tick, keys)
+            if events is not None:
+                events.check(route.name, tick, emu.wram)
     if active:
         raise ProbeError(f"{game}: incomplete leaf at route end")
-    if report["pending_inputs"] != (0 if ebb else 5):
+    if report["pending_inputs"] != (0 if ebb else 7):
         raise ProbeError(f"{game}: unexpected pending input count {report['pending_inputs']}")
     for pc, expected in REQUIRED[game].items():
         actual = counts[f"${pc:06X}"]
@@ -223,6 +289,17 @@ def check_live(report):
                  lambda emu: play(emu, game, image, automatic, machine, carts, current))
         if "unobserved" not in current:
             raise ProbeError(f"{game}: live replay did not finish")
+        required = ([("lamp", 30, 0xe48)] if game == "ebbr" else
+                    [("door", 96, 0x615), ("door", 301, 0x4da), ("lit-exit", 0, 0x615)])
+        if current.get("contacts") != required:
+            raise ProbeError(f"{game}: expected {required}, got {current.get('contacts')}")
+        # The three scripted Onett map changes drain the queue too, via
+        # a different JSL from the three player-triggered upstairs warps.
+        filters = [] if game == "ebbr" else [
+            *(("onett", t, "$C1BCF7") for t in (862, 1693, 2893)),
+            ("door", 98, "$C06CB0"), ("door", 302, "$C06CB0"), ("lit-exit", 2, "$C06CB0")]
+        if current["filters"] != filters:
+            raise ProbeError(f"{game}: expected filter calls {filters}, got {current['filters']}")
     if set(report["games"]) != set(REQUIRED):
         raise ProbeError("both titles required for live comparison")
 

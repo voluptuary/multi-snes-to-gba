@@ -123,7 +123,7 @@ $C0:404F	eb_walk_direction	16	16	$7E	$C0	lifted
 $C0:449B	eb_walk_step	16	16	$7E	$C0	lifted
 # EBGSB bedroom <-> landing. Tile X/Y in A/X, then A=$0615 or $04DA.
 $C0:7526	map_object_dispatch	16	16	$7E	$C0	verified
-$C0:6ACA	interact_door	16	16	$7E	$C0	verified
+$C0:6ACA	interact_door	16	16	$7E	$C0	lifted
 # EBBR default naming, post-roll through the first bedroom. $C1:86B1
 # nested script entries $F3:FEEA/$F3:FF75/$F3:FF0D/$F6:B25D use X8;
 # $F9:0CE9/$C5:EA35/$F3:FFA6 use X16. M16 DBR=$7E throughout.
@@ -138,7 +138,7 @@ $C0:449B	ebbr_walk_step	16	16	$7E	$C0	lifted
 # EBBR $CF:0E48 -> $F6:A880 first encounter only. Movement helpers
 # execute through the $80 mirror; retain the actual PBR at each watch.
 $C0:7526	ebbr_lamp_contact	16	16	$7E	$C0	verified
-$C0:6ACA	ebbr_lamp_door	16	16	$7E	$C0	verified
+$C0:6ACA	ebbr_lamp_door	16	16	$7E	$C0	lifted
 $80:98A0	ebbr_lamp_offset_x	16	16	$7E	$80	lifted
 $80:98AE	ebbr_lamp_offset_y	16	16	$7E	$80	lifted
 $80:9FC8	ebbr_lamp_integrate	16	16	$7E	$80	lifted
@@ -190,3 +190,8 @@ $C2:EFFD	ebbr_live_c2effd	16	16	$7E	$C2	verified
 $C2:F04E	ebbr_live_c2f04e	16	16	$7E	$C2	verified
 $C0:0434	ebgsb_live_c00434	16	16	$7E	$C0	verified
 $C0:0AA1	ebgsb_live_c00aa1	16	16	$7E	$C0	verified
+# Both doors call the contact helper. Filter verified synthetically on
+# both patches; only EBGSB invokes it on the live opening route.
+$C0:7C5B	eb_clear_contacts	16	16	$7E	$C0	lifted
+$C0:6B3D	eb_queue_filter	16	16	$7E	$C0	lifted
+$C0:6BFF	eb_opening_door_dispatch	16	16	$7E	$C0	verified

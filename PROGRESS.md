@@ -1632,3 +1632,34 @@ total per link. Test-only Thumb probes matched another 154 EBBR and
 1,955 EBGSB calls. These counts do not imply the test-only routines
 execute in either GBA game. `make`, `collection-recompile`, five synthetic
 live tests and eight compiler tests passed.
+
+### Opening door dispatch and delayed-event retention
+
+The M16/X16 compiler now supports explicit side-effect-only JSL bindings,
+rejecting missing arguments or use of callee-clobbered registers and
+flags. Both links compile `$C0:6ACA` and its calls to enqueue and to
+`$C0:7C5B` (mask the high bit of contact words 24..29). The loop audit
+rejected 360 bit changes and translated 16 differently. `$C0:6B3D` drains
+the ring and re-enqueues kind 10 up to a zero script. `field-check` passed
+27,104 comparisons per link: 13,144 EBBR and 13,960 EBGSB, including
+1,036 and 1,128 door interactions plus 640 filter cases each. Inputs
+cover every distinct type-2 offset, high-bit aliases, all five gates,
+suppression, wrap and the guarded contact array.
+
+In both openings the first event completes before free walking. Door
+dispatch keeps pending set while kind 2 owns the foreground. EBBR
+`$CF:0E48` starts `$F6:A880` and sets projected flag 828. EBGSB
+`$CF:0615` runs `$C9:9930`; the first exit preserves `$C9:9945`
+across the warp, then sets projected flag 517. `$CF:04DA` returns to
+the lit bedroom; the repeated west exit skips the light change.
+Only the verified cold branches and these two flags are projected.
+No general script execution, NPC support or additional rooms implied.
+
+`check_live` verified 1,378/1,487 live field calls per link and
+154/1,960 isolated Thumb calls (EBBR/EBGSB). The first filter count
+expected only the three doors. An independent SNES watch confirmed
+three more calls from `$C1:BCF7` on Onett fields 862/1693/2893. All
+six callers and times are now required. One native ring initialized
+from cold setup matched 891/595 consecutive source fields per link
+using the observed contact offsets. The standalone mGBA button replay
+passed 1,455 image checks including five on the new lit exit.

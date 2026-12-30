@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 from struct import unpack_from
 
-from tools.port.compile_queue import lower_queue, queue_leaves
+from tools.port.compile_queue import (door_routines, lower_contacts, lower_queue, opening_scripts,
+                                      queue_leaves)
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, lower
 from tools.port.reset_contracts import ROOT, verified_images
 
@@ -75,18 +76,23 @@ def compile_field(folder: Path = BUILD) -> None:
         code = "".join(lower(image, leaf) for leaf in leaves)
         queue = queue_leaves()
         code += "".join(lower_queue(image, leaf) for leaf in queue)
+        clear, door = door_routines()
+        code += lower_contacts(image, clear) + lower(image, door)
         if routines is not None and code != routines:
             raise UnsupportedLeaf("field logic diverges between patches; split the native bindings")
         routines = code
         sectors = map_sectors(image)
         values = pack_sectors(sectors)
+        scripts = opening_scripts(game, image)
+        for name, value in scripts.items():
+            tables.append(f"static const uint32_t {game}_{name} = {value}u;\n")
         tables.append(f"const uint16_t {game}_objects[] = {{" + ",".join(map(str, values)) + "};\n")
         report[game] = dict(
             patch_sha256=sha256(image).hexdigest(), sectors=len(sectors),
-            table_bytes=2*len(values),
+            table_bytes=2*len(values), opening=scripts,
             records=Counter(k for entries in sectors for _, _, k, _ in entries),
             routines=[dict(entry=f"${leaf.start:06X}", end_exclusive=f"${leaf.end:06X}",
-                           signature=leaf.signature) for leaf in leaves+queue])
+                           signature=leaf.signature) for leaf in leaves+queue+(clear, door)])
     if routines is None or set(report) != {"ebbr", "ebgsb"}:
         raise UnsupportedLeaf("both patches required")
     generated = routines+"".join(tables)
@@ -95,7 +101,7 @@ def compile_field(folder: Path = BUILD) -> None:
     temp.write_text(generated)
     temp.replace(header)
     (folder / "field-build.json").write_text(json.dumps(report, indent=2)+"\n")
-    print("Field compiler: two movement and three event leaves plus both sector indexes generated")
+    print("Field compiler: movement, queue and door routines plus both sector indexes generated")
 
 
 if __name__ == "__main__":

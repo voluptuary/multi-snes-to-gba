@@ -7,9 +7,10 @@ from struct import pack, unpack
 from subprocess import run
 
 from collection.disasm import trace
-from tools.port.check_field import check_direction, check_objects, check_queue, check_surface
+from tools.port.check_field import (check_direction, check_doors, check_filter, check_objects,
+                                    check_queue, check_surface)
 from tools.port.compile_field import BUILD, compile_field
-from tools.port.compile_queue import lower_queue, queue_leaves
+from tools.port.compile_queue import door_routines, lower_contacts, lower_queue, queue_leaves
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, lower
 from tools.port.reset_contracts import ROOT, verified_images
 from tools.port.routine_probe import RAM, ProbeError, Thumb, comparison_report, source_calls
@@ -234,6 +235,7 @@ def compile_and_compare(report) -> None:
         summary["patch_sha256"] = sha256(image).hexdigest()
         report["games"][game] = summary
         summary["queue_binding_bits"] = audit_binding(image, queue_leaves(), lower_queue)
+        summary["contact_binding_bits"] = audit_binding(image, door_routines()[:1], lower_contacts)
         required = {"leaf_c00434", "leaf_c00aa1", "leaf_c0263d", "leaf_c079ec",
                     "leaf_c2effd", "leaf_c2f04e", "leaf_c4fb42", "leaf_efe6e2",
                     "leaf_c47866", "leaf_c14012", "leaf_c14049"}
@@ -257,10 +259,13 @@ def compile_and_compare(report) -> None:
         surfaces = check_surface(game, (machine,))
         hits, misses, doors = check_objects(game, image, (machine,))
         queue = check_queue(game, image, (machine,))
+        interactions = check_doors(game, image, (machine,))
+        filters = check_filter(game, (machine,))
         summary.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
-                       doors=doors, queue=queue)
+                       doors=doors, queue=queue, interactions=interactions, filters=filters)
+        total = directions+surfaces+hits+misses+queue+interactions+filters
         print(f"{game}: {len(cases)} automatically selected leaves, {sum(cases.values())} "
-              f"register/memory cases, {directions+surfaces+hits+misses+queue} field checks, "
+              f"register/memory cases, {total} field checks, "
               f"{len(summary['excluded'])} direct targets outside automatic selection")
 
 

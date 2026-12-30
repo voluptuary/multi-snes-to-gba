@@ -60,7 +60,7 @@ class LiveTests(TestCase):
     def test_entry_and_return_can_span_fields(self):
         report = self.run_trace([0xc0404f, None, 0xc04115, 1, None])
         self.assertEqual(report["calls"], {"$C0404F": 1})
-        self.assertEqual(report["unobserved"], [])
+        self.assertEqual(report["unobserved"], ["$C06ACA", "$C06B3D"])
 
     def test_source_timing_and_coverage_are_required(self):
         for inputs, reason in (([1], "expected review"),

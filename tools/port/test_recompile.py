@@ -2,7 +2,7 @@
 from dataclasses import replace
 from unittest import TestCase
 
-from tools.port.native_leaf import UnsupportedLeaf, decode, lower
+from tools.port.native_leaf import CallBinding, UnsupportedLeaf, decode, lower
 from tools.port.recompile import (audit_binding, bind_probe, input_pairs, isolated_frames,
                                   probe_cases, probe_leaf)
 from tools.port.routine_probe import ProbeError
@@ -14,6 +14,22 @@ def fixture(body, frame="48 7b 69 f0 ff 5b 68"):
 
 
 class ProbeTests(TestCase):
+    def test_bound_calls_require_defined_arguments_and_kill_registers(self):
+        def translate(body):
+            image, leaf = fixture(body)
+            call = CallBinding(("a", "local_2"), "effect({}, {});")
+            return lower(image, replace(leaf, probe=False, calls={0xc01234: call}))
+
+        translate("85 02 22 34 12 c0 a5 02")
+        for body, reason in (("22 34 12 c0 a9 00 00", "unbound local_2"),
+                             ("85 02 22 34 12 c0", "unbound a"),
+                             ("85 02 22 34 12 c0 8a", "unbound x"),
+                             ("85 02 18 22 34 12 c0 a5 02 69 00 00", "unbound carry"),
+                             ("85 02 22 34 12 c0 f0 00 a5 02", "unbound zero"),
+                             ("85 02 22 34 12 c1 a5 02", "unsupported instruction")):
+            with self.subTest(body=body), self.assertRaisesRegex(UnsupportedLeaf, reason):
+                translate(body)
+
     def test_strict_binding_must_consume_every_bit(self):
         image, leaf = fixture("a9 34 12")
         self.assertEqual(audit_binding(image, (leaf,), lambda data, _: bytes(data)),

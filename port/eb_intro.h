@@ -11,6 +11,28 @@ typedef struct {
     uint16_t read, write, current, pending;
 } eb_event_queue_t;
 
+/* Project the five door gates, interaction latch and contacts 24..29.
+ * M16/X16, DBR=$7E, PBR=$C0. No CPU register outputs escape to gameplay. */
+typedef struct {
+    uint16_t enabled, mode, lock_a, lock_b, active, contacts_enabled;
+    uint16_t contacts[6];
+} eb_door_state_t;
+
+/* Opening-only projection of flags 517 (house) and 828 (lamp).
+ * Not part of the file-menu ABI or a gameplay save record. */
+typedef struct {
+    eb_door_state_t door;
+    uint16_t lights_on, lamp_started;
+} eb_opening_events_t;
+
+#ifdef EB_COMPILED_FIELD
+uint16_t eb_field_direction(uint16_t keys, uint16_t pending);
+void eb_interact_door(eb_event_queue_t *queue, eb_door_state_t *state, uint16_t offset);
+void eb_opening_control(eb_event_queue_t *queue, eb_opening_events_t *events);
+uint32_t eb_door_step(eb_event_queue_t *queue, eb_opening_events_t *events,
+                      uint16_t offset, uint16_t elapsed);
+#endif
+
 typedef struct {
     eb_event_queue_t queue;
     uint32_t foreground, text_rate;
@@ -28,6 +50,7 @@ enum {
 };
 
 void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script);
+void eb_queue_filter(eb_event_queue_t *queue);
 /* $C0:75DD cold-map dequeue, native status return. Consumes the
  * head event if kind and full 32-bit script match; native guards reject
  * null, read>=4, read==write and mismatches without writes. Success

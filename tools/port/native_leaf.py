@@ -3,13 +3,20 @@
 The probe ABI exposes register and scalar memory results for comparison.
 Cartridge bindings expose only the gameplay inputs, outputs and private words.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from tools.disasm.opcodes import OPCODES, operand_size
 
 
 class UnsupportedLeaf(ValueError):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class CallBinding:
+    """Explicit side-effect-only callee; consumes initialized words by value."""
+    arguments: tuple[str, ...]
+    statement: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +30,8 @@ class Leaf:
     byte_arrays: dict[int, tuple[str, int]]
     ret: str
     probe: bool = False
+    calls: dict[int, CallBinding] = field(default_factory=dict)
+    returns_a: bool = True
 
 
 def frame_setup(image: bytes, leaf: Leaf) -> tuple[int, int, bool]:
@@ -174,9 +183,11 @@ def lower(image: bytes, leaf: Leaf) -> str:
             case ("INC" | "DEC" | "INX" | "DEX" | "INY" | "DEY"), "imp":
                 reg = "a" if op in ("INC", "DEC") else op[-1].lower()
                 load(reg, read(reg)+(" + 1" if op.startswith("IN") else " - 1"))
-            case "AND", _:
+            case ("AND" | "ORA" | "EOR"), _:
                 rhs = operand()
-                load("a", f"{read('a')} & ({rhs})", min(bound("a"), bound(rhs)))
+                operator = {"AND": "&", "ORA": "|", "EOR": "^"}[op]
+                maximum = min(bound("a"), bound(rhs)) if op == "AND" else 65535
+                load("a", f"{read('a')} {operator} ({rhs})", maximum)
             case ("CMP" | "CPX" | "CPY"), _:
                 reg = read("a" if op == "CMP" else op[-1].lower())
                 rhs = operand()
@@ -223,11 +234,17 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 lines.append(f"goto L{dest:06x};")
                 edge(dest)
                 targets.add(dest)
+            case "JSL", "absl" if value in leaf.calls and not leaf.probe:
+                # Callee restores caller D and widths, preserves private
+                # words, but promises no register or arithmetic flag result.
+                call = leaf.calls[value]
+                lines.append(call.statement.format(*(read(name) for name in call.arguments)))
+                defined = {k: v for k, v in defined.items() if k.startswith("local_")}
             case "PLD", "imp" if index == len(code)-1:
                 if leaf.probe:
                     lines.extend([f"out[0] = {read('x')};", f"out[1] = {read('y')};",
                                   f"out[2] = {read('carry')} | ({read('overflow')} << 6);"])
-                lines.append(f"return {read('a')};")
+                lines.append(f"return {read('a')};" if leaf.returns_a else "return;")
             case _:
                 reject("unsupported instruction or flag effect")
         if op not in ("JMP", "BRA", "PLD"):

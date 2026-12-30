@@ -37,7 +37,9 @@ format,” press B and check the save type and file before trying again.
 4. **Giygas Strikes Back:** let the three camera pans, earthquake and
    automatic dismount finish. Hold Left to the bedroom exit, release
    during the fade, and wait for the landing lights. Tap Right from
-   the arrival point to return to the lit bedroom.
+   the arrival point to return to the lit bedroom. Tap Left again to
+   re-enter the landing. The lights should stay on without replaying
+   the first light change.
 5. Outside target selection, B exits to the party preview; release and tap B again to
    return to review. Back out through setup and press B at file selection
    for the selector. Follow your cart's normal save-flush procedure before

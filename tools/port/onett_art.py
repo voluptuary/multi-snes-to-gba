@@ -17,6 +17,7 @@ WALK = Route("ebgsb", "walk", ((93, "left"), (6, "")), tuple(range(93)))
 RETURN = Route("ebgsb", "return", ((38, "right"), (6, "")), tuple(range(38)))
 DOORS = Route("ebgsb", "door", ((130, "left"), (171, ""), (4, "right"), (140, "")),
               (110, 154, 238, 264, 275, 300, 366, 444))
+REEXIT = Route("ebgsb", "lit-exit", ((4, "left"), (146, "")), (0, 44, 103, 140, 149))
 
 
 def camera(shot, frame):
@@ -133,6 +134,9 @@ def upstairs(emu, path, table, image, state, tile, ink, actors, colors, unique):
                 raise ValueError("upstairs arrival mismatch")
             if tick == 300:
                 hall = emu.save_state()
+    lit = emu.save_state()
+    REEXIT.capture(emu, path.parent)
+    emu.load_state(lit)
     day = unpack_from("<128H", emu.wram, 0x300)
     tiles = list(unique)
     actor_inks = {i for index in actors[24:] for i in tiles[index] if i}

@@ -6,7 +6,7 @@ from PIL import Image
 
 from tools.port.beginnings_art import AFTER_ROLL, BEDROOM, LAMP, SWIRL
 from tools.port.lamp_battle import BATTLE, TARGET
-from tools.port.onett_art import DOORS, RETURN, ROOM_SAMPLES, SHOTS, WALK
+from tools.port.onett_art import DOORS, REEXIT, RETURN, ROOM_SAMPLES, SHOTS, WALK
 from tools.port.fidelity import picture
 
 
@@ -105,7 +105,9 @@ class Playback:
         for i, screen in enumerate(self.checks.replay(self.gba, DOORS, self.advance, (238, 300, 444))):
             preview.paste(screen, (240*i, 0))
         self.checks.preview("upstairs-preview.png", preview)
-        print(f"Upstairs: bedroom exit, lights and return matched {len(DOORS.samples)} source crops")
+        self.checks.replay(self.gba, REEXIT, self.advance)
+        print(f"Upstairs: first exit, lights, return and lit exit matched "
+              f"{len(DOORS.samples)+len(REEXIT.samples)} source crops")
 
     def beginnings_roll(self):
         self.confirm_review(0x700, "Beginnings intro")

@@ -104,7 +104,7 @@ side effects are understood. See `build/native/recompile.json` for selected
 addresses, comparison counts, unhandled targets and disassembly issues.
 
 Both cartridge links use generated normal-walk direction, collision-cell,
-event enqueue and queue-head routines. The compiler folds the SNES six-byte
+event enqueue, queue-head and door-interaction routines. The compiler folds the SNES six-byte
 event records into native arrays and packs each sector's map objects in
 source order. The full check calls the Thumb routines from each
 actual cartridge and compares them with the SNES code on generated inputs.
@@ -116,8 +116,9 @@ observed return. `build/native/live-calls.json` separates linked routines
 from test-only probes and lists unobserved entries per title. This is
 routine-level evidence, not a substitute for the mGBA button replays.
 All four queue slots are exercised using each patch's own door scripts as
-data. Looking up a door or moving a script ID through the queue does not
-implement that event or destination. Passing these
+data. A separate test carries the same native queue through the Lamp
+encounter or through the first upstairs exit, return and repeat exit.
+This checks the opening events only, not every destination. Passing these
 checks covers only the reported routines and routes. Full-game translation,
 audio, gameplay save/resume and physical hardware validation remain open.
 
