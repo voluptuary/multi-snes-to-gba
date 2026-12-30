@@ -71,6 +71,11 @@ collection-patch-check: collection-rom build/test.so
 	$(PYTHON) -m unittest tools.port.test_collection_delta
 	$(PYTHON) -m tools.port.collection_delta
 
+# Private flashcart test, not the finished cartridge or distribution BPS.
+.PHONY: collection-hardware-test
+collection-hardware-test: collection-check
+	$(PYTHON) -m tools.port.hardware_test
+
 collection-prototype: $(ASAR) build/test.so
 	$(PYTHON) collection/capture.py
 	$(PYTHON) -m collection.disasm

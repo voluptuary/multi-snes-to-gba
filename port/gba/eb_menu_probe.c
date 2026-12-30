@@ -14,7 +14,7 @@ typedef struct {
     uint8_t game;
 } view_t;
 
-extern void eb_intro_video(eb_intro_t *intro, const uint8_t *name);
+extern void eb_intro_video(eb_intro_t *intro, const uint8_t *name, const eb_member_t *leader);
 
 static void setup_video(uint32_t game)
 {
@@ -473,7 +473,7 @@ void eb_open_game(uint32_t game)
             if (!eb_menu_confirm(&menu, seed, growth))
                 result = EB_MENU_ERROR;
             else {
-                eb_intro_video(&menu.intro, menu.names[0]);
+                eb_intro_video(&menu.intro, menu.names[0], &menu.party.members[0]);
                 menu.held = ~IO(0x130) & 1023;
                 setup_video(game);
             }

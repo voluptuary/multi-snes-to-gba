@@ -542,12 +542,13 @@ def check_lamp(emu, lib, state, image):
     # +220 review clock. The first two table fetches overlap the last
     # field frames. Source dispatches after the fade are not combat lifts.
     pointers = unpack_from("<23I", image, 0x20a040)
+    sine = unpack_from("<256b", image, 0xb425)
     dispatches = [(31, 0xf6a880, False), (398, 0xf7f44f, False), (425, 0xef794b, True)]
     tail = ((i, 0, 0) for i in range(251, 426))
     for tick, buttons, pad in (*LAMP.steps(), *tail):
         if tick == 251:
             emu.unwatch()
-            for pc in (0xc4aa8e, 0xc0b0b8, 0xc186b1):
+            for pc in (0xc4aa8e, 0xc0b0b8, 0xc186b1, 0xc0af24, 0xc0af53):
                 emu.watch(pc)
         if tick <= 30:
             moved = lib.eb_walk_to_door(hero, ring, lib.eb_walk_direction(pad), door)
@@ -564,6 +565,20 @@ def check_lamp(emu, lib, state, image):
                     raise ValueError(f"wrong encounter script ${script:06X} at {tick}")
                 if tick > 31:
                     continue
+            if hit.pc == 0xc0af24:
+                # Load primes one table in black, then two share the
+                # first script field. X is the end offset in bytes,
+                # DP+0/2 the phase step and starting angle.
+                i = calls[hit.pc]
+                expected_tick = 353 if not i else max(399, 397+i)
+                if ((tick, r["a"], r["x"], calls[0xc0af53]) != (expected_tick, 2, 448, 224*i)
+                        or unpack_from("<HH", emu.wram, r["d"]) != (0x400, (2+2*i) << 8)):
+                    raise ValueError(f"wrong battle wave entry {i} at {tick}")
+            if hit.pc == 0xc0af53:
+                i, row = divmod(calls[hit.pc], 224)
+                angle = (2+2*i+4*row) & 255
+                if (r["x"], r["y"], r["a"]) != (angle, 2*row, (sine[angle]*0x2000 >> 16) & 65535):
+                    raise ValueError(f"wrong vertical distortion at table {i}, line {row}")
             if hit.pc in (0xc4aa8e, 0xc0b0b8):
                 i = calls[hit.pc]
                 if i >= len(pointers) or tick != 247+2*i:
@@ -597,9 +612,12 @@ def check_lamp(emu, lib, state, image):
         raise ValueError(f"unexpected lamp movement calls: {calls}")
     if dispatches or calls[0xc0b0b8] != len(pointers) or calls[0xc4aa8e] != len(pointers):
         raise ValueError("incomplete swirl or missing battle script dispatch")
+    if (calls[0xc0af24], calls[0xc0af53]) != (29, 29*224):
+        raise ValueError("incomplete Haunted Lamp wave trace")
     emu.unwatch()
     print("ebbr: lamp door, 48 shake pairs, 120 orbit calls and ten pursuit steps matched")
     print("ebbr: 23 swirl pointer/channel pairs and both battle script entries verified")
+    print("ebbr: 29 battle wave tables, 6496 signed vertical offsets verified")
 
 
 def check_first_walk(emu, lib, game, intro, image):

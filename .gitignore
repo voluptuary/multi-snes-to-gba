@@ -5,6 +5,8 @@
 *.SMC
 # Build output and fetched tools
 /build/
+/hardware-test/*
+!/hardware-test/README.md
 /tools/bin/
 __pycache__/
 *.pyc

@@ -121,7 +121,7 @@ def scene_assets(refresh=False):
     inputs = {game: sha256(image).hexdigest() for game, image in verified_images()}
     inputs.update(pillow=pillow, core=digest(Path(environ.get("SNES9X_CORE") or DEFAULT_CORE)))
     for module in ("emu/frontend", "port/menu_art", "port/intro_art",
-                   "port/beginnings_art", "port/onett_art", "port/fidelity"):
+                   "port/beginnings_art", "port/lamp_battle", "port/onett_art", "port/fidelity"):
         inputs[module] = digest(ROOT / f"tools/{module}.py")
     manifest = BUILD / "scene-assets.json"
     if not refresh and manifest.exists():
@@ -162,7 +162,7 @@ def link(cart, logo):
          "-Wl,-T,port/gba/gba.ld", "port/gba/crt0.s", "port/gba/eb_launcher.c",
          "port/gba/eb_menu_probe.c", "port/eb_file_menu.c",
          "port/eb_save.c", "port/eb_party.c", "port/eb_intro.c", "port/gba/eb_intro_video.c",
-         "-lgcc", "-o", elf],
+         "port/gba/eb_lamp_battle.c", "-lgcc", "-o", elf],
         cwd=ROOT, check=True)
     run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
     package(elf, binary.read_bytes(), logo, MENU_CART if cart else PROBE_CART)

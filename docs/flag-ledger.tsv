@@ -150,3 +150,6 @@ $C4:AA8E	ebbr_swirl_lookup	16	16	$7E	$C4	verified
 $C0:B0B8	ebbr_swirl_transfer	16	16	$7E	$C0	verified
 $C1:86B1	ebbr_lamp_battle_script	16	16	$7E	$C1	verified
 $C1:86B1	ebbr_lamp_confront_script	16	8	$7E	$C1	verified
+# EBBR first battle only: vertical wave setup and signed offset store.
+$C0:AF24	ebbr_lamp_wave	16	16	$7E	$C0	lifted
+$C0:AF53	ebbr_lamp_wave_store	16	16	$7E	$C0	verified

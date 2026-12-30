@@ -1360,3 +1360,50 @@ links. Standalone 745 comparisons, probe 916, all EBBR 730/730 and
 EBGSB 183/183 PNGs. Native binary 461,404 bytes. The game returns to the
 development preview after the black load interval. No battle UI/logic,
 audio, gameplay saving or hardware performance claim.
+
+### EBBR battle entrance, command selection and worker consolidation
+
+The swirl now leads into the Haunted Lamp battle instead of returning
+to the preview. Converted the separate background pattern/map, enemy,
+UI cells, fonts and digits. The cold singular branch of `$F7:F44F` /
+`$EF:794B` uses the enemy at `$D5:A7E5`; the two name fields and HP/PP
+are populated at runtime. Mutable text cells must not be deduplicated
+against blank static tiles. The command graph comes from branching the
+verified source run across all six positions and four directions, after
+capturing the uninterrupted reference route. D-pad, cursor blinking and
+held Left are exercised; B exits. No attack or other command executes yet.
+
+The GBA viewport preserves 1:1 text, enemy and counter pixels by keeping
+48 source lines starting at y=7, 48 at y=95 and 64 at y=151 (143 on
+command entry), cropping x by eight. DMA0 publishes the vertical offsets
+on HBlank from EWRAM and stops in VBlank. `$C0:AF24` / `$C0:AF53` use
+`$C0:B425` signed values, phase step `$0400`, amplitude `$2000`. An
+initial trace check missed the priming table at tick 353 during blackout.
+The full +220 trace now checks that table, two at 399, then one per tick
+through 425: 29 tables, 6,496 signed offsets. No general battle engine,
+script, speed, custom-name or alternate-input fidelity claim.
+
+Worker results included: `1f9b861` compiled-Thumb 472 flag IDs, post-roll
+load guards and 177 lamp steps; `cbe10a5` reconciled input/preview docs
+through the swirl; `1daa5f8` strengthened scene-cache validation and
+clean-source, replay and synthetic window-mask tests. Preserved Iceman's
+previously unstaged result in the queue. Only Iceman has a new docs task.
+
+### HT1 private flashcart build
+
+`make collection-hardware-test REFRESH=1` passed: byte-identical rebuilds,
+43 tests, host and Thumb checks including synthetic restarts, 1,267 newly
+captured resources. Probe: 1,265 comparisons, EBBR 1,079/1,079 and EBGSB
+183/183 references. Standalone and separately booted staged cartridge:
+1,094 comparisons each (4 launcher, 1,080 EBBR, 10 EBGSB), including 349
+consecutive EBBR battle frames. `build/native/hardware-test.fidelity.json`
+is the local staged-file report. A separate button-only mGBA run on the
+published file reached the command panel from the bedroom via Left to
+the wall then Up, with the default name and HP/PP, and B exited to preview.
+
+`hardware-test/TEBC-HT1.gba` is byte-identical to the checked standalone
+link (484,344 bytes before padding, 524,288 after, CRC32 `DB35836B`).
+Checked the ARM entry, logo, header checksum, aligned SRAM marker and
+SHA-256 `e88429c43ff02982a792d16d8d5dbb214c3b7d9117a14c27fd2df8f00b97d51a`.
+The cartridge and checksum are ignored. No physical hardware test yet.
+Use fresh 32 KiB SRAM; no gameplay saves, audio or release artifact.

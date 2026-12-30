@@ -120,6 +120,30 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 
 **Status:** PENDING
 
+**Goal:** Bring the detailed test guides up to date with HT1. Docs only.
+Read `hardware-test/README.md`, the latest verified `PROGRESS.md`,
+`tools/port/{hardware_test,lamp_battle,scene_checks,check_file_menu}.py`
+and `port/gba/{eb_intro_video,eb_lamp_battle}.c`. Edit only this slot,
+`docs/collection-intros.md`, `docs/port-inventory.md` and
+`docs/collection-checklist.md`. Preserve the previous result below.
+
+1. Replace stale current claims that the swirl returns directly to preview.
+   Explain the GBA viewport, live player name and counters, animated wave,
+   six-command D-pad navigation and B exit. Command execution, full fights,
+   audio and gameplay saves remain gaps. Cite only recorded results; do not
+   imply a test on physical hardware. Link the local hardware test guide.
+2. Correct the inventory's EBGSB-only dequeue wording and `eb_intro_video`
+   signature. Include the new battle source, DMA0 lifetime and shared color
+   helper. Keep the +200 and +220 traces and per-game coverage distinct.
+3. Check links and examples against `Makefile`. Run shared gates only.
+   No ROMs, hardware-test files, build rules, code, ledger or progress edits.
+
+**Result:** —
+
+### Previous iceman assignment — input and preview docs
+
+**Status:** DONE
+
 **Goal:** Reconcile current user-facing build and gameplay documentation.
 Edit only `README.md`, `docs/collection-checklist.md`, `docs/collection-intros.md`
 and this slot. Read latest `PROGRESS.md`, `tools/port/collection_source.py`,
@@ -148,7 +172,13 @@ and this slot. Read latest `PROGRESS.md`, `tools/port/collection_source.py`,
 4. Check links and CLI examples. Run `python3 -m unittest tools.port.test_collection_source
    tools.port.test_fidelity` plus shared gates. No ledger or code edits.
 
-**Result:** —
+**Result:** Docs-only (no code/ledger/Makefile/generated files). Updated `README.md`, `docs/collection-checklist.md`, `docs/collection-intros.md`.
+- Task 1: clarified clean US input `EarthBound (USA).sfc` (3,145,728 B, CRC32 `DC9BB451`) + `build/Patches070326.zip` (overrides `EARTHBOUND`, `TEBC_PATCHES`) → two BPS patches → two byte-exact Asar rebuilds (`build/01 EBBR.sfc` `51BC901B`, `build/02 EBGSB.sfc` `F096A9AD`); distinguished explicit-source rebuild/write from checksum-verified cached-output reuse when source absent; kept final single BPS unreleased/separate from dev flow.
+- Task 2: checked `port/eb_intro.c` (EBBR post-roll guard takes kind 8/script `0xF3FFA6` at `scroll_y==30*32`/`scroll==0`; EBGSB cold-map takes kind 8/script `0xC5E70B` before `1F EB FF 06`) and `tools/port/check_file_menu.py` (no `$F3:FFA6`/`$C5:E70B` string; no stale claim added). Replaced stale "EBGSB only dequeue" with both verified dequeue projections, +220 naming/RNG vs +200 artwork review clocks (+705/+706 dequeue schedule evidence), and projection-vs-script interpretation. Refreshed manual smoke/limits: EBBR now reaches roll/time caption/room preview, specialized door/lamp approach + verified swirl display transition then returns to development preview after black load interval (no battle UI/logic/audio/gameplay save); EBGSB remains specialized bedroom/upstairs movement (not general exits/scripts/saves). Kept earlier milestones historical.
+- Task 3: documented `make collection-patch-check` (requires actual clean US source), temporary dev-only BPS/applied-file round trip via `tools/port/collection_delta.py`, existing `collection.prepare.apply` reader separate from new encoder (not external clean-room patcher), and report `build/native/patch-check.fidelity.json`; no release artifact/published data claimed.
+- Task 4: relative links resolved in edited docs (quick local check: missing=0). CLI examples kept to existing targets/names.
+- Tests/gates: `python3 -m unittest tools.port.test_collection_source tools.port.test_fidelity` PASS (25 tests, 0.228s; expected "Using previously prepared US patch outputs..." lines). `make` PASS. `make -C port contracts` PASS. `git diff --check` PASS.
+- Gaps/limits: QUEUED.md left unstaged because inherited uncommitted QUEUED.md change (deepseek section marked IN PROGRESS) is mixed with this slot; staging only my hunk is not safely isolatable here. `docs/port-inventory.md` still contains stale "EBGSB cold-map only (not EBBR)" dequeue wording but was out of scope for this assignment (edit boundary). No hardware/power-cycle/whole-game/audio/gameplay-save claims added.
 
 ## Previous queue — Thumb and playback QA (archived)
 

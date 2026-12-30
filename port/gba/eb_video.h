@@ -46,4 +46,14 @@ static inline void fill16(uint32_t dest, uint16_t value, uint16_t count)
     if (count) dma3(dest, &span, 0x01000000u | count);
 }
 
+/* EBBR post-roll and battle fades round channels, unlike Onett. For
+ * 0..472, n*4370 >> 16 exactly computes n/15 without division. */
+static inline uint16_t rounded_color(uint16_t c, uint16_t level)
+{
+    uint32_t r = (((c & 31u)*level+7)*4370u) >> 16;
+    uint32_t g = ((((c >> 5) & 31u)*level+7)*4370u) >> 16;
+    uint32_t b = ((((c >> 10) & 31u)*level+7)*4370u) >> 16;
+    return r | (g << 5) | (b << 10);
+}
+
 #endif

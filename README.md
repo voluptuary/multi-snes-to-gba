@@ -15,16 +15,18 @@ SNES emulator, CPU interpreter, or fallback game.
 
 ## Current status
 
-The collection is **not a playable-game release**. Local development builds
-exercise the launcher, file menu, save-slot operations, setup and selected
-opening/intro previews. Core gameplay, full audio and broader runtime coverage
-remain incomplete; real-hardware timing and power-cycle save persistence have
-not been verified. See [PROGRESS.md](PROGRESS.md) and the
+The collection is **not a playable-game release**. Local builds include the
+launcher, file operations, setup and the opening of each game. Beginnings
+reaches the Haunted Lamp command window (navigation only); Giygas Strikes
+Back reaches the upstairs landing and lit bedroom return. Combat actions,
+gameplay saves and audio are not implemented. Real-hardware timing and
+power-cycle persistence have not been verified. See [PROGRESS.md](PROGRESS.md) and the
 [collection preview guide](docs/collection-intros.md) for evidence and gaps.
 
 `The EarthBound Collection.gba` is reserved for the finished port. Development
-images and generated game content belong under `build/` and must not be
-committed or distributed.
+images and generated game content stay under `build/`, except for the
+ignored [local flashcart test](hardware-test/README.md). Do not commit
+or distribute generated game data.
 
 ## Development build and checks
 
@@ -73,6 +75,7 @@ library and Thumb test dependencies installed, run from the repository root:
 ```sh
 export PATH="$PWD/build/usr/bin:$PATH"  # if using the local ARM toolchain
 make collection-check
+make collection-hardware-test  # includes collection-check; stages hardware-test/TEBC-HT1.gba
 ```
 
 This rebuilds and byte-compares both SNES patches, runs the host and Thumb

@@ -1,5 +1,6 @@
 /* Beginnings' two additive 256x256 layers and a rolling text plane. */
 #include "../eb_intro.h"
+#include "../eb_party.h"
 #include "eb_intro_art.h"
 #include "eb_onett.h"
 
@@ -41,21 +42,12 @@ static void brightness(uint16_t level)
     }
 }
 
+extern void eb_lamp_battle(const uint8_t *name, const eb_member_t *leader);
+
 static uint32_t wait_frame(void)
 {
     eb_vblank();
     return IO(0x130) & 2;
-}
-
-/* $C4:9E58 exit. The time caption and EBBR room round channels to
- * nearest, unlike the Onett fade tables. For 0..472, n*4370 >> 16
- * exactly computes n/15, with no division in the VBlank loop. */
-static uint16_t rounded_color(uint16_t c, uint16_t level)
-{
-    uint32_t r = (((c & 31u)*level+7)*4370u) >> 16;
-    uint32_t g = ((((c >> 5) & 31u)*level+7)*4370u) >> 16;
-    uint32_t b = ((((c >> 10) & 31u)*level+7)*4370u) >> 16;
-    return r | (g << 5) | (b << 10);
 }
 
 /* EBBR subtract-half color math. Scale both the scene and the fixed
@@ -119,10 +111,6 @@ static void beginnings_swirl(eb_intro_t *intro, uint16_t pose)
     }
     eb_blackout();
     intro->phase = EB_INTRO_BATTLE_PENDING;
-    /* Keep the original load interval, then return to the development
-     * preview instead of stranding the player on a black screen. */
-    for (uint16_t frame = 84; frame <= 151; ++frame)
-        if (!wait_frame()) return;
 }
 
 static void beginnings_room(eb_intro_t *intro)
@@ -574,11 +562,13 @@ static void onett(eb_intro_t *intro, const uint8_t *name)
     bedroom(frame);
 }
 
-void eb_intro_video(eb_intro_t *intro, const uint8_t *name)
+void eb_intro_video(eb_intro_t *intro, const uint8_t *name, const eb_member_t *leader)
 {
-    if (intro->phase == EB_INTRO_SCENE_LOAD)
+    if (intro->phase == EB_INTRO_SCENE_LOAD) {
         beginnings(intro);
-    else if (intro->phase == EB_INTRO_WORLD_LOAD)
+        if (intro->phase == EB_INTRO_BATTLE_PENDING)
+            eb_lamp_battle(name, leader);
+    } else if (intro->phase == EB_INTRO_WORLD_LOAD)
         onett(intro, name);
     IO(0) = 128;
     IO(0x50) = IO(0x52) = 0;

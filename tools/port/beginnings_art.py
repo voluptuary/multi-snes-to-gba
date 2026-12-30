@@ -146,6 +146,8 @@ def sprite(vram, base, x, y):
 
 
 def first_room(emu, image, path, data):
+    from tools.port.lamp_battle import BATTLE
+
     emu.unwatch()
     AFTER_ROLL.capture(emu, path.parent)
     if (unpack_from("<II", emu.wram, 0x9875) != (0x1f8c0000, 0x0d690000)
@@ -161,6 +163,7 @@ def first_room(emu, image, path, data):
     LAMP.capture(emu, path.parent)
     swirl_objects(image, data)
     SWIRL.capture(emu, path.parent)
+    BATTLE.capture(emu, path.parent, image, data)
     emu.load_state(entry)
     emu.run(84)  # full brightness, idle
     idle = emu.save_state()
