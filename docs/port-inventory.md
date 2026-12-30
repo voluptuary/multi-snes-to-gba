@@ -156,20 +156,35 @@ Notes: this is a traced new-game projection (fourth-member silent growth / initi
 | `$C0:75DD` | `eb_queue_take` | 16 | 16 | `$7E` | `$C0` | verified |
 | `$C4:9D1E` | `eb_intro_scroll_ebbr` | 16 | 16 | `$7E` | `$C4` | verified |
 
-Notes: `$C2:165E` is cited multiple times (prepare/start/loaded paths) and has one ledger contract (M16/X16). `$C1:86B1` is cited with two distinct ledger rows (outer foreground M16/X16, nested EBBR M16/X8); the native code specializes the verified path and does not execute script bytes. `$C0:75DD` `eb_queue_take` is EBGSB cold-map only (not EBBR): native guards reject null, `read>=4`, `read==write` (empty), or kind/full-32-bit-script mismatch (including bank byte) with no writes; on success it clears `pending`, sets `current=kinds[read]`, advances `read=(read+1)&3`, and does not clear slots, test pending, or advance write. `eb_intro_loaded` uses it only for the verified cold-map dequeue (`kind==8`, `script==0xC5E70B`, flag 18 clear). Native adapters/guards also include `eb_intro_set_flag` bounds/null guard (safety guard, not a claimed SNES branch) and explicit load/scroll barriers; no general event-script interpreter is implemented.
+Notes: `$C2:165E` is cited multiple times (prepare/start/loaded paths) and has one ledger contract (M16/X16). `$C1:86B1` is cited with two distinct ledger rows (outer foreground M16/X16, nested EBBR M16/X8); the native code specializes the verified path and does not execute script bytes. `$C0:75DD` `eb_queue_take` is a verified guarded dequeue helper used by two intro projections (not a general event engine): native guards reject null, `read>=4`, `read==write` (empty), or kind/full-32-bit-script mismatch (including bank byte) with no writes; on success it clears `pending`, sets `current=kinds[read]`, advances `read=(read+1)&3`, and does not clear slots, test pending, or advance write. `eb_intro_loaded` uses it for the EBBR post-roll cold queue projection (`kind==8`, `script==0xF3FFA6` at `scroll_y==30*32`/`scroll==0`; sets `resume=0xF3FFA6`/`EB_INTRO_FADE` only) and for the EBGSB cold-map projection (`kind==8`, `script==0xC5E70B`, flag 18 clear; sets flags 469/11, records `resume=scripts[slot]+6`, enters `EB_INTRO_FADE`). Keep EBBR/EBGSB traces distinct: menu-check traces show fixed review-clock schedules where the +220 naming/RNG confirm reaches dequeue at +705 and the +200 artwork confirm reaches dequeue at +706 (traced schedule evidence, not a general timer model). Native adapters/guards also include `eb_intro_set_flag` bounds/null guard (safety guard, not a claimed SNES branch) and explicit load/scroll barriers; no general event-script interpreter is implemented.
 
 ## `port/gba/eb_intro_video.c` (GBA intro display harness)
 
 **File:** `port/gba/eb_intro_video.c`
 
 **Exported C functions**
-- `void eb_intro_video(eb_intro_t *intro, const uint8_t *name);`
+- `void eb_intro_video(eb_intro_t *intro, const uint8_t *name, const eb_member_t *leader);`
 
 **`// SRC:` addresses cited**
 
 None (`// SRC:` comments are not present in this file). Script/data addresses appear in comments for context (e.g. `$C4:9DD6`, `$C4:999B`) but are not CPU entry-state `// SRC:` contracts.
 
-Notes: native GBA Mode 0/Mode 4 display specialization. It renders the Beginnings additive BG/scrolling text preview and the specialized three-shot Onett flyover/caption cards; it is not a lifted SNES PPU/script engine and does not simulate world/player movement or execute queued script bytes past the verified intro state.
+Notes: native GBA Mode 0/Mode 4 display specialization. It renders the Beginnings additive BG/scrolling text preview and, on `EB_INTRO_BATTLE_PENDING`, hands off to `eb_lamp_battle(name, leader)` for the first battle command window; for EBGSB it renders the specialized three-shot Onett flyover/caption cards. It is not a lifted SNES PPU/script engine and does not simulate world/player movement or execute queued script bytes past the verified intro state.
+
+## `port/gba/eb_lamp_battle.c` (EBBR first battle command window)
+
+**File:** `port/gba/eb_lamp_battle.c`
+
+**Exported C functions**
+- `void eb_lamp_battle(const uint8_t *name, const eb_member_t *leader);`
+
+**`// SRC:` addresses cited**
+
+| Address | Symbol (ledger) | M | X | DBR | PBR | Status |
+|---|---|---:|---:|---:|---:|---|
+| `$C0:AF24` | `ebbr_lamp_wave` | 16 | 16 | `$7E` | `$C0` | lifted |
+
+Notes: native GBA battle-entrance/command-window specialization for the verified Haunted Lamp path (not a general battle engine). It draws the encounter UI/name/HP/PP, animates the wave, and supports six-command D-pad navigation with `B` exit; command execution, full fights, battle scripts/actions, audio, and gameplay saves are not implemented. DMA0 lifetime: HBlank-repeat fixed-source DMA0 writes BG2VOFS from the EWRAM line table (`EB_PAGE_BUFFER`) during the active visible window; `IO(0xba)` is cleared after VBlank each frame to stop DMA0 before the next frame's setup. Shared color helper: `rounded_color` (`eb_video.h`) is used by both `eb_intro_video.c` and `eb_lamp_battle.c` for fade/palette scaling.
 
 ## `port/gba/eb_video.h` (shared GBA display/DMA helpers)
 
@@ -181,6 +196,7 @@ Notes: native GBA Mode 0/Mode 4 display specialization. It renders the Beginning
 - `dma3(dest, src, control)` — writes DMA3 source/destination/control (`0x80000000 | control`) with two `nop`s; immediate register helper, no IRQ/completion model.
 - `copy16(dest, src, count)` — 16-bit-halfword DMA3 copy; zero `count` is a no-op guard.
 - `fill16(dest, value, count)` — stores `value` in a volatile stack halfword (RAM-backed fixed source, not a Game Pak source that would advance) and issues fixed-source DMA3 (`0x01000000 | count`); zero `count` is a no-op guard.
+- `rounded_color(c, level)` — shared BGR555 color scaling helper (rounded per-channel multiply, no division); used by `eb_intro_video.c` and `eb_lamp_battle.c` for fade/palette levels.
 
 **Callers (all in `port/gba/`)**
 - `eb_launcher.c`: uses `copy16`/`LOAD` for VRAM/palette/map loads plus `eb_vblank`/`eb_blackout` and direct IO writes; no `fill16`, no EWRAM scratch pixel composition, no IWRAM glyph loop.

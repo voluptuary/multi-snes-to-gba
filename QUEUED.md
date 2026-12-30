@@ -118,7 +118,7 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 
 ## iceman
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Bring the detailed test guides up to date with HT1. Docs only.
 Read `hardware-test/README.md`, the latest verified `PROGRESS.md`,
@@ -138,7 +138,12 @@ and `port/gba/{eb_intro_video,eb_lamp_battle}.c`. Edit only this slot,
 3. Check links and examples against `Makefile`. Run shared gates only.
    No ROMs, hardware-test files, build rules, code, ledger or progress edits.
 
-**Result:** —
+**Result:** Docs-only (no code/ledger/Makefile/hardware-test files/ROMs/generated files). Updated `docs/collection-intros.md`, `docs/port-inventory.md`, `docs/collection-checklist.md` and this slot; preserved the previous result below.
+- Task 1: replaced stale "swirl returns directly to preview after black load interval / no battle UI/logic" claims. Documented current recorded HT1/collection-check milestone boundary: Haunted Lamp swirl leads into the first battle command window (local mGBA/host evidence only, not physical hardware). Notes now state the GBA viewport keeps 1:1 text/enemy/counter pixels (48 source lines at y=7, 48 at y=95, 64 at y=151, 143 on command entry; cropped 8 px left), live player name + HP/PP counters, animated wave, six-command D-pad navigation (source command graph, not 3x2), and `B` exit to the development preview. Command execution, full fights, battle scripts/actions, audio, and gameplay saves remain gaps. Linked local hardware test guide (`../hardware-test/README.md`).
+- Task 2: corrected `eb_intro_video` signature to `void eb_intro_video(eb_intro_t *intro, const uint8_t *name, const eb_member_t *leader);`. Replaced stale "EBGSB cold-map only (not EBBR)" dequeue wording with both verified intro projections: EBBR post-roll kind-8/`$F3:FFA6` cold queue projection and EBGSB cold-map kind-8/`$C5:E70B` projection (guards/no-write behavior unchanged). Kept +220 naming/RNG vs +200 artwork review clocks distinct (+705/+706 traced schedule evidence, not a general timer model) and kept per-game coverage distinct. Added `port/gba/eb_lamp_battle.c` inventory section (`eb_lamp_battle`, `$C0:AF24` `ebbr_lamp_wave` lifted), documented DMA0 lifetime (HBlank-repeat fixed-source BG2VOFS from EWRAM line table, `IO(0xba)` cleared after VBlank each frame) and shared `rounded_color` helper in `eb_video.h`.
+- Task 3: checked doc links/CLI examples against existing targets (`make collection-hardware-test`, `make -C port contracts/menu-check/reset-thumb-check/menu-probe-check`, `make collection-check`/`collection-patch-check` present in Makefile); no ROMs/hardware-test files/build rules/code/ledger/PROGRESS edits.
+- Tests/gates: `make` PASS. `make -C port contracts` PASS. `git diff --check` PASS.
+- Gaps/limits: docs reflect recorded local mGBA/host milestones only; no physical hardware boot/timing/audio/power-cycle/save claim. No gameplay-save, command-execution, full-fight, or general script-engine claim added.
 
 ### Previous iceman assignment — input and preview docs
 
