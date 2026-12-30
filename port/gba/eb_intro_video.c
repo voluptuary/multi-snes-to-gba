@@ -80,10 +80,16 @@ static void beginnings_room(eb_intro_t *intro)
         if (t == 537) {
             eb_blackout();
             copy16(0x06000000, intro_room_tiles, sizeof(intro_room_tiles)/2);
-            fill16(0x0600c000, 0, 3*1024);
+            fill16(0x0600c000, 0, 5*1024);
             copy16(0x0600c800, intro_room_map, 512);
+            /* Separate BG2 for the lamp. A 512px map prevents a
+             * duplicate wrapping in from the opposite side. */
+            volatile uint16_t *obj = (volatile uint16_t *)0x0600d800;
+            for (uint16_t i = 0; i < 8; ++i)
+                obj[(i/2)*32+i%2] = intro_lamp[i];
             IO(8) = 0x1880;
-            IO(10) = 0x5981;
+            IO(10) = 0x5982;
+            IO(12) = 0x5b80;
             IO(0x10) = 0;
             IO(0x12) = 1; /* actor top at source y=87, not Onett's 88 */
         }
@@ -91,6 +97,9 @@ static void beginnings_room(eb_intro_t *intro)
     }
 
     eb_walk_position_t pos = {(uint32_t)intro->x << 16, (uint32_t)intro->y << 16};
+    eb_lamp_t lamp;
+    eb_lamp_start(&lamp);
+    uint16_t encounter = 0;
     uint16_t facing = intro->direction, ticks = 6;
     uint16_t pose = 2*facing, queued = pose, fade = 0;
     while (wait_frame()) {
@@ -99,7 +108,7 @@ static void beginnings_room(eb_intro_t *intro)
                 for (uint16_t i = 0; i < sizeof(intro_room_colors)/2; ++i)
                     pal[i] = rounded_color(intro_room_colors[i], 1+fade/2);
             IO(0x50) = IO(0x54) = 0;
-            IO(0) = 0x300;
+            IO(0) = 0x700;
             ++fade;
         }
         /* Room origin (7936,3328); crop (8,32), leader (128,112).
@@ -107,13 +116,35 @@ static void beginnings_room(eb_intro_t *intro)
          * reaches the display one tick later than its movement. */
         IO(0x14) = (pos.x >> 16)-(7936+120);
         IO(0x16) = (pos.y >> 16)-(3328+79);
+        IO(0x18) = (pos.x >> 16)-(lamp.pos.x >> 16)-112;
+        IO(0x1a) = (pos.y >> 16)-(lamp.pos.y >> 16)-55;
+        IO(8) = 0x1880 | ((pos.y >> 16) < (lamp.pos.y >> 16));
         volatile uint16_t *actor = (volatile uint16_t *)0x0600c000;
         for (uint16_t i = 0; i < 8; ++i)
             actor[(7+i/2)*32+14+i%2] = intro_actors[pose*8+i];
         if (fade <= 8) continue; /* first controllable tick +717 */
+        if (intro->phase == EB_INTRO_LAMP) {
+            /* $CF:0E48 takes the cold $F6:A880 branch, not the room
+             * warp. The foreground now owns movement until contact. */
+            if (encounter == 44) pose = 4; /* turn east */
+            if (encounter >= 39 && !eb_lamp_step(&lamp, &pos, intro_vectors, intro_slopes)
+                    && encounter >= 221) {
+                intro->phase = EB_INTRO_BATTLE_PENDING;
+                return; /* development boundary: encounter transition */
+            }
+            ++encounter;
+            continue;
+        }
         pose = queued;
         uint16_t dir = eb_walk_direction(~IO(0x130));
-        uint16_t moved = eb_walk_step(&pos, intro_collision, dir);
+        uint16_t moved = eb_walk_to_door(&pos, intro_collision, dir, intro_door);
+        if (moved == 2) {
+            intro->phase = EB_INTRO_LAMP;
+            intro->resume = 0xf6a880;
+            encounter = 1;
+            pose = facing*2;
+            continue;
+        }
         if (dir < 8 && facing != dir)
             facing = dir;
         else

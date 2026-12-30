@@ -24,7 +24,7 @@ typedef struct {
 
 enum {
     EB_INTRO_READY, EB_INTRO_SCENE_LOAD, EB_INTRO_SCROLL, EB_INTRO_TEXT,
-    EB_INTRO_WORLD_LOAD, EB_INTRO_FADE
+    EB_INTRO_WORLD_LOAD, EB_INTRO_FADE, EB_INTRO_LAMP, EB_INTRO_BATTLE_PENDING
 };
 
 void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script);
@@ -52,6 +52,17 @@ uint16_t eb_walk_step(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir
 /* Returns 2 on a matching type-2 door, without committing the step. */
 uint16_t eb_walk_to_door(eb_walk_position_t *pos, const uint8_t *ring, uint16_t dir,
                          const uint16_t *door);
+/* EBBR first encounter only. 16.16 world coordinates and 8.8 velocity.
+ * The two patch-derived vector tables overlap by sixteen words. */
+typedef struct {
+    eb_walk_position_t pos;
+    uint16_t tick, center_x, center_y;
+    int16_t rise;
+} eb_lamp_t;
+void eb_lamp_start(eb_lamp_t *lamp);
+/* Returns zero once the pursuit reaches the 16-pixel contact box. */
+uint16_t eb_lamp_step(eb_lamp_t *lamp, const eb_walk_position_t *leader,
+                      const uint16_t vectors[112], const uint16_t slopes[16]);
 /* $C2:165E event flag write. IDs are one-based over flags[59] (1..472):
  * value 0 clears the bit and any nonzero 16-bit value sets it ($0100 sets).
  * Returns 1 after writing, even when the byte becomes zero; returns 0 for a

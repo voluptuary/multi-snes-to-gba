@@ -14,6 +14,34 @@ BEDROOM = Route("ebbr", "first-room",
                  (18, "up"), (13, "up+right"), (18, "down+right"), (16, "down"),
                  (23, "down+left"), (15, "up+left"), (8, "")),
                 tuple(range(254)))
+# Continue from BEDROOM's last idle tick. Door contact is tick 30; the
+# battle transition starts at 251. Never splice in a saved encounter.
+LAMP = Route("ebbr", "lamp", ((16, "left"), (24, "up"), (211, "")), tuple(range(251)))
+
+
+def lamp_event(image, data):
+    """Resolve the first type-2 door and motion constants in the EBBR patch."""
+    x, y = 996, 426
+    sector = 0x100000+4*((y & ~31)+x//32)
+    base = unpack_from("<I", image, sector)[0] & 0x3fffff
+    count = unpack_from("<H", image, base)[0]
+    records = [unpack_from("<BBBH", image, base+2+5*i) for i in range(count)]
+    if ((y % 32, x % 32, 2, 0xe48) not in records
+            or unpack_from("<IH", image, 0xf0e48) != (0xf6a880, 0x8313)
+            or image[0x36a880:0x36a892] != bytes.fromhex(
+                "06 11 03 ac a8 f6 00 04 3c 03 1f 03 1f f1 01 00 e9 03")):
+        raise ValueError("unexpected EBBR bedroom door script")
+    data["door"] = [x, y]
+    # $F8:6F76: vertical velocity, twelve four-step shake cycles, then
+    # a 120-step orbit ($F8:6EC5) and pursuit at six pixels per update.
+    if (image[0x386f76:0x386fa2] != bytes.fromhex(
+            "40 80 ff 01 0c 06 01 2b 02 00 2c fe ff 06 01 2b fe ff 2c fe ff "
+            "06 01 2b fe ff 2c 02 00 06 01 2b 02 00 2c 02 00 2f 0b 00 02 40 00 00")
+            or image[0x386fae:0x386fc7] != bytes.fromhex(
+                "01 78 42 c5 6e f8 14 02 02 55 f5 14 03 02 32 00 06 01 02 42 85 a6 c0 00 06")):
+        raise ValueError("unexpected lamp motion script")
+    data["slopes"] = unpack_from("<16H", image, 0x41fdf)
+    data["vectors"] = unpack_from("<112H", image, 0x4205d)
 
 
 def caption(image):
@@ -62,6 +90,8 @@ def first_room(emu, image, path, data):
     data["caption"] = caption(image)
     data["collision"] = bytes(emu.wram[0xe000:0xf000])
     BEDROOM.capture(emu, path.parent)
+    lamp_event(image, data)
+    LAMP.capture(emu, path.parent)
     emu.load_state(entry)
     emu.run(84)  # full brightness, idle
     idle = emu.save_state()
@@ -81,18 +111,18 @@ def first_room(emu, image, path, data):
 
     def room(x, y):
         # World (7936,3328) starts at the second 32x32 screen block.
-        # The stationary object at (100,69) uses OBJ palette 2. The
-        # controllable actor is always a separate transparent layer.
-        if 100 <= x < 116 and 69 <= y < 101:
-            pixel = sprite(vram, 0x8080, x-100, y-69)
-            if pixel:
-                return ink(palette[160+pixel])
         word = unpack_from("<H", vram, 0x7800+(y//8)*64+(x//8)*2)[0]
         pixel = planar(vram, (word & 1023)*32, x ^ (7 if word & 0x4000 else 0),
                        y ^ (7 if word & 0x8000 else 0))
         return ink(palette[16*((word >> 10) & 7)+pixel] if pixel else 0)
 
     data["room_map"] = [tile(room, x, y) for y in range(0, 128, 8) for x in range(0, 256, 8)]
+
+    def lamp(x, y):
+        pixel = sprite(vram, 0x8080, x, y)
+        return ink(palette[160+pixel]) if pixel else 0
+
+    data["lamp"] = [tile(lamp, x, y) for y in range(0, 32, 8) for x in (0, 8)]
     actors = []
     for direction, keys in enumerate(("up", "up+right", "right", "down+right",
                                       "down", "down+left", "left", "up+left")):

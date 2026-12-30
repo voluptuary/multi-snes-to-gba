@@ -79,7 +79,11 @@ one game's reference set. Edit only `tools/port/menu_probe.py`,
    title or timing file, one game's missing scene entries, an altered byte,
    a missing file, malformed paths and malformed output types. No real cache
    changes in unit tests. Do not hardcode image counts or weaken replay.
-3. Run `python3 -m unittest -v tools.port.test_fidelity`, `make collection-check`
+3. In `tools/port/test_fidelity.py`, fix the existing synthetic "diagonal"
+   input (`right+left` is contradictory) to `up+right` with expected GBA
+   mask 80. Preserve separate opposing-direction coverage where present.
+   Assert the chronological mock calls for `advance`, not only their totals.
+4. Run `python3 -m unittest -v tools.port.test_fidelity`, `make collection-check`
    and shared gates. Report capture/reuse and both title results separately.
 
 **Result:** —
@@ -102,6 +106,12 @@ and this slot. Read latest `PROGRESS.md`, `tools/port/collection_source.py`,
    limits for both titles using the latest verified milestones. Keep earlier
    evidence historical. Distinguish field movement from scripts, exits and
    gameplay saves. Do not credit pending work or assume mirrored rooms.
+   Check `$F3:FFA6` vs `$C5:E70B` in `port/eb_intro.c` and
+   `tools/port/check_file_menu.py`. Correct the now-stale "EBGSB only"
+   dequeue description, including the new EBBR post-roll guards and the
+   +220 vs +200 review clocks; distinguish verified projection from script
+   interpretation. Include the EBBR room preview file and any subsequently
+   verified door work in the appropriate manual steps.
 3. Check links and CLI examples. Run `python3 -m unittest tools.port.test_collection_source
    tools.port.test_fidelity` plus shared gates. No ledger or code edits.
 

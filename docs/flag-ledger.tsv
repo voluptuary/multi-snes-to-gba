@@ -132,3 +132,15 @@ $C0:3017	ebbr_walk_y	16	16	$7E	$C0	lifted
 $C0:5B7B	ebbr_walk_collision	16	16	$7E	$C0	lifted
 $C0:404F	ebbr_walk_direction	16	16	$7E	$C0	lifted
 $C0:449B	ebbr_walk_step	16	16	$7E	$C0	lifted
+# EBBR $CF:0E48 -> $F6:A880 first encounter only. Movement helpers
+# execute through the $80 mirror; retain the actual PBR at each watch.
+$C0:7526	ebbr_lamp_contact	16	16	$7E	$C0	verified
+$C0:6ACA	ebbr_lamp_door	16	16	$7E	$C0	verified
+$80:98A0	ebbr_lamp_offset_x	16	16	$7E	$80	lifted
+$80:98AE	ebbr_lamp_offset_y	16	16	$7E	$80	lifted
+$80:9FC8	ebbr_lamp_integrate	16	16	$7E	$80	lifted
+$F8:6EC5	ebbr_lamp_orbit	16	16	$7E	$F8	lifted
+$C4:1FFF	ebbr_lamp_components	16	16	$7E	$C4	lifted
+$C4:1EFF	ebbr_lamp_heading_sw	16	16	$7E	$C4	lifted
+$C4:6ADB	ebbr_lamp_target	16	16	$7E	$C4	verified
+$C4:7044	ebbr_lamp_velocity	16	16	$7E	$C4	lifted

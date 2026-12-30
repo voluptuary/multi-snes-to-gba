@@ -1,6 +1,8 @@
 """Trace the two patches' file menu decisions with synthetic in-memory SRAM."""
-from ctypes import (CDLL, POINTER, Structure, byref, c_uint8, c_uint16, c_uint32,
+from collections import Counter
+from ctypes import (CDLL, POINTER, Structure, byref, c_int16, c_uint8, c_uint16, c_uint32,
                     memset, sizeof)
+from struct import unpack_from
 
 from tools.emu.frontend import Emulator
 from tools.port.menu_probe import growth_data
@@ -510,7 +512,68 @@ def beginnings_handoff(emu, lib, intro):
     emu.unwatch()
 
 
-def check_first_walk(emu, lib, game, intro):
+def check_lamp(emu, lib, state, image):
+    """Default EBBR path: verify the event handoff and each 16.16 lamp position."""
+    from tools.port.beginnings_art import BEDROOM, LAMP, lamp_event
+
+    class Lamp(Structure):
+        _fields_ = [("position", c_uint32*2), ("tick", c_uint16),
+                    ("center_x", c_uint16), ("center_y", c_uint16), ("rise", c_int16)]
+
+    emu.unwatch()
+    emu.load_state(state)
+    for _, keys, _ in BEDROOM.steps():
+        emu.step(keys)
+    tables = {}
+    lamp_event(image, tables)
+    vectors = (c_uint16*112)(*tables["vectors"])
+    slopes = (c_uint16*16)(*tables["slopes"])
+    door = (c_uint16*2)(*tables["door"])
+    ring = (c_uint8*4096).from_buffer_copy(emu.wram[0xe000:0xf000])
+    hero = (c_uint32*2).from_buffer_copy(emu.wram[0x9875:0x987d])
+    lamp = Lamp()
+    lib.eb_lamp_start.restype = None
+    lib.eb_lamp_start(byref(lamp))
+    required = {0xc07526: 1, 0xc06aca: 1, 0xc186b1: 1, 0x8098a0: 48, 0x8098ae: 48,
+                0xf86ec5: 120, 0xc41fff: 130, 0xc46adb: 10, 0xc47044: 10}
+    for pc in (*required, 0xc41eff, 0x809fc8):
+        emu.watch(pc)
+    calls = Counter()
+    for tick, buttons, pad in LAMP.steps():
+        if tick <= 30:
+            moved = lib.eb_walk_to_door(hero, ring, lib.eb_walk_direction(pad), door)
+            if (moved == 2) != (tick == 30):
+                raise ValueError(f"EBBR lamp door timing at {tick}")
+        while (hit := emu.step(buttons)):
+            r = emu.regs()
+            if r["db"] != 126 or r["e"] or r["m8"] or r["x8"] or r["pbpc"] != hit.pc:
+                raise ValueError(f"unexpected EBBR encounter contract {r}")
+            calls[hit.pc] += 1
+            if hit.pc == 0xc07526 and (tick, r["a"], r["x"]) != (30, 996, 426):
+                raise ValueError("wrong lamp door coordinates")
+            if hit.pc == 0xc06aca and (tick, r["a"]) != (30, 0xe48):
+                raise ValueError("wrong lamp door record")
+            if hit.pc == 0xc186b1 and (tick != 31 or emu.read(r["d"]+14, 4) != b"\x80\xa8\xf6\0"):
+                raise ValueError("wrong lamp event script")
+        # As with the cold dequeue, this +220 review trace enters the
+        # movement one tick before the separate +200 visual route.
+        if tick >= 68:
+            moving = lib.eb_lamp_step(byref(lamp), hero, vectors, slopes)
+            if moving != (tick < 245):
+                raise ValueError(f"wrong lamp contact timing at {tick}")
+        def word(offset):
+            return unpack_from("<H", emu.wram, offset)[0]
+        expected = (word(0xb8e) << 16 | word(0xc42), word(0xbca) << 16 | word(0xc7e))
+        if tuple(lamp.position) != expected or bytes(hero) != emu.read(0x7e9875, 8):
+            raise ValueError(f"EBBR lamp/leader at {tick}: {tuple(lamp.position)} vs {expected}")
+    if (any(calls[pc] != n for pc, n in required.items()) or not calls[0x809fc8]
+            or not calls[0xc41eff] or lamp.tick != 177):
+        raise ValueError(f"unexpected lamp movement calls: {calls}")
+    emu.unwatch()
+    print("ebbr: lamp door, 48 shake pairs, 120 orbit calls and ten pursuit steps matched")
+
+
+def check_first_walk(emu, lib, game, intro, image):
     """Branch from each game's initial room, before the first walking input."""
     emu.unwatch()
     if game == "ebbr":
@@ -567,6 +630,8 @@ def check_first_walk(emu, lib, game, intro):
             raise ValueError(f"walk timeout: {keys}")
     print(f"{game}: {count} dry-floor candidate coordinates matched across eight directions")
     check_walk_collision(emu, lib, state, game)
+    if game == "ebbr":
+        check_lamp(emu, lib, state, image)
 
 
 def check_walk_collision(emu, lib, state, game):
@@ -724,7 +789,7 @@ def check_names(game, image, presses, speed=2):
                         raise ValueError(f"{game}: member {i} initial state")
                 intro = trace_intro(emu, game, lib, speed, image)
                 if not presses:
-                    check_first_walk(emu, lib, game, intro)
+                    check_first_walk(emu, lib, game, intro, image)
                 print(f"{game}: speed {speed}, {presses} A/field, {len(levels)} levels, RNG, party and "
                       f"intro ${intro.foreground:06X} verified")
                 return

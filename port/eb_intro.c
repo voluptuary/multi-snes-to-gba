@@ -159,12 +159,98 @@ uint16_t eb_walk_to_door(eb_walk_position_t *pos, const uint8_t *ring, uint16_t 
     object[0] = object[1] = 0xffff;
     uint16_t flags = map_collision(ring, x >> 16, y >> 16, &final, object);
     /* $C0:7526 type 2 overrides even a clear first horizontal probe.
-     * Only the verified bedroom/landing pair is active in this build. */
+     * Each title supplies its own verified contact and dispatches it. */
     if (door && object[0] == door[0] && object[1] == door[1]) return 2;
     if (flags & 0xc0)
         return 0;
     pos->x = final == dir ? x : eb_walk_x(pos->x, final);
     pos->y = final == dir ? y : eb_walk_y(pos->y, final);
+    return 1;
+}
+
+void eb_lamp_start(eb_lamp_t *lamp)
+{
+    /* $F8:6F76, new-game lamp on the bedside table. */
+    lamp->pos.x = 0x1f6c8000u;
+    lamp->pos.y = 0x0d5d8000u;
+    lamp->tick = lamp->center_x = lamp->center_y = 0;
+    lamp->rise = -128;
+}
+
+// SRC: $C4:1FFF | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
+/* $C4:1FFF/$C4:213F. M16/X16 DBR=$7E. A's top six bits select
+ * an unsigned magnitude. The 8-bit products plus carry truncate before
+ * quadrant negation. The $100 equality shortcut returns X unchanged. */
+static int32_t component(uint16_t scale, uint16_t radius, uint16_t negative)
+{
+    int32_t v = ((uint32_t)scale*radius) >> 8;
+    return negative ? -v : v;
+}
+
+// SRC: $C4:1EFF | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
+/* $C4:1EFF, called by $C4:6ADB. On this approach the lamp is always
+ * northeast of the player and the deltas fit in a byte. The unsigned
+ * CMP/BCC tests of the truncated quotient are equivalent to comparing
+ * cross-products (no ARM7 divide). Return the top six bits of A. */
+static uint16_t lamp_heading(uint16_t dx, uint16_t dy, const uint16_t *slopes)
+{
+    uint16_t i = 0;
+    while (i < 16 && ((uint32_t)dy << 8) >= (uint32_t)dx*slopes[i])
+        ++i;
+    return 48-i;
+}
+
+// SRC: $80:98A0 | ENTRY M=16 X=16 | DBR=$7E PBR=$80
+// SRC: $80:98AE | ENTRY M=16 X=16 | DBR=$7E PBR=$80
+// SRC: $80:9FC8 | ENTRY M=16 X=16 | DBR=$7E PBR=$80
+// SRC: $F8:6EC5 | ENTRY M=16 X=16 | DBR=$7E PBR=$F8
+// SRC: $C4:7044 | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
+uint16_t eb_lamp_step(eb_lamp_t *lamp, const eb_walk_position_t *leader,
+                      const uint16_t vectors[112], const uint16_t slopes[16])
+{
+    eb_walk_position_t *p = &lamp->pos;
+    uint16_t t = lamp->tick;
+    if (t < 48) {
+        /* $80:98A0/98AE, script 2B/2C: CLC/ADC signed pixel offsets.
+         * $80:9FC8 propagates each fractional carry into the integer
+         * word. The last iteration zeros velocity before integration. */
+        if (!t) p->y &= 0xffff0000u; /* initial velocity setup */
+        p->x += ((t+1) & 2) ? -0x20000u : 0x20000u;
+        p->y += (t & 2) ? 0x20000u : -0x20000u;
+        if ((t & 3) == 3) lamp->rise += 11;
+        if (t < 47) {
+            p->y += (uint32_t)lamp->rise << 8;
+            ++lamp->tick;
+            return 1;
+        }
+        lamp->rise = 0;
+        lamp->center_x = p->x >> 16;
+        lamp->center_y = p->y >> 16;
+    }
+    if (t < 167) {
+        /* $F8:6EC5. The first radius-zero update shares the final
+         * shake tick. Sign-extend each high byte; replace only the
+         * integer coordinates, preserving fractions for the charge. */
+        uint16_t k = t-47;
+        uint16_t d = (uint16_t)(k*0xf555u) >> 10;
+        int32_t x = component(vectors[d], k*50, d >= 33);
+        int32_t y = component(vectors[48+d], k*50, d < 16 || d >= 49);
+        p->x = ((uint32_t)lamp->center_x << 16) + (((uint32_t)x << 8) & 0xffff0000u)
+               + (p->x & 0xffff);
+        p->y = ((uint32_t)lamp->center_y << 16) + (((uint32_t)y << 8) & 0xffff0000u)
+               + (p->y & 0xffff);
+    } else {
+        /* $C4:7044: negative X velocity's low byte is ORed with $FF.
+         * $C4:718A..71C9 stops when both deltas are strictly below 16.
+         * No N/V/C output escapes these projected movement updates. */
+        uint16_t dx = (p->x >> 16)-(leader->x >> 16);
+        uint16_t dy = (leader->y >> 16)-(p->y >> 16);
+        if (dx < 16 && dy < 16) return 0;
+        uint16_t d = lamp_heading(dx, dy, slopes);
+        p->x += ((uint32_t)component(vectors[d], 0x600, 1) << 8) | 255u;
+        p->y += (uint32_t)component(vectors[48+d], 0x600, 0) << 8;
+    }
+    ++lamp->tick;
     return 1;
 }
 

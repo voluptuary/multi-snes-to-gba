@@ -1296,3 +1296,28 @@ reversal and diagonals. Probe: 514 comparisons, EBBR 328/328 unique PNGs,
 EBGSB 183/183, both restart checks. Standalone: 343 comparisons including
 return through the selector, unchanged SRAM and the EBGSB upstairs route.
 Development link 433,840 bytes before padding. No hardware tests.
+
+### EBBR first door and Haunted Lamp approach
+
+Door tile (996,426) dispatches `$CF:0E48` → `$F6:A880`, **not** an
+immediate warp. Verified the cold branch and specialized the movement
+script at `$F8:6F76`. The lamp now has its own scrolling/priority layer.
+Native fixed-point motion uses paired 2B/2C shake offsets, vertical
+acceleration, the patch's vector tables for the widening `$F8:6EC5`
+orbit and `$C4:1EFF` slope thresholds for the charge toward the actual
+leader. No captured frames or per-frame positions in the cartridge.
+The southwest pursuit is scoped to this approach, not a general NPC AI.
+
+The host followed `$C0:7526/6ACA` and compared leader and lamp 16.16
+positions, including 48 shake pairs, 120 orbit calls and ten pursuit
+steps. The last shake and first orbit share a tick. Motion begins at
+route tick 68 in the +220 naming trace and 69 on the +200 visual route.
+Only the verified default approach is frame-locked; other approach phases
+and the complete event flag program have not been verified.
+
+`make`, fresh capture, `make collection-check` (28 tests, host, Thumb,
+mGBA) and diff checks passed. Both links matched all 251 new EBBR frames
+from door approach through contact. Probe: 765 comparisons, all EBBR
+579/579 and EBGSB 183/183 PNGs. Standalone: 594 comparisons; native
+binary 435,100 bytes. The development boundary is before the battle
+swirl; combat, audio and gameplay saving are not implemented.
