@@ -30,7 +30,28 @@ No hardware runs or ledger edits from these queue items.
 
 ## deepseek
 
-**Status:** DONE
+**Status:** PENDING
+
+**Goal** Exercise frameless M16/X16 scalar leaves on the host. Edit only
+`tools/port/test_native_leaf.py` and this slot. Read `native_leaf.py`,
+`recompile.py` and existing ctypes fixtures. Use synthetic bytes only.
+
+1. Use `probe_leaf`, `bind_probe` and `lower` with the frameless ABI to
+   compile REP #$31, STA abs, RTL and REP #$31, LDA abs, CMP #$8000,
+   RTS. With the existing strict cc flags and ctypes, check A/X/Y,
+   P & $C3 and the bound word over WORDS and all 16 incoming N/V/Z/C
+   combinations. The store preserves N/V/Z, clears C and writes A.
+   CMP preserves V, sets C on unsigned >=, N from the wrapped difference
+   and Z on equality. Use independent sentinel words around the output.
+2. Check a forward branch using an inherited flag before any load,
+   including the untaken path. Reject a direct-page access, an unmatched
+   PLD and a width change in a frameless leaf. No production changes or
+   gameplay claims. Run `python3 -m unittest -v tools.port.test_native_leaf`
+   and the shared checks. Record matrix sizes and scope here.
+
+**Result:** Pending.
+
+### Previous deepseek results
 
 **Goal:** Verify the generated signed branches using host-compiled synthetic
 leaves. Edit only `tools/port/test_native_leaf.py` and this slot. Read
@@ -154,7 +175,27 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 
 ## flint
 
-**Status:** DONE
+**Status:** PENDING
+
+**Goal** Strengthen the event reference tests. Edit only
+`tools/port/test_event_trace.py` and this slot. Read `event_trace.py`,
+`fidelity.py` and the current synthetic RAM/queue fixture.
+
+1. Independently seed all four interleaved records with distinct nonzero
+   high and low script halves and distinct 16-bit kinds. Flip each of
+   the 14 projected fields separately on the native side for both games.
+   Check the observer's first divergence field, tick, keys, expected and
+   actual against the fixture, including the two different flag offsets.
+   Prove changing the unselected title's flag alone cannot affect a match.
+2. Cover empty, truncated, overlong and wrong-title references, repeated
+   and out-of-order ticks and an attempt beyond the last field. Verify
+   invalid streams cannot advance the count. Use temporary synthetic
+   data only. Run `python3 -m unittest -v tools.port.test_event_trace`
+   and the shared checks. Record counts and limitations here.
+
+**Result:** Pending.
+
+### Previous flint results
 
 **Goal:** Add independent synthetic regression checks for the PCM oracle.
 Edit only new `tools/port/test_audio_reference.py`, new
@@ -314,7 +355,28 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 
 ## iceman
 
-**Status:** DONE
+**Status:** PENDING
+
+**Goal** Reconcile the automatic fidelity documentation with the current
+build. Edit only `docs/port-inventory.md`, `docs/collection-checklist.md`
+and this slot. Read the last compiler milestone in `PROGRESS.md`,
+`tools/port/{native_leaf,recompile,check_live,check_field,compile_field}.py`,
+the root Makefile and the flag ledger.
+
+1. Distinguish private-frame PLD flag behavior from frameless REP #$31
+   entry and return behavior. Document the probe ABI, generated input
+   coverage, live watch limits and what is actually linked. Keep the
+   synthetic reset, live caller and mGBA evidence distinct.
+2. Check both games' cold launch/dequeue descriptions, including older
+   EBGSB-only statements, against `port/eb_intro.c`. Mark historical
+   numbers as such and cite only verified counts. Document automatic
+   test discovery and how to reproduce a failure. No new evidence,
+   ledger or release claims. Run shared checks plus
+   `python3 -m unittest -v tools.port.test_live`.
+
+**Result:** Pending.
+
+### Previous iceman results
 
 **Goal:** Update only `docs/port-inventory.md`, `docs/collection-checklist.md`
 and this slot for the isolated native audio budget probe. Read
