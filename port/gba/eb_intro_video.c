@@ -58,6 +58,73 @@ static uint16_t rounded_color(uint16_t c, uint16_t level)
     return r | (g << 5) | (b << 10);
 }
 
+/* EBBR subtract-half color math. Scale both the scene and the fixed
+ * yellow (4,4,0) before subtraction. The reference's red subtraction
+ * drops the fixed operand's low bit. The lamp is exempt from the mask. */
+static void swirl_palette(uint16_t level)
+{
+    volatile uint16_t *pal = (volatile uint16_t *)0x05000000;
+    uint16_t green = rounded_color(4, level), red = green & ~1u;
+    for (uint16_t i = 0; i < sizeof(intro_room_colors)/2; ++i) {
+        uint16_t c = rounded_color(intro_room_colors[i], level);
+        uint16_t r = c & 31, g = (c >> 5) & 31;
+        uint16_t dark = ((r > red ? r-red : 0) >> 1)
+                      | (((g > green ? g-green : 0) >> 1) << 5)
+                      | ((c >> 1) & 0x3c00);
+        pal[i] = c;
+        pal[64+i] = pal[256+i] = dark;
+    }
+}
+
+/* Use OBJ windows instead of splitting scrolling text BG renders at
+ * narrow WIN0/1 boundaries. All 12 masks share one 1D OBJ tile pool.
+ * Expand up to 1024 changed eight-pixel rows during each update. */
+static void __attribute__((section(".iwram"), noinline, long_call))
+swirl_mask(uint16_t index)
+{
+    volatile uint16_t *tiles = (volatile uint16_t *)0x06010000;
+    for (uint16_t i = intro_swirl_starts[index]; i < intro_swirl_starts[index+1]; i += 2) {
+        uint16_t off = 2*intro_swirl[i], bits = intro_swirl[i+1];
+        tiles[off] = intro_swirl_bits[bits & 15];
+        tiles[off+1] = intro_swirl_bits[bits >> 4];
+    }
+}
+
+/* $C4:AA8E alternates two channels at $C0:B0B8 every other frame.
+ * The empty mask already coincides with the last two field frames.
+ * BG3 shares BG1's scrolling map, but uses the shadow charblock.
+ * A masked 16x32 OBJ mirrors the BG0 leader in the dark palette. */
+static void beginnings_swirl(eb_intro_t *intro, uint16_t pose)
+{
+    volatile uint16_t *obj = (volatile uint16_t *)0x07000000;
+    for (uint16_t i = 0; i < 12; ++i) {
+        obj[i*4] = 0x0800 | (i/4)*64;
+        obj[i*4+1] = 0xc000 | (i%4)*64;
+        obj[i*4+2] = i*64;
+    }
+    for (uint16_t i = 13; i < 128; ++i) obj[i*4] = 0x200;
+    obj[48] = 0xa000 | 55; /* tall, 8bpp */
+    obj[49] = 0x8000 | 112;
+    obj[50] = 768 | ((IO(8) & 1) << 10);
+    for (uint16_t i = 0; i < 8; ++i)
+        copy16(0x06016000+64*i, intro_room_tiles+32*intro_actors[pose*8+i], 32);
+    IO(14) = 0x5986;
+    IO(0x4a) = 0x1c07; /* inside: OBJ, BG3, BG2; outside: BG2, BG1, BG0 */
+    for (uint16_t frame = 0; frame < 83; ++frame) {
+        if (!(frame & 1) && frame < 44)
+            swirl_mask(1+frame/2);
+        if (!frame || frame >= 69) swirl_palette(frame < 69 ? 15 : 83-frame);
+        IO(0) = 0x9f40;
+        if (!wait_frame()) return;
+    }
+    eb_blackout();
+    intro->phase = EB_INTRO_BATTLE_PENDING;
+    /* Keep the original load interval, then return to the development
+     * preview instead of stranding the player on a black screen. */
+    for (uint16_t frame = 84; frame <= 151; ++frame)
+        if (!wait_frame()) return;
+}
+
 static void beginnings_room(eb_intro_t *intro)
 {
     volatile uint16_t *pal = (volatile uint16_t *)0x05000000;
@@ -93,6 +160,14 @@ static void beginnings_room(eb_intro_t *intro)
             IO(0x10) = 0;
             IO(0x12) = 1; /* actor top at source y=87, not Onett's 88 */
         }
+        /* Spread the shadow copy across the existing black interval. */
+        if (t >= 538 && t < 602) {
+            volatile uint16_t *shadow = (volatile uint16_t *)0x06004000;
+            uint16_t start = (t-538)*128;
+            for (uint16_t i = start; i < start+128 && i < sizeof(intro_room_tiles)/2; ++i)
+                shadow[i] = intro_room_tiles[i]+0x4040;
+        }
+        if (t == 602) fill16(0x06010000, 0, 12*1024);
         if (t == 707 && !eb_intro_loaded(intro)) return;
     }
 
@@ -114,8 +189,8 @@ static void beginnings_room(eb_intro_t *intro)
         /* Room origin (7936,3328); crop (8,32), leader (128,112).
          * The camera displays last tick's position. The new sprite
          * reaches the display one tick later than its movement. */
-        IO(0x14) = (pos.x >> 16)-(7936+120);
-        IO(0x16) = (pos.y >> 16)-(3328+79);
+        IO(0x1c) = IO(0x14) = (pos.x >> 16)-(7936+120);
+        IO(0x1e) = IO(0x16) = (pos.y >> 16)-(3328+79);
         IO(0x18) = (pos.x >> 16)-(lamp.pos.x >> 16)-112;
         IO(0x1a) = (pos.y >> 16)-(lamp.pos.y >> 16)-55;
         IO(8) = 0x1880 | ((pos.y >> 16) < (lamp.pos.y >> 16));
@@ -129,8 +204,8 @@ static void beginnings_room(eb_intro_t *intro)
             if (encounter == 44) pose = 4; /* turn east */
             if (encounter >= 39 && !eb_lamp_step(&lamp, &pos, intro_vectors, intro_slopes)
                     && encounter >= 221) {
-                intro->phase = EB_INTRO_BATTLE_PENDING;
-                return; /* development boundary: encounter transition */
+                beginnings_swirl(intro, pose);
+                return;
             }
             ++encounter;
             continue;
@@ -507,6 +582,6 @@ void eb_intro_video(eb_intro_t *intro, const uint8_t *name)
         onett(intro, name);
     IO(0) = 128;
     IO(0x50) = IO(0x52) = 0;
-    for (uint16_t i = 8; i <= 0x1a; i += 2)
+    for (uint16_t i = 8; i <= 0x1e; i += 2)
         IO(i) = 0;
 }

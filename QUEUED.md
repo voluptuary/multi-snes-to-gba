@@ -102,7 +102,16 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
    Invalid default size/CRC must fail in both modes, never silently fall
    back. No real cartridge input, generated outputs or production changes
    to the delta workflow.
-5. Run `python3 -m unittest -v tools.port.test_fidelity tools.port.test_collection_source`, `make collection-check`
+5. Add ROM-free synthetic tests in `tools/port/test_fidelity.py` for
+   `swirl_windows` / `swirl_objects` in `tools/port/beginnings_art.py`.
+   Build a minimal zero-filled mock image with 23 little-endian pointers
+   at offset `0x20a040` to synthetic mode-1 and mode-4 tables. Include
+   empty first and full last masks, clipped left/right, one-pixel spans,
+   overlapping ranges, repeated rows vs per-line updates, and a mask
+   clearing a previous bit. Independently reconstruct all 240×160 bits
+   from the emitted changes and compare to intended geometry. Reject
+   short/overlong row counts and invalid modes. No production edits here.
+6. Run `python3 -m unittest -v tools.port.test_fidelity tools.port.test_collection_source`, `make collection-check`
    and shared gates. Report capture/reuse and both title results separately.
 
 **Result:** —
@@ -130,7 +139,8 @@ and this slot. Read latest `PROGRESS.md`, `tools/port/collection_source.py`,
    dequeue description, including the new EBBR post-roll guards and the
    +220 vs +200 review clocks; distinguish verified projection from script
    interpretation. Include the EBBR room preview file and any subsequently
-   verified door work in the appropriate manual steps.
+   verified door work in the appropriate manual steps. Cover the verified
+   swirl and explain what happens after the blackout in the latest build.
 3. Read `tools/port/collection_delta.py`; document `make collection-patch-check`,
    its temporary output and `build/native/patch-check.fidelity.json`.
    The existing reader is separate from the new encoder, not an external

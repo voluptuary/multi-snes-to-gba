@@ -536,25 +536,51 @@ def check_lamp(emu, lib, state, image):
     lib.eb_lamp_start(byref(lamp))
     required = {0xc07526: 1, 0xc06aca: 1, 0xc186b1: 1, 0x8098a0: 48, 0x8098ae: 48,
                 0xf86ec5: 120, 0xc41fff: 130, 0xc46adb: 10, 0xc47044: 10}
-    for pc in (*required, 0xc41eff, 0x809fc8):
+    for pc in (*required, 0xc41eff, 0x809fc8, 0xc4aa8e, 0xc0b0b8):
         emu.watch(pc)
     calls = Counter()
-    for tick, buttons, pad in LAMP.steps():
+    # +220 review clock. The first two table fetches overlap the last
+    # field frames. Source dispatches after the fade are not combat lifts.
+    pointers = unpack_from("<23I", image, 0x20a040)
+    dispatches = [(31, 0xf6a880, False), (398, 0xf7f44f, False), (425, 0xef794b, True)]
+    tail = ((i, 0, 0) for i in range(251, 426))
+    for tick, buttons, pad in (*LAMP.steps(), *tail):
+        if tick == 251:
+            emu.unwatch()
+            for pc in (0xc4aa8e, 0xc0b0b8, 0xc186b1):
+                emu.watch(pc)
         if tick <= 30:
             moved = lib.eb_walk_to_door(hero, ring, lib.eb_walk_direction(pad), door)
             if (moved == 2) != (tick == 30):
                 raise ValueError(f"EBBR lamp door timing at {tick}")
         while (hit := emu.step(buttons)):
             r = emu.regs()
-            if r["db"] != 126 or r["e"] or r["m8"] or r["x8"] or r["pbpc"] != hit.pc:
+            if (r["db"] != 126 or r["e"] or r["m8"] or r["pbpc"] != hit.pc
+                    or (hit.pc != 0xc186b1 and r["x8"])):
                 raise ValueError(f"unexpected EBBR encounter contract {r}")
+            if hit.pc == 0xc186b1:
+                script = int.from_bytes(emu.read(r["d"]+14, 4), "little")
+                if not dispatches or dispatches.pop(0) != (tick, script, r["x8"]):
+                    raise ValueError(f"wrong encounter script ${script:06X} at {tick}")
+                if tick > 31:
+                    continue
+            if hit.pc in (0xc4aa8e, 0xc0b0b8):
+                i = calls[hit.pc]
+                if i >= len(pointers) or tick != 247+2*i:
+                    raise ValueError(f"wrong swirl mask timing {i} at {tick}")
+                if hit.pc == 0xc4aa8e:
+                    if r["x"] != 4*i or calls[0xc0b0b8] != i:
+                        raise ValueError("wrong swirl pointer index")
+                elif (calls[0xc4aa8e] != i+1 or r["a"] != 4-i%2
+                      or emu.read(r["d"]+14, 4) != pointers[i].to_bytes(4, "little")):
+                    raise ValueError("wrong swirl transfer channel or pointer")
             calls[hit.pc] += 1
             if hit.pc == 0xc07526 and (tick, r["a"], r["x"]) != (30, 996, 426):
                 raise ValueError("wrong lamp door coordinates")
             if hit.pc == 0xc06aca and (tick, r["a"]) != (30, 0xe48):
                 raise ValueError("wrong lamp door record")
-            if hit.pc == 0xc186b1 and (tick != 31 or emu.read(r["d"]+14, 4) != b"\x80\xa8\xf6\0"):
-                raise ValueError("wrong lamp event script")
+        if tick >= 251:
+            continue
         # As with the cold dequeue, this +220 review trace enters the
         # movement one tick before the separate +200 visual route.
         if tick >= 68:
@@ -569,8 +595,11 @@ def check_lamp(emu, lib, state, image):
     if (any(calls[pc] != n for pc, n in required.items()) or not calls[0x809fc8]
             or not calls[0xc41eff] or lamp.tick != 177):
         raise ValueError(f"unexpected lamp movement calls: {calls}")
+    if dispatches or calls[0xc0b0b8] != len(pointers) or calls[0xc4aa8e] != len(pointers):
+        raise ValueError("incomplete swirl or missing battle script dispatch")
     emu.unwatch()
     print("ebbr: lamp door, 48 shake pairs, 120 orbit calls and ten pursuit steps matched")
+    print("ebbr: 23 swirl pointer/channel pairs and both battle script entries verified")
 
 
 def check_first_walk(emu, lib, game, intro, image):

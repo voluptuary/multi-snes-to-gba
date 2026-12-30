@@ -17,6 +17,73 @@ BEDROOM = Route("ebbr", "first-room",
 # Continue from BEDROOM's last idle tick. Door contact is tick 30; the
 # battle transition starts at 251. Never splice in a saved encounter.
 LAMP = Route("ebbr", "lamp", ((16, "left"), (24, "up"), (211, "")), tuple(range(251)))
+SWIRL = Route("ebbr", "swirl", ((151, ""),), tuple(range(151)))
+
+
+def swirl_windows(image):
+    """Compile EBBR's $E0:A040 window list to pairs of GBA WINxH values."""
+    def span(left, right):
+        # SNES right edge inclusive, GBA exclusive; empty must not wrap.
+        left, right = max(0, left-8), min(240, right+1-8)
+        return (left << 8 | right) if left < right else 0
+
+    result = []
+    for pointer in unpack_from("<23I", image, 0x20a040):
+        pos = pointer & 0x3fffff
+        mode = image[pos]
+        if mode not in (1, 4):
+            raise ValueError("unexpected EBBR window transfer mode")
+        size = 2 if mode == 1 else 4
+        pos += 1
+        lines = []
+        while image[pos]:
+            control = image[pos]
+            pos += 1
+            count = control & 127 or 128
+            if len(lines)+count > 224:
+                raise ValueError("oversized EBBR window table")
+            for row in range(count):
+                if not row or control & 128:
+                    pair = (span(*image[pos:pos+2]),
+                            span(*image[pos+2:pos+4]) if size == 4 else 0)
+                    pos += size
+                lines.append(pair)
+        if len(lines) != 224:
+            raise ValueError("short EBBR window table")
+        result.extend(value for pair in lines[32:192] for value in pair)
+    if any(result[:320]) or result[-320:] != [240, 0]*160:
+        raise ValueError("unexpected EBBR swirl endpoints")
+    return result
+
+
+def swirl_objects(image, data):
+    """Union the two spans into twelve 64x64 4bpp object windows.
+
+    Emit only changed eight-pixel rows, never room or actor colors.
+    The last column and bottom row extend beyond the GBA viewport.
+    """
+    windows = swirl_windows(image)
+    changes, starts = [], [0]
+    previous = [0]*(12*64*8)
+    for base in range(0, len(windows), 320):
+        for y in range(160):
+            a, b = windows[base+2*y:base+2*y+2]
+            for x in range(0, 240, 8):
+                mask = sum(1 << i for i in range(8)
+                           if a >> 8 <= x+i < a & 255 or b >> 8 <= x+i < b & 255)
+                obj = y//64*4+x//64
+                tile = (y//8 % 8)*8+x//8 % 8
+                dest = obj*512+tile*8+y % 8
+                if mask != previous[dest]:
+                    changes.extend((dest, mask))
+                    previous[dest] = mask
+        if len(changes)-starts[-1] > 2048 or len(changes) > 65535:
+            raise ValueError("EBBR object window update exceeds VBlank budget")
+        starts.append(len(changes))
+    data["swirl"] = changes
+    data["swirl_starts"] = starts
+    data["swirl_bits"] = [sum(((mask >> i) & 1) << (4*i) for i in range(4))
+                          for mask in range(16)]
 
 
 def lamp_event(image, data):
@@ -92,6 +159,8 @@ def first_room(emu, image, path, data):
     BEDROOM.capture(emu, path.parent)
     lamp_event(image, data)
     LAMP.capture(emu, path.parent)
+    swirl_objects(image, data)
+    SWIRL.capture(emu, path.parent)
     emu.load_state(entry)
     emu.run(84)  # full brightness, idle
     idle = emu.save_state()
@@ -141,7 +210,9 @@ def first_room(emu, image, path, data):
                 return ink(palette[208+pixel]) if pixel else 0
 
             actors.extend(tile(actor, x, y) for y in range(0, 32, 8) for x in (0, 8))
-    if len(colors) > 256 or len(tiles) > 768:
+    # Charblocks 0/1 hold the original and shadow variants. In the
+    # latter each byte is biased by 64 for subtractive color math.
+    if len(colors) > 64 or len(tiles) > 256:
         raise ValueError("EBBR room exceeds BG palette or tile budget")
     data["actors"] = actors
     data["room_colors"] = colors

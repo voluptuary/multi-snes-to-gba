@@ -1337,3 +1337,26 @@ launcher 4, EBBR 580, EBGSB 10. Temporary patch and applied file removed.
 tests) and `git diff --check` passed. This is not an independent third-party
 patcher test or a release. The current SNES reader caps output at 8 MiB;
 revisit this before larger cartridge builds. No release artifact generated.
+
+### EBBR Haunted Lamp encounter swirl
+
+The +220 host route now checks all 23 `$C4:AA8E` pointer reads from
+`$E0:A040` at ticks 247..291 (stride 2), alternating channels 4/3 at
+`$C0:B0B8`. `$C1:86B1` enters `$F7:F44F` at 398 with X16 and `$EF:794B`
+at 425 with X8. These are source observations, not combat lifts.
+
+The converter clips both inclusive spans to the (8,32) viewport and
+emits 6,387 changed eight-pixel mask rows (peak 792 per update). A first
+WIN0/1 HBlank attempt shifted nine terrain pixels in short spans on
+mGBA at tick 2. Replaced it with twelve 64×64 OBJ windows, an IWRAM
+row expander and separate shaded copies of the scrolling tiles and
+leader. The lamp stays unshaded. Scale both operands before subtracting
+and halving; the fixed red operand drops its low bit. No captured scene
+pixels or SNES transfer interpreter on the cartridge.
+
+Fresh capture: 918 resources. `make collection-check` passed (32 tests,
+host, Thumb, mGBA), 151 consecutive transition frames exact on both
+links. Standalone 745 comparisons, probe 916, all EBBR 730/730 and
+EBGSB 183/183 PNGs. Native binary 461,404 bytes. The game returns to the
+development preview after the black load interval. No battle UI/logic,
+audio, gameplay saving or hardware performance claim.

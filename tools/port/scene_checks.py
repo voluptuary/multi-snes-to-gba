@@ -1,7 +1,7 @@
 """Button-only checkpoints shared by the two native collection links."""
 from PIL import Image
 
-from tools.port.beginnings_art import AFTER_ROLL, BEDROOM, LAMP
+from tools.port.beginnings_art import AFTER_ROLL, BEDROOM, LAMP, SWIRL
 from tools.port.fidelity import picture
 
 
@@ -77,5 +77,10 @@ class Playback:
             preview.paste(screen, (240*i, 0))
         preview.save(self.checks.folder / "beginnings-lamp-preview.png")
         print(f"Beginnings: {len(LAMP.samples)} door and Haunted Lamp frames matched")
+        shots = self.checks.replay(self.gba, SWIRL, self.advance, (10, 22, 32))
+        for i, screen in enumerate(shots):
+            preview.paste(screen, (240*i, 0))
+        preview.save(self.checks.folder / "beginnings-swirl-preview.png")
+        print(f"Beginnings: {len(SWIRL.samples)} encounter transition frames matched")
         self.advance(2, 3)  # development exit to party preview
         self.advance(0, 12)

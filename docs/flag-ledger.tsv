@@ -144,3 +144,9 @@ $C4:1FFF	ebbr_lamp_components	16	16	$7E	$C4	lifted
 $C4:1EFF	ebbr_lamp_heading_sw	16	16	$7E	$C4	lifted
 $C4:6ADB	ebbr_lamp_target	16	16	$7E	$C4	verified
 $C4:7044	ebbr_lamp_velocity	16	16	$7E	$C4	lifted
+# EBBR Haunted Lamp only: table fetch site, transfer setup, foreground
+# $F7:F44F and nested $EF:794B (X8). No combat execution claim.
+$C4:AA8E	ebbr_swirl_lookup	16	16	$7E	$C4	verified
+$C0:B0B8	ebbr_swirl_transfer	16	16	$7E	$C0	verified
+$C1:86B1	ebbr_lamp_battle_script	16	16	$7E	$C1	verified
+$C1:86B1	ebbr_lamp_confront_script	16	8	$7E	$C1	verified
