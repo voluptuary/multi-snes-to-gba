@@ -1,5 +1,6 @@
 """Execute the freestanding Thumb reset HAL on the host, never on real saves."""
-from ctypes import CDLL, POINTER, byref, sizeof
+from ctypes import (CDLL, POINTER, Structure, byref, c_int16, c_uint16,
+                    c_uint32, sizeof)
 from functools import reduce
 from operator import xor
 from struct import iter_unpack, pack
@@ -9,6 +10,7 @@ from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_HOOK_MEM_WRITE
 from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
                                UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_PC)
 
+from tools.port.beginnings_art import lamp_event
 from tools.port.check_reset_state import State, SpriteLists
 from tools.port.check_file_menu import GameSeed, Party, Intro, Queue
 from tools.port.menu_probe import growth_data
@@ -16,6 +18,248 @@ from tools.port.reset_contracts import ROOT, verified_images
 
 ROM, RAM, SAVE = 0x08000000, 0x02000000, 0x0e000000
 STOP = ROM + 0xfff0
+GUARD_BEFORE = bytes((0x91 + i * 7) & 0xff for i in range(16))
+GUARD_AFTER = bytes((0x37 + i * 11) & 0xff for i in range(16))
+
+
+class Lamp(Structure):
+    _fields_ = [("position", c_uint32 * 2), ("tick", c_uint16),
+                ("center_x", c_uint16), ("center_y", c_uint16),
+                ("rise", c_int16)]
+
+
+class Hero(Structure):
+    _fields_ = [("x", c_uint32), ("y", c_uint32)]
+
+
+def patterned_intro(flag_offset, flag_size):
+    data = bytearray(b"\x5a" * sizeof(Intro))
+    for i in range(flag_size):
+        data[flag_offset + i] = (0x81 + 37 * i) & 0xff
+    return data
+
+
+def check_flag_thumb(cpu, call, writes):
+    """Compiled-Thumb $C2:165E event flag writes and native guards."""
+    flag_offset = Intro.flags.offset
+    flag_size = Intro.flags.size
+    count = flag_size * 8
+    region = RAM + 0x1400
+    intro_addr = region + len(GUARD_BEFORE)
+    whole = len(GUARD_BEFORE) + sizeof(Intro) + len(GUARD_AFTER)
+
+    def write_intro(data):
+        cpu.mem_write(region, GUARD_BEFORE + bytes(data) + GUARD_AFTER)
+
+    def check_write(flag_id, value, expected):
+        result = call("eb_intro_set_flag", intro_addr, flag_id, value)
+        wanted = GUARD_BEFORE + bytes(expected) + GUARD_AFTER
+        actual = bytes(cpu.mem_read(region, whole))
+        if result != 1 or actual != wanted:
+            raise ValueError(
+                f"Thumb eb_intro_set_flag mismatch for id {flag_id}, value {value:#x}")
+
+    writes.clear()
+    for flag_id in range(1, count + 1):
+        index = flag_id - 1
+        byte = index >> 3
+        mask = 1 << (index & 7)
+        state = patterned_intro(flag_offset, flag_size)
+        state[flag_offset + byte] &= (~mask) & 0xff
+        write_intro(state)
+        expected = bytearray(state)
+        expected[flag_offset + byte] |= mask
+        check_write(flag_id, 0x0100, expected)
+        check_write(flag_id, 1, expected)
+        expected[flag_offset + byte] &= (~mask) & 0xff
+        check_write(flag_id, 0, expected)
+        check_write(flag_id, 0, expected)
+
+    # A clear that removes the last set bit must still report success and
+    # leave the byte exactly zero.
+    zero_id = 17
+    zero_index = zero_id - 1
+    zero_byte = zero_index >> 3
+    zero_mask = 1 << (zero_index & 7)
+    state = patterned_intro(flag_offset, flag_size)
+    state[flag_offset + zero_byte] = zero_mask
+    expected = bytearray(state)
+    expected[flag_offset + zero_byte] = 0
+    write_intro(state)
+    check_write(zero_id, 0, expected)
+    if cpu.mem_read(intro_addr + flag_offset + zero_byte, 1) != b"\0":
+        raise ValueError("eb_intro_set_flag did not clear the flag byte to zero")
+
+    # Null pointer, ID 0, first out-of-range ID and $FFFF must not mutate the
+    # structure or either guard.
+    saved = patterned_intro(flag_offset, flag_size)
+    write_intro(saved)
+    wanted = GUARD_BEFORE + bytes(saved) + GUARD_AFTER
+    invalid = ((0, 1), (0, 0), (intro_addr, 0),
+               (intro_addr, count + 1), (intro_addr, 0xffff))
+    rejected = 0
+    for target, flag_id in invalid:
+        for value in (0, 0x0100):
+            result = call("eb_intro_set_flag", target, flag_id, value)
+            if result != 0 or bytes(cpu.mem_read(region, whole)) != wanted:
+                raise ValueError(
+                    f"Thumb eb_intro_set_flag accepted target {target:#x}, "
+                    f"id {flag_id:#x}, value {value:#x}")
+            rejected += 1
+    if writes:
+        raise ValueError("eb_intro_set_flag wrote to SRAM")
+    print(f"Thumb: eb_intro_set_flag {count} IDs x4 writes, zero-byte clear "
+          f"and {rejected} guards passed")
+
+
+def check_ebbr_loaded_barrier(cpu, call, intro):
+    """Compiled-Thumb EBBR post-roll loaded barrier and cold queue handoff."""
+    region = RAM + 0x1600
+    intro_addr = region + len(GUARD_BEFORE)
+    whole = len(GUARD_BEFORE) + sizeof(Intro) + len(GUARD_AFTER)
+    if (intro.phase, intro.foreground, intro.scroll_y, intro.scroll,
+            intro.queue.read, intro.queue.write, intro.queue.kinds[0],
+            intro.queue.scripts[0]) != (3, 0xf3febe, 32, 0, 0, 1, 8, 0xf3ffa6):
+        raise ValueError("unexpected EBBR first-scroll state before loaded barrier")
+
+    def reject(label, y, scroll, foreground, script):
+        state = Intro.from_buffer_copy(bytes(intro))
+        state.scroll_y = y
+        state.scroll = scroll
+        state.foreground = foreground
+        state.queue.scripts[0] = script
+        snapshot = GUARD_BEFORE + bytes(state) + GUARD_AFTER
+        cpu.mem_write(region, snapshot)
+        if (call("eb_intro_loaded", intro_addr) != 0
+                or bytes(cpu.mem_read(region, whole)) != snapshot):
+            raise ValueError(f"EBBR loaded barrier accepted or mutated for {label}")
+
+    reject("y=32", 32, 0, 0xf3febe, 0xf3ffa6)
+    reject("y=959", 959, 0, 0xf3febe, 0xf3ffa6)
+    reject("y=960 nonzero scroll", 960, 1, 0xf3febe, 0xf3ffa6)
+    reject("wrong foreground", 960, 0, 0xf3febd, 0xf3ffa6)
+    reject("wrong script bank", 960, 0, 0xf3febe, 0x00c6ffa6)
+
+    state = Intro.from_buffer_copy(bytes(intro))
+    state.scroll_y = 960
+    state.scroll = 0
+    state.foreground = 0xf3febe
+    state.queue.kinds[0] = 8
+    state.queue.scripts[0] = 0x00f3ffa6
+    expected = Intro.from_buffer_copy(bytes(state))
+    slot = expected.queue.read
+    expected.queue.pending = 0
+    expected.queue.current = expected.queue.kinds[slot]
+    expected.queue.read = (slot + 1) & 3
+    expected.resume = 0x00f3ffa6
+    expected.phase = 5
+    if (expected.queue.read, expected.queue.current, expected.queue.pending,
+            expected.resume, expected.phase) != (1, 8, 0, 0x00f3ffa6, 5):
+        raise ValueError("unexpected EBBR cold queue expectation")
+    cpu.mem_write(region, GUARD_BEFORE + bytes(state) + GUARD_AFTER)
+    if call("eb_intro_loaded", intro_addr) != 1:
+        raise ValueError("EBBR loaded barrier rejected valid y=960 state")
+    after = GUARD_BEFORE + bytes(expected) + GUARD_AFTER
+    if bytes(cpu.mem_read(region, whole)) != after:
+        raise ValueError("EBBR loaded barrier transition mismatch")
+    actual = Intro.from_buffer_copy(bytes(cpu.mem_read(intro_addr, sizeof(Intro))))
+    if (actual.queue.read, actual.queue.current, actual.queue.pending,
+            actual.resume, actual.phase) != (
+            expected.queue.read, expected.queue.current, expected.queue.pending,
+            expected.resume, expected.phase):
+        raise ValueError("EBBR loaded barrier field comparison mismatch")
+    if (call("eb_intro_loaded", intro_addr) != 0
+            or bytes(cpu.mem_read(region, whole)) != after):
+        raise ValueError("EBBR loaded barrier accepted repeated load or mutated state")
+
+
+def check_lamp_thumb(cpu, call, host, image, writes):
+    """Compiled-Thumb EBBR lamp start and 177-step pursuit against host C."""
+    if image is None:
+        raise ValueError("missing verified EBBR image for lamp tables")
+    tables = {}
+    lamp_event(image, tables)
+    if sizeof(Lamp) != 16 or sizeof(Hero) != 8:
+        raise ValueError("unexpected lamp or hero ctypes layout")
+    host.eb_lamp_start.argtypes = [POINTER(Lamp)]
+    host.eb_lamp_start.restype = None
+    host.eb_lamp_step.argtypes = [POINTER(Lamp), POINTER(Hero),
+                                  POINTER(c_uint16 * 112), POINTER(c_uint16 * 16)]
+    host.eb_lamp_step.restype = c_uint16
+
+    def place(offset, data):
+        outer = RAM + offset
+        addr = outer + len(GUARD_BEFORE)
+        snapshot = GUARD_BEFORE + data + GUARD_AFTER
+        cpu.mem_write(outer, snapshot)
+        return outer, addr, snapshot
+
+    hero_bytes = pack("<II", 7980 << 16, 3416 << 16)
+    hero_outer, hero_addr, hero_snapshot = place(0x100, hero_bytes)
+    lamp_initial = b"\xa5" * sizeof(Lamp)
+    lamp_outer, lamp_addr, _ = place(0x180, lamp_initial)
+    vectors_bytes = pack("<112H", *tables["vectors"])
+    vectors_outer, vectors_addr, vectors_snapshot = place(0x400, vectors_bytes)
+    slopes_bytes = pack("<16H", *tables["slopes"])
+    slopes_outer, slopes_addr, slopes_snapshot = place(0x600, slopes_bytes)
+
+    host_hero = Hero.from_buffer_copy(hero_bytes)
+    host_lamp = Lamp.from_buffer_copy(lamp_initial)
+    vectors = (c_uint16 * 112)(*tables["vectors"])
+    slopes = (c_uint16 * 16)(*tables["slopes"])
+
+    writes.clear()
+    host.eb_lamp_start(byref(host_lamp))
+    call("eb_lamp_start", lamp_addr)
+    if bytes(cpu.mem_read(lamp_addr, sizeof(Lamp))) != bytes(host_lamp):
+        raise ValueError("Thumb eb_lamp_start mismatch")
+
+    for step in range(177):
+        host_moving = host.eb_lamp_step(
+            byref(host_lamp), byref(host_hero), vectors, slopes)
+        thumb_moving = call(
+            "eb_lamp_step", lamp_addr, hero_addr, vectors_addr, slopes_addr)
+        if (host_moving != 1 or thumb_moving != 1
+                or bytes(cpu.mem_read(lamp_addr, sizeof(Lamp))) != bytes(host_lamp)):
+            raise ValueError(f"Thumb eb_lamp_step mismatch at step {step}")
+
+    final = Lamp.from_buffer_copy(bytes(cpu.mem_read(lamp_addr, sizeof(Lamp))))
+    if (final.position[0], final.position[1]) != (0x1f39edf6, 0x0d526e00):
+        raise ValueError(
+            f"unexpected final lamp position ({final.position[0]:#x}, "
+            f"{final.position[1]:#x})")
+    if final.tick != 177 or bytes(final) != bytes(host_lamp):
+        raise ValueError("unexpected final lamp tick or host state")
+
+    frozen = bytes(cpu.mem_read(lamp_addr, sizeof(Lamp)))
+    for index in range(2):
+        host_moving = host.eb_lamp_step(
+            byref(host_lamp), byref(host_hero), vectors, slopes)
+        thumb_moving = call(
+            "eb_lamp_step", lamp_addr, hero_addr, vectors_addr, slopes_addr)
+        if (host_moving != 0 or thumb_moving != 0
+                or bytes(cpu.mem_read(lamp_addr, sizeof(Lamp))) != frozen
+                or bytes(host_lamp) != frozen):
+            raise ValueError(f"Thumb eb_lamp_step stationary return {index} mismatch")
+
+    if bytes(cpu.mem_read(hero_outer, len(hero_snapshot))) != hero_snapshot:
+        raise ValueError("eb_lamp_step changed hero bytes")
+    if bytes(cpu.mem_read(vectors_outer, len(vectors_snapshot))) != vectors_snapshot:
+        raise ValueError("eb_lamp_step changed vector table copy")
+    if bytes(cpu.mem_read(slopes_outer, len(slopes_snapshot))) != slopes_snapshot:
+        raise ValueError("eb_lamp_step changed slope table copy")
+    if (bytes(cpu.mem_read(lamp_outer, len(GUARD_BEFORE))) != GUARD_BEFORE
+            or bytes(cpu.mem_read(lamp_addr + sizeof(Lamp), len(GUARD_AFTER)))
+            != GUARD_AFTER):
+        raise ValueError("eb_lamp_step wrote outside lamp state")
+    if bytes(host_hero) != hero_bytes:
+        raise ValueError("host lamp step changed hero bytes")
+    if list(vectors) != list(tables["vectors"]) or list(slopes) != list(tables["slopes"]):
+        raise ValueError("host lamp step changed table copies")
+    if writes:
+        raise ValueError("eb_lamp_start/step wrote to SRAM")
+    print("Thumb: eb_lamp_start and 177 steps matched host C; final "
+          "(0x1f39edf6, 0x0d526e00), two stationary zeros and guards passed")
 
 
 def test_record(size, seed):
@@ -79,6 +323,10 @@ def main():
         if cpu.reg_read(UC_ARM_REG_PC) != STOP:
             raise RuntimeError(f"{name} did not return")
         return cpu.reg_read(UC_ARM_REG_R0)
+
+    # $C2:165E eb_intro_set_flag directly on compiled Thumb before the
+    # broader event engine. Full-struct and guard comparisons cover each write.
+    check_flag_thumb(cpu, call, writes)
 
     # $C0:75DD eb_queue_take in isolation on compiled Thumb: native status,
     # the full 32-byte queue plus canaries either side, and no SRAM traffic.
@@ -235,7 +483,10 @@ def main():
 
     expected = bytearray(b"\xa5" * 32768)
     sizes = []
+    lamp_image = None
     for game, image in verified_images():
+        if game == "ebbr":
+            lamp_image = image
         choice = {"ebbr": 0, "ebgsb": 1}[game]
         seed = GameSeed()
         rows = image[0x15f5f5:0x15f645]
@@ -290,6 +541,8 @@ def main():
                     raise ValueError(f"Thumb scroll mismatch at tick {i}")
             if call("eb_intro_scroll", RAM) or cpu.mem_read(RAM, sizeof(intro)) != bytes(intro):
                 raise ValueError("scroll escaped scene boundary")
+            if not choice:
+                check_ebbr_loaded_barrier(cpu, call, intro)
         print(f"{game}: Thumb foreground and post-load transitions matched at all speeds")
         # Restore the original pending queue for the independent enqueue test.
         host.eb_intro_prepare(byref(intro), choice, 3)
@@ -500,6 +753,7 @@ def main():
         fixture[start:start+2*size] = blank*2
         if cpu.mem_read(SAVE, 32768) != fixture:
             raise ValueError("button-driven delete mismatch")
+    check_lamp_thumb(cpu, call, host, lamp_image, writes)
     print("Thumb: button-driven file actions and held-key suppression passed")
     print("Thumb: menu handoffs, cancellation, copy and confirmed erase passed")
     print("Thumb: guarded copy, erase and restarted menu occupancy passed")

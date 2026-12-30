@@ -30,7 +30,7 @@ No hardware runs or ledger edits from these queue items.
 
 ## deepseek
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Verify the event flag helper directly on Thumb before broadening
 the event engine. Edit only `tools/port/check_reset_thumb.py` and this
@@ -66,7 +66,7 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
    Do not change source contracts or infer new event behavior. Run
    `make -C port reset-thumb-check menu-check` plus shared gates.
 
-**Result:** —
+**Result:** Added compiled-Thumb verification in `tools/port/check_reset_thumb.py` only (plus this slot): `eb_intro_set_flag` `$C2:165E` over all 472 IDs (computed from `Intro.flags.offset`/`.size`; independent one-based byte/bit masks): 472×4 valid calls with `$0100`/1/0/0 writing full patterned `Intro`+16-byte guards, plus ID 17 clear-to-zero; 10 rejection calls covering null, 0, 473 and `$FFFF` with 0/nonzero values returned 0 with entire structure/guards unchanged and no SRAM writes. EBBR post-scroll barrier rejects y=32, y=959, y=960+scroll=1, wrong foreground and wrong script bank with no mutation; y=960/scroll=0/`$F3FEBE`/kind-8 `$F3FFA6` succeeds with independent expected `Intro` (read=1, current=8, pending=0, resume=`$F3FFA6`, phase=5), and repeated load rejects unchanged. Lamp checks compare `eb_lamp_start` and all 177 successful `eb_lamp_step` calls byte-for-byte against host C using EBBR `lamp_event` vectors/slopes in guarded non-overlapping RAM and hero (7980,3416); final position independently equals (`0x1f39edf6`,`0x0d526e00`), two stationary calls return 0, and hero/table copies/SRAM/guards are unchanged. Existing dequeue/reset/scene/walk/file-action tests preserved. PASS: `make -C port reset-thumb-check menu-check` (new Thumb lines plus menu-check ebbr 768 / ebgsb 696 map decisions and lamp/swirl evidence), `make`, `make -C port contracts`, `git diff --check`. Limitation: synthetic Unicorn-hosted Thumb only, no hardware; EBBR barrier is only verified `$C0:75DD` M16/X16 DBR=$7E PBR=$C0 cold queue projection, not the `$F3:FFA6` flag program; no source/contract/ledger changes.
 
 ## flint
 
