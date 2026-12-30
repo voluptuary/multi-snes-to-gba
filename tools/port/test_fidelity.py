@@ -6,12 +6,48 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from PIL import Image
 
 from tools.port import menu_probe
 from tools.port.fidelity import Fidelity, Route
+from tools.port.scene_checks import Playback
+
+
+class PlaybackTests(unittest.TestCase):
+    """Mocked playback bus contract: keys once, then exactly N frames."""
+
+    def test_advance_sends_keys_once_before_frames(self):
+        gba = MagicMock()
+        playback = Playback(gba, MagicMock())
+        playback.advance(1, 3)
+        gba.gba_keys.assert_called_once_with(1)
+        self.assertEqual(gba.gba_frame.call_count, 3)
+        playback.advance(0, 10)
+        gba.gba_keys.assert_called_with(0)
+        self.assertEqual(gba.gba_frame.call_count, 13)
+
+    def test_advance_rejects_nonpositive_frames_before_bus_calls(self):
+        gba = MagicMock()
+        playback = Playback(gba, MagicMock())
+        for frames in (0, -1, -5):
+            with self.assertRaises(ValueError):
+                playback.advance(1, frames)
+            gba.gba_keys.assert_not_called()
+            gba.gba_frame.assert_not_called()
+
+    def test_beginnings_roll_times_out_after_twelve_frames(self):
+        gba = MagicMock()
+        gba.gba_read.return_value = 0
+        checks = MagicMock()
+        playback = Playback(gba, checks)
+        with self.assertRaisesRegex(ValueError, "Beginnings intro did not start"):
+            playback.beginnings_roll()
+        self.assertEqual(gba.gba_frame.call_count, 12)
+        keys = [c.args[0] for c in gba.gba_keys.call_args_list]
+        self.assertEqual(keys, [1, 1, 1] + [0] * 9)
+        checks.reference.assert_not_called()
 
 
 class SceneTests(unittest.TestCase):
@@ -99,6 +135,45 @@ class SceneTests(unittest.TestCase):
             checks.check("ebbr-roll", 2, screen, "scene.png")
         with self.assertRaises(ValueError):
             checks.check("ebbr-roll", 3, screen.crop((0, 0, 239, 160)), "scene.png")
+
+    def test_route_capture_and_replay_agreement(self):
+        route = Route("ebbr", "walk", ((2, "a"), (4, ""), (1, "right+left"), (2, "b")), (2, 6))
+        steps = list(route.steps())
+        self.assertEqual([t for t, _, _ in steps], [0, 1, 2, 3, 4, 5, 6, 7, 8])
+        # Wrong title folder on capture is rejected.
+        with TemporaryDirectory() as tmp:
+            wrong = Path(tmp) / "ebgsb"
+            wrong.mkdir()
+            with self.assertRaisesRegex(ValueError, "wrong source title"):
+                route.capture(MagicMock(), wrong)
+        # Route.capture steps and saves through a mocked emulator.
+        emu = MagicMock()
+        image = MagicMock()
+        emu.image.return_value = image
+        image.crop.return_value = MagicMock()
+        route.capture(emu, self.folder / "ebbr")
+        self.assertEqual([c.args for c in emu.step.call_args_list],
+                         [(b,) for _, b, _ in steps])
+        self.assertEqual([c.args for c in image.crop.call_args_list],
+                         [((8, 32, 248, 192),) for _ in route.samples])
+        for tick in route.samples:
+            image.crop.return_value.save.assert_any_call(
+                self.folder / "ebbr" / f"{route.name}-ref-{tick}.png")
+        # Fidelity.replay advances the same input order/ticks via mocks.
+        with Fidelity(self.rom, self.sources) as checks:
+            checks.select("ebbr")
+            for tick in route.samples:
+                path = self.folder / "ebbr" / f"{route.name}-ref-{tick}.png"
+                self.black.save(path)
+                checks.outputs[f"ebbr/{route.name}-ref-{tick}.png"] = \
+                    sha256(path.read_bytes()).hexdigest()
+            advance = MagicMock()
+            gba = MagicMock()
+            checks.replay(gba, route, advance)
+            self.assertEqual([c.args for c in advance.call_args_list],
+                             [(keys, 1) for _, _, keys in steps])
+            # The replay comparisons use the same sample ticks as capture.
+            self.assertEqual([r["tick"] for r in checks.results], list(route.samples))
 
     def test_cache_revalidates_inputs_and_generated_bytes(self):
         def generate(path):

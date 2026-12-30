@@ -53,7 +53,7 @@ DBR=$7E PBR=$C0. No new CPU contract or game behavior.
 
 ## flint
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Guard the new playback interface with ROM-free tests. Edit only
 `tools/port/test_fidelity.py` and this slot. Read `tools/port/scene_checks.py`,
@@ -71,7 +71,7 @@ DBR=$7E PBR=$C0. No new CPU contract or game behavior.
    using mocks + temporary images. Cover wrong title folder on capture.
    Run `python3 -m unittest -v tools.port.test_fidelity` and shared gates.
 
-**Result:** —
+**Result:** Added ROM-free mock coverage in `tools/port/test_fidelity.py` (only file edited plus this slot). New `PlaybackTests`: `advance(1, 3)` sends A once (`gba_keys` called once with 1) before exactly 3 `gba_frame` calls, then `advance(0, 10)` sends idle (keys 0) before 10 frame calls; `advance(10, 0)` and negative frame counts raise `ValueError` before any bus call. `beginnings_roll()` with `gba_read` stubbed to stay out of Mode 0 (returns 0) times out after 12 frames (12 frame calls; keys 1,1,1 then 0×9) with `ValueError: Beginnings intro did not start` and no `checks.reference` call (no source file read before synchronization). New `SceneTests.test_route_capture_and_replay_agreement`: synthetic route `((2,"a"),(4,""),(1,"right+left"),(2,"b"))` with samples (2,6); wrong title folder on capture raises `wrong source title`; `Route.capture` with a mocked emulator steps through the route order (a,a,idle×4,right+left,b,b) and saves mock crop images only at sample ticks (rect (8,32,248,192)); `Fidelity.replay` advance args match `(keys, 1)` per step; temporary black 240×160 reference images registered in the manifest and compared via mocks (black vs black). Tests: `python3 -m unittest -v tools.port.test_fidelity` PASS (10 tests, 0 skips). Shared gates: `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. Limitation: synthetic mock coverage only; no emulator/hardware/ROM runs, no production, ledger or Makefile edits.
 
 ## iceman
 
