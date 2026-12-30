@@ -48,6 +48,12 @@ No hardware runs or ledger edits from these queue items.
    PLD and a width change in a frameless leaf. No production changes or
    gameplay claims. Run `python3 -m unittest -v tools.port.test_native_leaf`
    and the shared checks. Record matrix sizes and scope here.
+3. In the same test module compile a frameless branch to the final RTS
+   and a branch to the final RTL using the matching call convention.
+   Exercise both paths with opposite incoming Z. Require wrong return
+   kinds and branches into an immediate operand to fail closed. Verify
+   REP #$31 clears incoming carry even when the first instruction is BCS.
+   Include these cases in the same test run and result.
 
 **Result:** Pending.
 
@@ -192,6 +198,13 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
    invalid streams cannot advance the count. Use temporary synthetic
    data only. Run `python3 -m unittest -v tools.port.test_event_trace`
    and the shared checks. Record counts and limitations here.
+3. Also edit `tools/port/test_walk_paths.py` only for a two-link synthetic
+   regression. Use independent fake memory per link, match the first
+   several inputs and change just the second link's movement return
+   on release without changing its coordinates. Assert failure at that
+   tick with the correct link digest, input mask and both result tuples.
+   Check that neither link is reseeded between inputs. Run
+   `python3 -m unittest -v tools.port.test_walk_paths` too.
 
 **Result:** Pending.
 
@@ -373,6 +386,12 @@ the root Makefile and the flag ledger.
    test discovery and how to reproduce a failure. No new evidence,
    ledger or release claims. Run shared checks plus
    `python3 -m unittest -v tools.port.test_live`.
+3. Read `tools/port/{walk_paths,check_walk_video}.py` and document
+   generated movement and visual coverage separately. Explain the
+   continuous button replay, temporary in-memory branches, host-only
+   checkpoints and the difference between the full gate and the shorter
+   launcher check. Use the same two docs. Avoid extrapolating timing
+   rules from either initial room to other maps.
 
 **Result:** Pending.
 
