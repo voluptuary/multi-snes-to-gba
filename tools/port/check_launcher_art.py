@@ -1,18 +1,19 @@
 """Check launcher art and a standalone new game through the upstairs return."""
 from ctypes import CDLL, c_uint8, c_uint16
+from zlib import crc32
 
 from PIL import Image, ImageChops, ImageStat
 
-from tools.port.launcher_art import BUILD, OPENING, apply_art, label, question, start_image
+from tools.port.launcher_art import BUILD, credits_image, label, question, start_image
 from tools.port.menu_probe import MENU_CART
 
 
 def main():
-    original = OPENING.read_bytes()
-    repacked = bytearray(original)
-    apply_art(repacked)
-    if repacked != original or MENU_CART.read_bytes()[:0xc00000] != original[:0xc00000]:
-        raise ValueError("art conversion was not stable across builds")
+    rom = MENU_CART.read_bytes()
+    linked = MENU_CART.with_name("menu-cart.bin").read_bytes()
+    if (rom[:4] != linked[:4] or rom[192:] != linked[192:].ljust(len(rom)-192, b"\xff")
+            or rom[160:178] != b"EARTHBOUND  BECE00" or (sum(rom[160:190])+25) & 255):
+        raise ValueError("unexpected header, foreign program or non-erased padding")
     gba = CDLL(str(BUILD / "test.so"))
     if gba.gba_open(bytes(MENU_CART)):
         raise RuntimeError("could not open the standalone development cartridge")
@@ -30,16 +31,27 @@ def main():
         image.putdata([((p >> 10)*8, (p >> 5 & 31)*8, (p & 31)*8) for p in pixels])
         return image
 
-    title = capture(260)
+    mark = capture(60)
+    if crc32(mark.tobytes()) != 0x1f6804a0:
+        raise ValueError("Nintendo splash missing")
+    credits = capture(155)
+    if credits.tobytes() != credits_image().point(lambda c: c & 248).tobytes():
+        raise ValueError("credits differ from supplied image")
+    title = capture(145)
     errors = ImageStat.Stat(ImageChops.difference(title, start_image()))
     if max(errors.mean) > 6 or max(errors.rms) > 14:
         raise ValueError(f"unexpected splash colors: {errors.mean}, {errors.rms}")
-    preview = Image.new("RGB", (720, 160))
-    preview.paste(title)
+    preview = Image.new("RGB", (1200, 160))
+    for i, image in enumerate((mark, credits, title)):
+        preview.paste(image, (240*i, 0))
     for game in range(2):
         if game:
-            capture(3, 64)
-        screen = capture(77 if game else 260)
+            # RGB pixels over the original localized selector's complete
+            # swap, including the delay, overlap and priority exchange.
+            swap = b"".join(capture(1, 64 if i < 3 else 0).tobytes() for i in range(18))
+            if crc32(swap) != 0x0e6d860e:
+                raise ValueError("selector swap changed")
+        screen = capture(62 if game else 160)
         prompt = question()
         for x in (0, 143):
             for y in (0, 15):
@@ -66,11 +78,11 @@ def main():
                 expected = tuple(c & 248 for c in colors[index-1])
                 if screen.getpixel((72+x, 72+y)) != expected:
                     raise ValueError(f"choice {game}: wrong selected label pixel at {x},{y}")
-        preview.paste(screen, (240*(game+1), 0))
-    path = OPENING.with_name("launcher-preview.png")
-    preview.crop((240, 0, 720, 160)).save(path.with_name("selection.png"))
-    preview.resize((1440, 320), Image.Resampling.NEAREST).save(path)
-    print(f"mGBA: splash, prompt, side ribs and both selected labels verified; {path}")
+        preview.paste(screen, (240*(game+3), 0))
+    path = MENU_CART.with_name("launcher-preview.png")
+    preview.crop((720, 0, 1200, 160)).save(path.with_name("selection.png"))
+    preview.resize((2400, 320), Image.Resampling.NEAREST).save(path)
+    print(f"mGBA: automatic Nintendo, credits, splash and both selections verified; {path}")
 
     # The second cartridge is selected. Unlike menu-probe-check, use
     # only buttons: no overlay, injected menu state or synthetic records.
@@ -91,9 +103,7 @@ def main():
             raise ValueError(f"standalone cartridge: {reference} mismatch in {diff}")
 
     press(1)
-    advance(292)
-    press(8)  # dismiss credits
-    compare(capture(62), "giygas-title-0.png")
+    compare(capture(20), "giygas-title-0.png")
     press(8)
     advance(40)
     for _ in range(4):  # first empty slot and default settings

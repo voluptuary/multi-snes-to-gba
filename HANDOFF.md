@@ -1,9 +1,12 @@
 # Handoff Tasks
 
-**Status:** DONE
-**Target Agent:** iceman
+**Status:** IDLE
+**Target Agent:** astra
 
-## Current Tasks — upstairs documentation only
+Standalone rebase resolved: caption drawing now fits the original schedule
+at conservative Game Pak timing. No active manual handoff.
+
+## Completed Tasks — upstairs documentation only (iceman)
 
 Trigger: `Finish your tasks.` Read `AGENTS.md`, `PROGRESS.md` (especially
 the last six milestones), `docs/flag-ledger.tsv`, this file, `README.md`,

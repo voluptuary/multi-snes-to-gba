@@ -1,17 +1,47 @@
-"""Pack local collection artwork into the native launcher's 4bpp backgrounds."""
+"""Convert only Mother 1+2 selector art, not its program or cartridge."""
 from io import BytesIO
 from os import environ
 from struct import pack_into, unpack_from
 from zipfile import ZipFile
+from zlib import crc32
 
 from PIL import Image, ImageDraw
 
 from tools.port.contracts import ROOT
 
 BUILD = ROOT / "build"
-OPENING = BUILD / "native/The EarthBound Collection - Opening.gba"
-START_TILES, START_MAP, START_PAL = 0x6fd794, 0x709194, 0x705f94
-CART_TILES, CART_MAP, CART_PAL = 0x6dd794, 0x707194, 0x705794
+OUT = BUILD / "native"
+# Local scratch layouts, not offsets in the output cartridge.
+START_TILES, START_MAP, START_PAL = 0, 0x8000, 0x8800
+CART_TILES, CART_MAP, CART_PAL = 0, 0x8800, 0x9800
+
+
+def selector_assets():
+    # Import just the BIOS header field and two static tile layers once.
+    # Subsequent builds also work without a Japanese cartridge present.
+    cache = OUT / "selector-art.bin"
+    slices = ((4, 156), (0x6e5794, 82*32), (0x708194, 2048), (0x705994, 32),
+              (0x6dd794, 641*32), (0x706194, 2048), (0x705794, 32))
+    if not cache.exists():
+        source = (BUILD / "inputs/Mother 1+2 (Japan).gba").read_bytes()
+        if crc32(source) != 0x0a44569c:
+            raise ValueError("wrong selector artwork revision")
+        data = b"".join(source[start:start+size] for start, size in slices)
+        cache.write_bytes(data)
+    data = cache.read_bytes()
+    if len(data) != sum(size for _, size in slices) or crc32(data) != 0x80198ff0:
+        raise ValueError("bad selector artwork cache")
+    pos = 0
+    for _, size in slices:
+        yield data[pos:pos+size]
+        pos += size
+
+
+def credits_image():
+    with Image.open(ROOT / "port/credits.png") as im:
+        if im.size != (240, 160):
+            raise ValueError("credits.png must be 240x160")
+        return im.convert("RGB")
 
 
 def start_image():
@@ -212,27 +242,24 @@ def label(game):
 def cartridges(rom):
     # Preserve the existing shell silhouettes, map placement, palette-bank
     # dimming and swap animation. Repack the two 14x9 tile rectangles only.
-    source = bytes(rom)
+    from collection.selector import shell
     tiles = {}
     for game in range(2):
         panel, colors, palette = label(game)
         base = CART_PAL + 32*(game+1)
-        old = unpack_from("<16H", source, base)
+        cart = shell(game).resize((112, 72), Image.Resampling.NEAREST)
+        indexed = cart.convert("RGB").quantize(15)
+        pal = indexed.getpalette()
         swatches = Image.new("RGB", (16, 1))
-        swatches.putdata([tuple(((p >> shift) & 31)*8 for shift in (0, 5, 10)) for p in old])
+        swatches.putdata([tuple(c & 248 for c in pal[i:i+3]) for i in range(0, 45, 3)])
         remap = swatches.quantize(palette=palette, dither=Image.Dither.NONE).tobytes()
         write_palette(rom, base, colors)
         for y in range(9):
             for x in range(14):
                 pos = CART_MAP + game*2048 + y*64 + (x+5)*2
-                entry, = unpack_from("<H", source, pos)
-                if entry >> 10 != (game+1)*4:
-                    raise ValueError("unexpected cartridge map layout")
-                addr = CART_TILES + (entry & 1023)*32
                 pixels = []
                 for i in range(64):
                     u, v = 8*x+i%8, 8*y+i//8
-                    c = (source[addr+i//2] >> (4*(i%2))) & 15
                     if 22 <= u < 90 and 1 <= v < 33:
                         pixels.append(panel.getpixel((u, v)) or 1)
                     elif (3 <= u < 17 or 95 <= u < 109) and 1 <= v < 3:
@@ -243,7 +270,8 @@ def cartridges(rom):
                         # highlight per seam. Preserve screws and side bevels.
                         pixels.append({0: 3, 1: 5}.get((v-13) % 12, 4))
                     else:
-                        pixels.append((remap[c] or 1) if c else 0)
+                        c = indexed.getpixel((u, v))
+                        pixels.append((remap[c] or 1) if cart.getpixel((u, v))[3] else 0)
                 raw = tile(pixels)
                 n = tiles.setdefault(raw, 0x281+len(tiles))
                 if n >= 0x3bd:
@@ -252,17 +280,39 @@ def cartridges(rom):
                 pack_into("<H", rom, pos, n | (game+1) << 12)
 
 
-def apply_art(rom):
-    if len(rom) != 0x1000000 or rom[160:176] != b"EARTHBOUND  BECE":
-        raise ValueError("not the native collection development image")
-    splash(rom)
-    prompt(rom)
-    cartridges(rom)
+def launcher_header():
+    OUT.mkdir(parents=True, exist_ok=True)
+    logo, mark, mark_map, mark_pal, bg, bg_map, bg_pal = selector_assets()
+    start = bytearray(0x8840)
+    splash(start)
+    selector = bytearray(0x9860)
+    selector[:len(bg)] = bg
+    selector[0x8000:0x8800] = bg_map
+    selector[CART_PAL:CART_PAL+32] = bg_pal
+    prompt(selector)
+    cartridges(selector)
+    # Mode 3 preserves every BGR555 credit pixel without quantization
+    # to an indexed palette. The other screens use their native tilemaps.
+    credits = [(r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10)
+               for r, g, b in credits_image().getdata()]
+    with (OUT / "eb_launcher.h").open("w") as out:
+        def table(name, data):
+            if not isinstance(data, list):
+                data = unpack_from(f"<{len(data)//2}H", data)
+            out.write(f"static const uint16_t {name}[] = {{")
+            out.write(",".join(map(str, data))+"};\n")
+        table("mark_tiles", mark)
+        table("mark_map", mark_map)
+        table("mark_pal", mark_pal)
+        table("credits", credits)
+        table("start_tiles", start[:300*32])
+        table("start_map", start[START_MAP:START_PAL])
+        table("start_pal", start[START_PAL:])
+        table("selector_tiles", selector[:0x8000])
+        table("selector_maps", selector[0x8000:CART_PAL])
+        table("selector_pal", selector[CART_PAL:])
+    return logo
 
 
 if __name__ == "__main__":
-    data = bytearray(OPENING.read_bytes())
-    apply_art(data)
-    temp = OPENING.with_suffix(".gba.tmp")
-    temp.write_bytes(data)
-    temp.replace(OPENING)
+    launcher_header()

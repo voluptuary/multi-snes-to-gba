@@ -5,16 +5,15 @@
 #include "eb_menu_prefix.h"
 #endif
 
-#define IO(offset) (*(volatile uint16_t *)(0x04000000u + (offset)))
+#include "eb_video.h"
 /* Mode 4's VRAM is halfword-only. Compose byte pixels in separate EWRAM
  * below the save scratch, DMA to the hidden page, flip during VBlank. */
-static uint8_t *const pixels = (uint8_t *)0x02020000;
+static uint8_t *const pixels = EB_PAGE_BUFFER;
 typedef struct {
     const uint8_t *style, *border;
     uint8_t game;
 } view_t;
 
-extern void __real_opening(uint32_t game);
 extern void eb_intro_video(eb_intro_t *intro, const uint8_t *name);
 
 static void setup_video(uint32_t game)
@@ -30,15 +29,9 @@ static void setup_video(uint32_t game)
 
 static void publish(void)
 {
-    volatile uint32_t *dma = (volatile uint32_t *)0x040000d4;
     uint16_t page = (IO(0) ^ 16) & 16;
-    dma[0] = (uint32_t)pixels;
-    dma[1] = page ? 0x0600a000 : 0x06000000;
-    __asm__ volatile("" ::: "memory");
-    dma[2] = 0x84000000 | (240*160/4);
-    __asm__ volatile("nop\nnop" ::: "memory");
-    while (IO(6) >= 160) {}
-    while (IO(6) < 160) {}
+    dma3(page ? 0x0600a000 : 0x06000000, pixels, 0x04000000 | (240*160/4));
+    eb_vblank();
     IO(0) = 0x404 | page;
 }
 
@@ -71,7 +64,6 @@ static void fill(uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint8_t color)
 static void window(const view_t *v, uint16_t x, uint16_t y, uint16_t w, uint16_t h)
 {
     /* Stretch only flat spans; retain each patch's eight-pixel corners. */
-    volatile uint32_t *dma = (volatile uint32_t *)0x040000d4;
     for (uint16_t j = 0; j < h; ++j) {
         const uint8_t *row = v->border + 17*(j < 8 ? j : j >= h-8 ? 17+j-h : 8);
         uint8_t *dst = pixels + (y+j)*240+x;
@@ -83,12 +75,7 @@ static void window(const view_t *v, uint16_t x, uint16_t y, uint16_t w, uint16_t
             for (uint16_t i = 8; i < w-8; ++i)
                 dst[i] = row[8];
         } else {
-            uint32_t span = row[8]*0x01010101u;
-            dma[0] = (uint32_t)&span;
-            dma[1] = (uint32_t)(dst+8);
-            __asm__ volatile("" ::: "memory");
-            dma[2] = 0x81000000 | ((w-16)/2);
-            __asm__ volatile("nop\nnop" ::: "memory");
+            fill16((uint32_t)(dst+8), row[8]*0x0101u, (w-16)/2);
         }
     }
 }
@@ -411,8 +398,7 @@ static void title_screen(uint32_t game)
     uint16_t phase = 0, ticks = 0;
     const uint16_t count = sizeof(eb_title_cells)/2;
     for (;;) {
-        while (IO(6) >= 160) {}
-        while (IO(6) < 160) {}
+        eb_vblank();
         IO(0) = 0x100;
         uint16_t keys = ~IO(0x130) & 9;
         if (keys & ~held) break;
@@ -429,10 +415,9 @@ static void title_screen(uint32_t game)
     IO(0) = 128;
 }
 
-void __wrap_opening(uint32_t game)
+void eb_open_game(uint32_t game)
 {
     if (game > EB_GAME_EBGSB) return;
-    __real_opening(game);
     title_screen(game);
     volatile uint8_t *cart = (volatile uint8_t *)0x0e000000;
 #ifdef EB_MENU_CART
@@ -470,8 +455,7 @@ void __wrap_opening(uint32_t game)
     menu.held = ~IO(0x130) & 1023;
     draw(&menu, EB_MENU_STAY);
     for (;;) {
-        while (IO(6) >= 160) {}
-        while (IO(6) < 160) {}
+        eb_vblank();
         uint16_t keys = ~IO(0x130) & 1023;
         uint16_t pressed = keys & ~menu.held;
         if ((pressed & 2) && menu.screen == EB_FILES) break;

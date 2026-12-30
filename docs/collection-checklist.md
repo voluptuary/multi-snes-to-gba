@@ -13,7 +13,7 @@ Do not read any `PASS` row as real-hardware or gameplay-complete acceptance.
 | 3 EBBR + 3 EBGSB slot layout, paired primary/backup records | HOST PASS | `eb_save` host/Thumb checks exercise paired records, payload masks, repair, and slot indexing (`make`, `make -C port reset-thumb-check`). |
 | Copy/erase/setup isolation (one slot/title leaves others untouched) | HOST PASS | `hal_smoke`/reset-thumb/save fixtures cover copy, erase, settings, and unrelated-partition isolation on synthetic SRAM. |
 | Startup repair/blanking behavior for damaged pairs | HOST PASS | Host/Thumb startup-repair fixtures (`eb_save_startup` / `eb_slot_repair`) cover single/double payload damage cases. |
-| mGBA development restart/retained-row checks | mGBA PASS (prior) | `menu-probe-check` used the test-only `menu-probe.gba` fixture with synthetic in-memory SRAM/seed injection (no `.sav` or ROM file written) to verify expected row/copy/erase behavior and retained-row restart (development harness). Current dirty rebase has a known `menu-probe-check` timing blocker recorded in `PROGRESS.md`; no new pass claim. |
+| mGBA development restart/retained-row checks | mGBA PASS | `menu-probe-check` used the test-only `menu-probe.gba` fixture with synthetic in-memory SRAM/seed injection. Both titles retained all three expected rows across a fresh process after the standalone rebase. |
 | Real power-cycle persistence on hardware | NOT TESTED | No real GBA power-cycle test. mGBA/host evidence is not hardware save acceptance. |
 | Flash-cart / real SRAM persistence across cartridges | NOT TESTED | No flash-cart matrix run. |
 
@@ -40,7 +40,7 @@ Do not read any `PASS` row as real-hardware or gameplay-complete acceptance.
 | US EarthBound source vs cached outputs | DEV ONLY | `tools/port/collection_source.py` expects clean unheadered `EarthBound (USA).sfc` (3,145,728 bytes, CRC32 `DC9BB451`) + `build/Patches070326.zip` (or `EARTHBOUND`/`TEBC_PATCHES`). It may reuse previously prepared checksum-verified local patched outputs when source is absent; it rebuilds/writes outputs when an explicit source is provided. |
 | US EarthBound release patch requirement | DEV ONLY | Release target is one BPS against the user's clean US EarthBound source (both input BPS files specify CRC32 `DC9BB451`). No release patch generated from the donor-based dev build. |
 | Single `The EarthBound Collection.bps` distribution | NOT IMPLEMENTED | Source: clean unheadered North American `EarthBound (USA).sfc`, 3,145,728 bytes, CRC32 `DC9BB451`. Output: the finished `.gba`. No ROM files in the release. |
-| Standalone patch content audit | NOT IMPLEMENTED | Replace the Mother 1+2-based development shell before generating a patch. Do not include the donor cartridge, unused ROM data or unrelated assets in the target or patch. |
+| Standalone patch content audit | NOT IMPLEMENTED | The development shell is now independently linked. Audit the eventual release patch for unused or unrelated content before distribution. |
 | Clean-room patch application | NOT TESTED | With only the US source and BPS, verify source checks, apply using an independent BPS patcher, byte-compare against the final GBA build and boot both games. Reject wrong regions, headered or modified inputs. |
 
 ## GBA hardware and timing checks
@@ -51,7 +51,7 @@ Do not read any `PASS` row as real-hardware or gameplay-complete acceptance.
 | Game Pak DMA fixed-source ROM caveat handled | DEV ONLY | `port/gba/eb_intro_video.c`: "Game Pak DMA advances a ROM source even in fixed-address mode. Keep the fill word in writable stack RAM instead." (caption clear uses writable stack word). |
 | SNES/GBA viewport crop documented/applied (`8,32,248,192`) | DEV ONLY | Preview code/checks use 240x160 GBA viewport centered from 256x224 SNES source crop `(8,32,248,192)`; see [docs/collection-intros.md](collection-intros.md). |
 | SRAM_V113 / byte SRAM save type and access discipline | NOT TESTED | EarthBound-specific hardware save-type/header/access validation on real GBA not completed. Selector preference records and both game partitions share SRAM but are kept in separate ranges by design; no hardware save-type/power-cycle proof. |
-| Cartridge speed / waitstate selection | NOT TESTED | No EarthBound-specific real-hardware cart-speed validation recorded. Current dirty standalone rebase records a `menu-probe-check` Onett timing blocker (`PROGRESS.md`); no timing pass claim. |
+| Cartridge speed / waitstate selection | NOT TESTED | Onett display transitions pass in mGBA at conservative CRT timing after moving caption drawing into IWRAM. No real-hardware cart-speed validation recorded. |
 | Interrupts / VBlank timing on hardware | NOT TESTED | No real-hardware IRQ/VBlank timing validation for this preview path. mGBA timing evidence is development-only. |
 | Sound / timers on hardware | NOT IMPLEMENTED | Audio/SPC path unported; no timer/sound hardware acceptance. |
 | Real GBA boot/display/input | NOT TESTED | No real GBA run recorded for this collection preview. |

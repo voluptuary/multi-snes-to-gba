@@ -1,12 +1,12 @@
-"""Run the linked menu in a host-only mGBA overlay. Never write a ROM/save."""
+"""Run the test-only standalone menu with synthetic in-memory SRAM."""
 from ctypes import CDLL, c_uint8, c_uint16
 import subprocess
 import sys
 
-from tools.port.menu_probe import BUILD, ROOT
+from tools.port.menu_probe import BUILD, ROOT, PROBE_CART
 from tools.port.menu_art import verified_images, suggestions
 
-ENGINE = 0x08c00000
+ENGINE = 0x08000000
 SAVE = 0x0e000000
 
 
@@ -43,22 +43,10 @@ def custom_house_reference():
 
 
 def run(retained=None):
-    rom = BUILD / "The EarthBound Collection - Opening.gba"
-    original = (BUILD / "engine.bin").read_bytes()
-    probe = (BUILD / "menu-probe.bin").read_bytes()
-    if len(probe) < len(original) or len(probe) > 0x300000:
-        raise ValueError("invalid menu link extent")
-    with rom.open("rb") as source:
-        source.seek(ENGINE - 0x08000000)
-        before = source.read(len(probe))
-    if before != original.ljust(len(probe), b"\xff"):
-        raise ValueError("opening engine mismatch or occupied link space")
+    probe = PROBE_CART.read_bytes()
     gba = CDLL(str(ROOT / "build/test.so"))
-    if gba.gba_open(bytes(rom)):
+    if gba.gba_open(bytes(PROBE_CART)):
         raise RuntimeError("mGBA could not open the development image")
-    for i, byte in enumerate(probe):
-        if before[i] != byte:
-            gba.gba_change_rom(ENGINE+i, byte)
 
     def read(address, size):
         buf = (c_uint8 * size)()
@@ -180,14 +168,24 @@ def run(retained=None):
         # The first visible Mode 0 frame is the first camera sample.
         frame = SHOTS[0][0]
         palette = (BUILD / "onett-palette-ref.bin").read_bytes()
-        for shot, (_, _, samples, caption) in enumerate(SHOTS):
+        for shot, (start, _, samples, caption) in enumerate(SHOTS):
             # Sample the middle of every fade-out plateau and forced
             # blank before the caption replaces palette entries 0 and 1.
             levels = {455+8*(14-level)+4: level for level in range(16)} if not shot else {}
             room = ROOM_SAMPLES if shot == 2 else ()
-            for target in sorted((*samples, *levels, caption, *room)):
+            # Catch a missed VBlank even when the next crop is static.
+            title = (582, 1413, 2613)[shot]
+            modes = {title-1: 128, title: 0x404}
+            if shot:
+                modes.update({start-1: 128, start: 0x100})
+            for target in sorted((*samples, *levels, caption, *room, *modes)):
                 advance(0, target-frame)
                 frame = target
+                if target in modes:
+                    mode = gba.gba_read(0x04000000) & 0xffff
+                    if mode != modes[target]:
+                        raise ValueError(f"Onett frame {target}: DISPCNT {mode:#x}, expected {modes[target]:#x}")
+                    continue
                 if target in levels:
                     level = levels[target]
                     if read(0x05000000, 512) != palette[512*level:512*(level+1)]:
@@ -250,7 +248,7 @@ def run(retained=None):
             x += width
 
     if read(ENGINE, len(probe)) != probe:
-        raise ValueError("memory overlay differs from link")
+        raise ValueError("mapped probe differs from cartridge")
     prefix = bytes(range(1, 21))
     fixture = bytearray(b"\xa5" * 32768)
     for game, stride in enumerate((0x550, 0x500)):
@@ -274,9 +272,10 @@ def run(retained=None):
         if attempt:
             advance(64, 3)
             advance(0, 70)
-        advance(1, 3)
-        advance(0, 290)
-        game = gba.gba_read(0x0300039c)
+        press(1)
+        advance(0, 20)
+        # SRAM is byte-wide: a 32-bit bus read replicates the byte.
+        game = read(SAVE+0x7f0c, 1)[0]
         if game not in (0, 1) or game in seen:
             raise ValueError("wrong launcher choice")
         seen.add(game)
@@ -286,9 +285,8 @@ def run(retained=None):
         stride = (0x550, 0x500)[game]
         blank = prefix.ljust(stride, b"\0")
         start = game*8192
-        # The original launcher writes its own 32-byte selection block
-        # on confirmation, outside both partitions. Preserve it thereafter.
-        fixture[0x7f00:0x7f20] = read(SAVE+0x7f00, 32)
+        # Check both copies of the original selector preference format.
+        fixture[0x7f00:0x7f20] = (b"MOTSEL128\x02\0\0"+game.to_bytes(4, "little"))*2
         if read(SAVE, 32768) != fixture:
             raise ValueError("launcher changed synthetic SRAM")
         for i, byte in enumerate(prefix):
@@ -300,8 +298,6 @@ def run(retained=None):
         for i, byte in enumerate(seed+growth):
             gba.gba_write8(0x02034040+i, byte)
         gba.gba_write(0x02034020, 0x45424d50)
-        advance(8, 4)
-        advance(0, 60)
         title_screen(game)
         press(1 if retained is not None else 8)
         advance(0, 30)

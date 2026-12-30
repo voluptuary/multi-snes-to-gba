@@ -52,13 +52,14 @@ build/test.so: port/gba/emulate.c
 	$(CC) -shared -fPIC $< -lmgba -o $@
 
 collection-rom: $(ASAR)
+	$(PYTHON) -m tools.port.collection_source
 	$(PYTHON) -m collection.disasm
-	$(PYTHON) collection/native.py
-	$(PYTHON) -m tools.port.launcher_art
+	$(MAKE) -C port menu-cart
 
 collection-check: collection-rom build/test.so
 	$(PYTHON) -m unittest collection.test_hirom
-	$(PYTHON) collection/test_native.py
+	$(PYTHON) -m tools.port.check_launcher_art
+	$(MAKE) -C port menu-probe-check
 
 collection-prototype: $(ASAR) build/test.so
 	$(PYTHON) collection/capture.py

@@ -24,7 +24,7 @@ contracts:
 menu-check: reset-check
 	cd .. && $(PYTHON) -m tools.port.check_file_menu
 
-# Relink the local opening with a test-only file menu, never a cartridge.
+# Test-only standalone image with synthetic save fixtures.
 menu-probe: contracts
 	cd .. && $(PYTHON) -m tools.port.menu_probe
 
@@ -32,7 +32,7 @@ menu-probe: contracts
 launcher-art:
 	cd .. && $(PYTHON) -m tools.port.launcher_art
 
-menu-cart: contracts launcher-art
+menu-cart: contracts
 	cd .. && $(PYTHON) -m tools.port.menu_probe --cart
 
 launcher-art-check: menu-cart

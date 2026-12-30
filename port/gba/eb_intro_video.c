@@ -3,16 +3,7 @@
 #include "eb_intro_art.h"
 #include "eb_onett.h"
 
-#define IO(n) (*(volatile uint16_t *)(0x04000000u+(n)))
-
-static void copy16(uint32_t address, const uint16_t *src, uint32_t count)
-{
-    volatile uint32_t *dma = (volatile uint32_t *)0x040000d4;
-    dma[0] = (uint32_t)src;
-    dma[1] = address;
-    dma[2] = 0x80000000u | count;
-    __asm__ volatile("nop\nnop" ::: "memory");
-}
+#include "eb_video.h"
 
 static void load_layers(void)
 {
@@ -58,8 +49,7 @@ static void beginnings(eb_intro_t *intro)
     eb_intro_loaded(intro);
     uint16_t line = 0, next = 0;
     for (uint16_t frame = intro_starts[0]; frame <= intro_starts[30]+16; ++frame) {
-        while (IO(6) >= 160) {}
-        while (IO(6) < 160) {}
+        eb_vblank();
         if (!(IO(0x130) & 2)) break; /* Development exit to party preview. */
         if (frame <= intro_starts[0]+16)
             brightness(frame-intro_starts[0]);
@@ -104,7 +94,10 @@ static void map_row(uint16_t shot, uint16_t row)
     copy16(dst+2048, src+32, 32);
 }
 
-static uint16_t caption_char(uint8_t *dst, uint16_t x, uint8_t code)
+/* At conservative Game Pak timing the longest caption otherwise runs
+ * into the next VBlank. crt0 copies this inner loop to IWRAM at boot. */
+static uint16_t __attribute__((section(".iwram"), noinline, long_call))
+caption_char(uint8_t *dst, uint16_t x, uint8_t code)
 {
     /* $C4:999B: patch character minus $50, width plus one, inverted
      * 8x16 halves. Clip to the narrower GBA viewport. */
@@ -123,9 +116,8 @@ static uint16_t caption_char(uint8_t *dst, uint16_t x, uint8_t code)
 static void caption(uint16_t shot, const uint8_t *name)
 {
     /* Reuse the Mode 4 menu scratch while the map is offscreen. */
-    uint8_t *dst = (uint8_t *)0x02020000;
-    for (uint16_t i = 0; i < 240*16; ++i)
-        dst[i] = 0;
+    uint8_t *dst = EB_PAGE_BUFFER;
+    fill16((uint32_t)dst, 0, 240*16/2);
     const uint8_t *s = onett_captions+36*shot;
     uint16_t x = 32-8+*s++;
     while (*s) {
@@ -137,21 +129,13 @@ static void caption(uint16_t shot, const uint8_t *name)
             x = caption_char(dst, x, *s++);
         }
     }
-    /* Game Pak DMA advances a ROM source even in fixed-address mode.
-     * Keep the fill word in writable stack RAM instead. */
-    volatile uint32_t zero = 0;
-    volatile uint32_t *dma = (volatile uint32_t *)0x040000d4;
-    dma[0] = (uint32_t)&zero;
-    dma[1] = 0x06000000;
-    dma[2] = 0x81000000 | (240*160/2);
-    __asm__ volatile("nop\nnop" ::: "memory");
+    fill16(0x06000000, 0, 240*160/2);
     copy16(0x06000000+240*(103-32), (const uint16_t *)dst, 240*16/2);
 }
 
 static uint32_t wait_frame(void)
 {
-    while (IO(6) >= 160) {}
-    while (IO(6) < 160) {}
+    eb_vblank();
     return IO(0x130) & 2;
 }
 

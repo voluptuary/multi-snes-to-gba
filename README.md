@@ -33,9 +33,13 @@ It validates native port contracts, compiles the host HAL smoke test, checks
 selected GBA-conditional sources, and compiles the generator. It does **not**
 build a cartridge or verify gameplay.
 
-The collection targets require local verified inputs and toolchain/assets.
-Follow [collection/README.md](collection/README.md) for the current setup and
-build procedure. Relevant checks include:
+The standalone collection build uses `build/inputs/EarthBound (USA).sfc`
+(unheadered, 3,145,728 bytes, CRC32 `DC9BB451`) and
+`build/Patches070326.zip`. Override these with `EARTHBOUND` and `TEBC_PATCHES`.
+Without an explicit source or the default file, development builds can reuse
+both checksum-verified local patched SNES images. The local `collection/`
+helpers, Asar, Pillow, ARM toolchain and preview inputs are still required.
+Relevant checks include:
 
 ```sh
 make
@@ -43,12 +47,21 @@ make -C port contracts
 make -C port menu-check reset-thumb-check
 ```
 
-Additional preview checks may need the local opening image, artwork, ARM
-toolchain, and mGBA test library:
+`make collection-rom` rebuilds both SNES images and links a new GBA cartridge
+from offset zero. It does not patch a Japanese cartridge. The first artwork
+import reads the header logo, Nintendo card and selector graphics from
+`build/inputs/Mother 1+2 (Japan).gba`; subsequent builds use the verified
+local `build/native/selector-art.bin`. Supply `build/tebc-start.jpg` or
+the splash archive and `TEBC_PASSWORD`. Startup advances automatically through
+Nintendo, credits and the red splash. Use Up/Down to swap and A/Start to
+open the selected title directly.
+
+Additional preview checks require the mGBA test library:
 
 ```sh
 make -C port menu-cart menu-probe-check
 make -C port launcher-art-check
+make collection-check
 ```
 
 These tests use local development inputs and synthetic save fixtures where

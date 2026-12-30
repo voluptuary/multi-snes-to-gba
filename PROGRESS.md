@@ -1142,3 +1142,46 @@ test (`efc3eb7`) four references (`giygas-title-0.png`,
 `onett-ref-3950.png`, `door-ref-300.png`, `door-ref-444.png`) and
 unchanged SRAM from review through return. No CPU lift or ledger edit.
 No hardware, power-cycle, or whole-game acceptance implied.
+
+## Standalone launcher rebase — timing blocker (Astra)
+
+- Source address & symbol: EBGSB `$C5:E70B` new-world route, frames
+  relative to `$C1:FF2A`, `onett()` in `port/gba/eb_intro_video.c`.
+- Files touched: both Makefiles, `port/gba/eb_{launcher,menu_probe}.c`,
+  `port/credits.png`, `tools/port/{collection_source,launcher_art,menu_probe,
+  check_launcher_art,check_menu_probe}.py`, README. Experimental caption
+  DMA split in `eb_intro_video.c` reverted after the second failure.
+- `make` passed. Cached verified US patch outputs rebuilt byte-exactly;
+  clean source not present. Standalone 512 KiB build passed mGBA timed
+  cards, 18-frame selector RGB check, EBGSB direct title and button-only
+  bedroom/landing/return with unchanged post-review SRAM. Both title checks
+  and Beginnings crops passed in the fixture probe. No release patch.
+- `python3 -m tools.port.check_menu_probe` and `make collection-check`:
+  `ValueError: Onett frame 1820: mismatch at 0,0`. First diagnostic run
+  showed caption 2 at 1414 instead of 1413 and third pan at 1787 instead
+  of 1786. Suspect missed VBlank during longer text rasterization under
+  standalone CRT slow Game Pak timing. Profile before changing scheduling;
+  retain exact frame assertions. Rebase remains uncommitted and blocked.
+
+### Resolved — independent link and shared GBA video HAL
+
+`make` and `make -C port menu-probe-check launcher-art-check` passed.
+The standalone 512 KiB cartridge starts at `$08000000` and uses the local
+selector art import, not a donor executable. Three 144-frame cards advance
+without keys; an 18-frame swap matches the previous selector and both games
+open directly to title. The credits check compares all 38,400 BGR555 pixels.
+Cached verified patch outputs were used, not a fresh US source or release BPS.
+
+At the second Onett caption, mGBA profiling showed glyph work spanning
+frames 1395–96 (160,018 + 16,431 cycles). The new `eb_video.h` shares
+immediate DMA3, RAM-backed fills, staging and VBlank between launcher,
+menu and scenes. DMA clears the scratch, and CRT startup copies the 132-byte
+glyph loop to IWRAM (`$03000000`, 68,717 profiled cycles on 1395).
+Ten DISPCNT boundary assertions cover three captions and two resumed pans.
+All prior frame checks, the six-byte custom caption, upstairs route and
+fresh-process retained rows for both titles passed without retiming.
+No new 65816 lift. Cartridge wait states and power cycles still need hardware.
+
+Queue consolidated: `15faba1` added 9 queue calls, 192 D-pad, 76 step and
+39 guard cases; `f1fa23f` added 15 source/cache checks (all passed locally,
+along with three HiROM tests); `7989098` updated preview docs and inventory.
