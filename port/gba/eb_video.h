@@ -14,6 +14,15 @@ static inline void eb_vblank(void)
     while (IO(6) < 160) {}
 }
 
+/* Forced blank drives the LCD white. While changing screens, hide the
+ * layers and darken the backdrop too, even as palette entry zero changes. */
+static inline void eb_blackout(void)
+{
+    IO(0x50) = 0xff;
+    IO(0x54) = 16;
+    IO(0) = 0;
+}
+
 static inline void dma3(uint32_t dest, const volatile void *src, uint32_t control)
 {
     volatile uint32_t *dma = (volatile uint32_t *)0x040000d4;

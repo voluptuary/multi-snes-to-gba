@@ -379,19 +379,17 @@ static uint32_t recognized(const volatile uint8_t *save, uint32_t game)
 
 static void title_screen(uint32_t game)
 {
-    /* Opening returns in forced blank. BG0 block 24 follows the shared
+    /* Selector leaves the backdrop black. BG0 block 24 follows the shared
      * 8bpp tiles; only the rotating globe's cells change during VBlank. */
-    volatile uint16_t *tiles = (volatile uint16_t *)0x06000000;
     volatile uint16_t *map = (volatile uint16_t *)0x0600c000;
-    volatile uint16_t *palette = (volatile uint16_t *)0x05000000;
     const uint16_t *gfx = game ? gsb_title_tiles : eb_title_tiles;
     const uint16_t *cells = game ? gsb_title_map : eb_title_map;
     const uint16_t *colors = game ? gsb_title_colors : eb_title_colors;
     uint16_t size = game ? sizeof(gsb_title_tiles)/2 : sizeof(eb_title_tiles)/2;
     uint16_t inks = game ? sizeof(gsb_title_colors)/2 : sizeof(eb_title_colors)/2;
-    for (uint16_t i = 0; i < size; ++i) tiles[i] = gfx[i];
-    for (uint16_t i = 0; i < 640; ++i) map[i] = cells[i];
-    for (uint16_t i = 0; i < inks; ++i) palette[i] = colors[i];
+    copy16(0x06000000, gfx, size);
+    copy16((uint32_t)map, cells, 640);
+    copy16(0x05000000, colors, inks);
     IO(8) = 0x1880;
     IO(0x10) = IO(0x12) = 0;
     uint16_t held = ~IO(0x130) & 9;
@@ -399,6 +397,7 @@ static void title_screen(uint32_t game)
     const uint16_t count = sizeof(eb_title_cells)/2;
     for (;;) {
         eb_vblank();
+        IO(0x50) = IO(0x54) = 0;
         IO(0) = 0x100;
         uint16_t keys = ~IO(0x130) & 9;
         if (keys & ~held) break;

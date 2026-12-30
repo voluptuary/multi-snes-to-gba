@@ -32,15 +32,19 @@ def main(checks):
     mark = capture(60)
     if crc32(mark.tobytes()) != 0x1f6804a0:
         raise ValueError("Nintendo splash missing")
-    credits = capture(155)
+    black = Image.new("RGB", (240, 160))
+    checks.check("card-transition", 147, capture(87), black)
+    credits = capture(68)
     checks.check("credits", 215, credits, credits_image())
-    title = capture(145)
+    checks.check("card-transition", 292, capture(77), black)
+    title = capture(68)
     errors = ImageStat.Stat(ImageChops.difference(title, start_image()))
     if max(errors.mean) > 6 or max(errors.rms) > 14:
         raise ValueError(f"unexpected splash colors: {errors.mean}, {errors.rms}")
     preview = Image.new("RGB", (1200, 160))
     for i, image in enumerate((mark, credits, title)):
         preview.paste(image, (240*i, 0))
+    checks.check("card-transition", 437, capture(77), black)
     for game in range(2):
         if game:
             # RGB pixels over the original localized selector's complete
@@ -48,7 +52,7 @@ def main(checks):
             swap = b"".join(capture(1, 64 if i < 3 else 0).tobytes() for i in range(18))
             if crc32(swap) != 0x0e6d860e:
                 raise ValueError("selector swap changed")
-        screen = capture(62 if game else 160)
+        screen = capture(62 if game else 83)
         prompt = question()
         for x in (0, 143):
             for y in (0, 15):

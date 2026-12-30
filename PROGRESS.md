@@ -1205,3 +1205,12 @@ tolerance (835 one-step pixels). The standalone link ran 11 comparisons,
 including all eight upstairs checks without injected state. Both synthetic
 restart checks passed. This automates verified conversions and test routes,
 not general 65816 translation, missing scenes or hardware testing.
+
+### Startup card transitions on the standalone link
+
+The previous forced blank exposed a white frame at 147, 292 and 437.
+`eb_blackout` disables layers and darkens the backdrop through palette
+and VRAM DMA. Title uploads now use the shared DMA helpers. `make` and
+`make collection-check` passed with 223 validated resources reused, both
+links recompiled, 14 standalone comparisons (three new black transition
+checks) and all 221 probe comparisons. No hardware timing claim.

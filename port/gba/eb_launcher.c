@@ -19,13 +19,12 @@ static void splash(uint16_t mode)
         IO(0) = mode;
     }
     eb_vblank();
-    IO(0) = 128;
-    IO(0x50) = IO(0x54) = 0;
+    eb_blackout();
 }
 
 static void startup(void)
 {
-    IO(0) = 128;
+    eb_blackout();
     IO(8) = 0x000b;
     LOAD(0x06008000, mark_tiles);
     LOAD(0x06000000, mark_map);
@@ -100,9 +99,9 @@ static uint16_t preference(uint16_t write, uint16_t game)
 
 static uint16_t select_game(uint16_t game)
 {
-    IO(0) = 128;
+    eb_blackout();
     IO(8) = 0xb;
-    IO(0x10) = IO(0x12) = IO(0x50) = IO(0x54) = 0;
+    IO(0x10) = IO(0x12) = 0;
     LOAD(0x06008000, selector_tiles);
     LOAD(0x06000000, selector_maps);
     LOAD(0x05000000, selector_pal);
@@ -112,6 +111,7 @@ static uint16_t select_game(uint16_t game)
     uint16_t held = ~IO(0x130);
     for (;;) {
         eb_vblank();
+        IO(0x50) = IO(0x54) = 0;
         IO(0) = 0x0700;
         uint16_t keys = ~IO(0x130);
         uint16_t pressed = keys & ~held;
@@ -123,7 +123,7 @@ static uint16_t select_game(uint16_t game)
             held = ~IO(0x130);
         }
     }
-    IO(0) = 128;
+    eb_blackout();
     return preference(1, game);
 }
 
