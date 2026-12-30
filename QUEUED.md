@@ -123,7 +123,7 @@ implementation, ledger, Makefile or media changes.
 
 ## flint
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Guard the standalone build against accidental donor data or corrupt
 source inputs. Edit only new `tools/port/test_collection_source.py` and this
@@ -142,7 +142,26 @@ slot. Read `tools/port/{collection_source,launcher_art,menu_probe}.py` and
 3. Run `python3 -m unittest -v tools.port.test_collection_source`,
    `make -C port launcher-art-check` and shared gates. Report skips and gaps.
 
-**Result:** —
+**Result:** New `tools/port/test_collection_source.py` (15 host unit tests,
+standard `unittest`, temp roots via mocked module `ROOT`/environment, no
+real build writes). Source input guards: wrong length, wrong CRC and
+headered US source rejected (`expected clean, unheadered EarthBound (USA)`);
+explicit missing `EARTHBOUND` surfaces the current `FileNotFoundError`.
+Patch structure guards: wrong magic, wrong patch checksum, wrong source
+metadata field and wrong target metadata/expected field all rejected as
+`wrong US source or patch revision`; wrong cached patched output rejected
+(`wrong patched image`). Second-patch failure test copies the verified
+local `build/01 EBBR.sfc` + real first patch and a malformed second patch,
+asserting the earlier output file is unchanged; skipped only if the
+verified local cache is unavailable. Selector cache tests: truncated and
+same-size corrupted cache rejected without a donor, missing cache without
+donor raises `FileNotFoundError`, cache built from the verified donor,
+and the optional verified local cache case checks slice lengths
+(156, 2624, 2048, 32, 20512, 2048, 32; total 27452) and combined CRC
+`0x80198ff0`. Verification: `python3 -m unittest -v
+tools.port.test_collection_source` PASS (15 tests, 0 skips); `make -C
+port launcher-art-check` PASS; `make` PASS; `make -C port contracts`
+PASS; `git diff --check` PASS.
 
 ## iceman
 
