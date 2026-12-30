@@ -113,6 +113,15 @@ Development artifact only. No physical-hardware pass recorded. **Never claim pad
 | Selector preference after power cycle | (record whether last selected game is remembered after normal save flush/power cycle) | NOT TESTED |
 | Loader-modified output digest | (record if different from unmodified input) | NOT TESTED |
 
+## Failure diagnosis (automatic comparison)
+
+When an automatic check fails, diagnose before changing code. Never loosen tolerances, widen frame search, or use GBA output as a reference.
+
+1. **Hashes/title:** record the command and local report (`build/native/recompile.json`, `field-check.json`, `menu-probe.fidelity.json`, `menu-cart.fidelity.json`, or `patch-check.fidelity.json`). Capture cartridge/report SHA-256s, patch hashes, and manifest/thumb/probe/standalone digests as present. Keep EBBR (`51BC901B`) and EBGSB (`F096A9AD`) separate.
+2. **First divergence:** routine/field checks report routine or address/symbol, game, exact input, and expected vs actual value. Frame replays report scene, first divergent tick, reference image, pixel/count bounds, and `*.fidelity.diff.png` (expected / actual / magnified delta). Do not substitute a nearby frame.
+3. **Equivalent inputs:** rerun with the same rebuilt patch, same route/scene entry, same sample tick, same crop/timing rule, and same title directory. Only documented exceptions apply (256x224 -> 240x160 crop `8,32,248,192`; Beginnings roll additive 1-step channel difference; `beginnings_roll` A only on first 3 sync frames while waiting for `DISPCNT==0x700`, then source intro timing deltas).
+4. **Rerun:** reproduce with the narrow command (`make collection-recompile`, `make -C port field-check`, `make -C port menu-probe-check` / `launcher-art-check`, or the failing unit test), then rerun `make collection-check` (`REFRESH=1` only when capture inputs/references intentionally changed). Keep the failing case as a regression and fix the shared compiler/converter/HAL/comparison rule at its source.
+
 ## References
 
 - [docs/collection-intros.md](collection-intros.md) — manual smoke checklist, viewport/layout, source-to-native notes, gaps.
