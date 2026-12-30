@@ -133,6 +133,220 @@ static void check_intro_alternate_map(void)
     assert(!memcmp(&intro, &expected, sizeof intro));
 }
 
+/* $C0:64E3: seeded queue behavior, including current-kind suppression,
+ * repeated noncurrent kinds, four-slot wrap and fifth-write overwrite. */
+static void check_event_queue(void)
+{
+    static const uint32_t seed_scripts[4] = {
+        0x00111111u, 0x00222222u, 0x00333333u, 0x00444444u
+    };
+    static const uint16_t seed_kinds[4] = {0x11, 0x22, 0x33, 0x44};
+    static const uint16_t pair_kinds[5] = {8, 9, 10, 11, 12};
+    static const uint32_t pair_scripts[5] = {
+        0x00f3ffa6u, 0x00c5e70bu, 0x00cf0615u, 0x00cf04dau, 0x00e1f2a3u
+    };
+    eb_event_queue_t queue, saved;
+    uint32_t expected_scripts[4];
+    uint16_t expected_kinds[4];
+
+    for (uint32_t i = 0; i < 4; ++i) {
+        queue.scripts[i] = seed_scripts[i];
+        queue.kinds[i] = seed_kinds[i];
+    }
+    queue.read = 2;
+    queue.write = 1;
+    queue.current = 0x1234;
+    queue.pending = 0;
+
+    /* The current kind is suppressed even with a new script; pending,
+     * write, read, current and all four pairs stay untouched. */
+    saved = queue;
+    eb_queue_event(&queue, 0x1234, 0x00aabbccu);
+    assert(!memcmp(&queue, &saved, sizeof queue));
+    eb_queue_event(&queue, 0x1234, 0x00ffffffu);
+    assert(!memcmp(&queue, &saved, sizeof queue));
+
+    /* Repeated noncurrent kinds each take the next slot. */
+    eb_queue_event(&queue, 0x0005, 0x00123456u);
+    assert(queue.kinds[1] == 0x0005 && queue.scripts[1] == 0x00123456u);
+    assert(queue.kinds[0] == saved.kinds[0] && queue.scripts[0] == saved.scripts[0]);
+    assert(queue.kinds[2] == saved.kinds[2] && queue.scripts[2] == saved.scripts[2]);
+    assert(queue.kinds[3] == saved.kinds[3] && queue.scripts[3] == saved.scripts[3]);
+    assert(queue.write == 2 && queue.pending == 1);
+    assert(queue.read == 2 && queue.current == 0x1234);
+    eb_queue_event(&queue, 0x0005, 0x00654321u);
+    assert(queue.kinds[2] == 0x0005 && queue.scripts[2] == 0x00654321u);
+    assert(queue.kinds[1] == 0x0005 && queue.scripts[1] == 0x00123456u);
+    assert(queue.kinds[3] == saved.kinds[3] && queue.scripts[3] == saved.scripts[3]);
+    assert(queue.write == 3 && queue.pending == 1);
+    assert(queue.read == 2 && queue.current == 0x1234);
+
+    /* Fresh seeded ring: four writes wrap back to zero; the fifth
+     * overwrites slot zero with a distinct kind and bank byte. */
+    for (uint32_t i = 0; i < 4; ++i) {
+        queue.scripts[i] = expected_scripts[i] = seed_scripts[i];
+        queue.kinds[i] = expected_kinds[i] = seed_kinds[i];
+    }
+    queue.read = 3;
+    queue.write = 0;
+    queue.current = 0x1234;
+    queue.pending = 0;
+    for (uint32_t n = 0; n < 5; ++n) {
+        const uint32_t slot = n & 3u;
+        expected_kinds[slot] = pair_kinds[n];
+        expected_scripts[slot] = pair_scripts[n];
+        eb_queue_event(&queue, pair_kinds[n], pair_scripts[n]);
+        for (uint32_t i = 0; i < 4; ++i) {
+            assert(queue.kinds[i] == expected_kinds[i]);
+            assert(queue.scripts[i] == expected_scripts[i]);
+            assert((queue.scripts[i] >> 16) == (expected_scripts[i] >> 16));
+        }
+        assert(queue.write == ((slot + 1) & 3u));
+        assert(queue.read == 3);
+        assert(queue.current == 0x1234);
+        assert(queue.pending == 1);
+    }
+    /* After the fifth write, slot zero holds the fifth pair and the
+     * other three pairs still hold entries 1..3. */
+    assert(queue.kinds[0] == pair_kinds[4] && queue.scripts[0] == pair_scripts[4]);
+    assert(queue.kinds[1] == pair_kinds[1] && queue.scripts[1] == pair_scripts[1]);
+    assert(queue.kinds[2] == pair_kinds[2] && queue.scripts[2] == pair_scripts[2]);
+    assert(queue.kinds[3] == pair_kinds[3] && queue.scripts[3] == pair_scripts[3]);
+}
+
+/* $C0:404F normal dry-floor input. Literal table for the 16 D-pad masks
+ * with unrelated buttons clear and with every non-direction bit set. */
+static void check_walk_direction(void)
+{
+    static const uint16_t expected_dir[16] = {
+        0xffff, 2, 6, 0xffff, 0, 1, 7, 0xffff,
+        4, 3, 5, 0xffff, 0xffff, 0xffff, 0xffff, 0xffff
+    };
+    static const uint16_t extras[] = {
+        0x0000, 0x0001, 0x0002, 0x0004, 0x0008, 0x000f,
+        0x0100, 0x0200, 0x0300, 0x030f, 0x0f00, 0xff0f
+    };
+    for (uint16_t mask = 0; mask < 16; ++mask) {
+        for (uint32_t e = 0; e < sizeof extras / sizeof extras[0]; ++e) {
+            const uint16_t keys = (uint16_t)((mask << 4) | extras[e]);
+            assert(eb_walk_direction(keys) == expected_dir[mask]);
+        }
+    }
+}
+
+/* Normal dry-floor step: fractional coordinates exercise carry/borrow
+ * across the 16.16 boundary on a clear 64x64 ring. */
+static void check_walk_step_clear(void)
+{
+    static const uint32_t dx[8] = {
+        0x00000000u, 0x0000f8e6u, 0x00016000u, 0x0000f8e6u,
+        0x00000000u, 0xffff071au, 0xfffea000u, 0xffff071au
+    };
+    static const uint32_t dy[8] = {
+        0xfffea000u, 0xffff071au, 0x00000000u, 0x0000f8e6u,
+        0x00016000u, 0x0000f8e6u, 0x00000000u, 0xffff071au
+    };
+    static const uint32_t start_x[] = {
+        0x00123456u, 0x0000f800u, 0x00010000u, 0x00008000u,
+        0xffff0000u, 0x0012a000u, 0x00120100u, 0x00124000u
+    };
+    static const uint32_t start_y[] = {
+        0x00abcdefu, 0x00000800u, 0x00020000u, 0x00001000u,
+        0x0000ffffu, 0x0076a000u, 0x00760100u, 0x00345678u
+    };
+    uint8_t ring[64 * 64];
+    memset(ring, 0, sizeof ring);
+
+    for (uint32_t s = 0; s < sizeof start_x / sizeof start_x[0]; ++s) {
+        for (uint16_t dir = 0; dir < 8; ++dir) {
+            eb_walk_position_t pos;
+            pos.x = start_x[s];
+            pos.y = start_y[s];
+            assert(eb_walk_step(&pos, ring, dir) == 1);
+            assert(pos.x == (uint32_t)(start_x[s] + dx[dir]));
+            assert(pos.y == (uint32_t)(start_y[s] + dy[dir]));
+        }
+    }
+
+    /* Explicit carry (east, north-east) and borrow (west, south-west). */
+    eb_walk_position_t pos;
+    pos.x = 0x0012a000u;
+    pos.y = 0x00345678u;
+    assert(eb_walk_step(&pos, ring, 2) == 1);
+    assert(pos.x == 0x00140000u && pos.y == 0x00345678u);
+    pos.x = 0x00124000u;
+    pos.y = 0x00345678u;
+    assert(eb_walk_step(&pos, ring, 6) == 1);
+    assert(pos.x == 0x0010e000u && pos.y == 0x00345678u);
+    pos.x = 0x00122000u;
+    pos.y = 0x00760100u;
+    assert(eb_walk_step(&pos, ring, 1) == 1);
+    assert(pos.x == 0x001318e6u && pos.y == 0x0075081au);
+    pos.x = 0x00120100u;
+    pos.y = 0x0076a000u;
+    assert(eb_walk_step(&pos, ring, 5) == 1);
+    assert(pos.x == 0x0011081au && pos.y == 0x007798e6u);
+
+    /* Same paired offsets through the door-enabled entry with no door. */
+    for (uint16_t dir = 0; dir < 8; ++dir) {
+        pos.x = 0x00123456u;
+        pos.y = 0x00abcdefu;
+        assert(eb_walk_to_door(&pos, ring, dir, NULL) == 1);
+        assert(pos.x == (uint32_t)(0x00123456u + dx[dir]));
+        assert(pos.y == (uint32_t)(0x00abcdefu + dy[dir]));
+    }
+}
+
+/* Invalid directions, null pointers and blocked tiles preserve any
+ * available position and report no movement. */
+static void check_walk_guards(void)
+{
+    static const uint16_t invalid_dirs[] = {8, 9, 15, 0xffff};
+    uint8_t ring[64 * 64];
+    uint8_t blocked[64 * 64];
+    eb_walk_position_t pos;
+    memset(ring, 0, sizeof ring);
+    memset(blocked, 0xc0, sizeof blocked);
+
+    for (uint32_t i = 0; i < sizeof invalid_dirs / sizeof invalid_dirs[0]; ++i) {
+        const uint16_t dir = invalid_dirs[i];
+        pos.x = 0x00123456u;
+        pos.y = 0x00abcdefu;
+        assert(eb_walk_step(&pos, ring, dir) == 0);
+        assert(pos.x == 0x00123456u && pos.y == 0x00abcdefu);
+        assert(eb_walk_to_door(&pos, ring, dir, NULL) == 0);
+        assert(pos.x == 0x00123456u && pos.y == 0x00abcdefu);
+        assert(eb_walk_x(0x00123456u, dir) == 0x00123456u);
+        assert(eb_walk_y(0x00abcdefu, dir) == 0x00abcdefu);
+    }
+
+    pos.x = 0x00123456u;
+    pos.y = 0x00abcdefu;
+    assert(eb_walk_step(NULL, ring, 0) == 0);
+    assert(eb_walk_step(&pos, NULL, 0) == 0);
+    assert(eb_walk_to_door(NULL, ring, 0, NULL) == 0);
+    assert(eb_walk_to_door(&pos, NULL, 0, NULL) == 0);
+    assert(pos.x == 0x00123456u && pos.y == 0x00abcdefu);
+
+    uint16_t direction = 2;
+    assert(eb_walk_collision(NULL, 0x0840, 0x06e8, &direction) == 0xc0);
+    assert(direction == 2);
+    assert(eb_walk_collision(ring, 0x0840, 0x06e8, NULL) == 0xc0);
+    direction = 8;
+    assert(eb_walk_collision(ring, 0x0840, 0x06e8, &direction) == 0xc0);
+    assert(direction == 8);
+
+    /* Fully blocked ring: no direction commits or reports a move. */
+    for (uint16_t dir = 0; dir < 8; ++dir) {
+        pos.x = 0x00101234u;
+        pos.y = 0x00101234u;
+        assert(eb_walk_step(&pos, blocked, dir) == 0);
+        assert(pos.x == 0x00101234u && pos.y == 0x00101234u);
+        assert(eb_walk_to_door(&pos, blocked, dir, NULL) == 0);
+        assert(pos.x == 0x00101234u && pos.y == 0x00101234u);
+    }
+}
+
 /* Synthetic SRAM only: check the linked host HAL, not patch fidelity. */
 int main(void)
 {
@@ -348,6 +562,10 @@ int main(void)
     check_intro_flag_writes();
     check_intro_flag_guards();
     check_intro_alternate_map();
+    check_event_queue();
+    check_walk_direction();
+    check_walk_step_clear();
+    check_walk_guards();
     assert(eb_walk_x(0xffff0000u, 2) == 0x6000);
     assert(eb_walk_y(0x6000, 0) == 0xffff0000u);
     assert(eb_walk_x(0, 3) == 63718 && eb_walk_y(0, 3) == 63718);

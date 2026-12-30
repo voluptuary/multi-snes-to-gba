@@ -73,7 +73,7 @@ follow-up are summarized in `PROGRESS.md`. No hardware runs or ledger edits.
 
 ## deepseek
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Make the event queue and walking API safe to extend with ROM-free
 regressions. Edit only `tools/port/hal_smoke.c` and this result slot. Read
@@ -92,7 +92,34 @@ regressions. Edit only `tools/port/hal_smoke.c` and this result slot. Read
 3. Run `make`, `make -C port menu-check reset-thumb-check` and shared gates.
    Report case counts; don't change implementation to fit a test.
 
-**Result:** —
+**Result:** Added four ROM-free `hal_smoke.c` checks called from `main`; no
+implementation, ledger, Makefile or media changes.
+
+* `check_event_queue`: 9 `eb_queue_event` calls on a seeded queue. 2 current-kind
+  suppressions (full 32-byte struct unchanged with distinct scripts); 2 repeated
+  noncurrent enqueues into successive slots; 5 ring writes = 4 fill wrapping
+  write back to 0 plus a distinct fifth pair overwriting slot 0, with all four
+  script/kind pairs and bank byte (`script >> 16`) asserted after each write.
+  Pending 0 -> 1, read/current/write and untouched pairs verified each step.
+* `check_walk_direction`: 192 cases (16 D-pad masks x 12 patterns with unrelated
+  buttons clear/set: 0, A/B/Select/Start combinations, L/R, 0xFF0F) against a
+  literal 16-entry direction table.
+* `check_walk_step_clear`: 64 `eb_walk_step` cases (8 fractional 16.16 start
+  positions x 8 directions) on a clear 64x64 ring asserting paired X/Y offsets
+  from literal tables, plus 4 explicit carry/borrow constants (east and NE
+  carry, west and SW borrow) and 8 `eb_walk_to_door` paired cases with null door
+  = 76 cases.
+* `check_walk_guards`: 4 invalid directions x (step, door, X, Y) = 16 cases;
+  4 null position/ring step/door calls; 3 null/non-direction collision calls
+  preserving direction; 8 blocked-ring directions x (step, door) = 16 cases.
+  Total 39 guard cases. All preserve available position/direction.
+* Verification: `make` PASS (baseline `hal-smoke` + contracts + syntax +
+  `py_compile`); `make -C port menu-check reset-thumb-check` PASS (including
+  696 map decisions and all Thumb checks); `make -C port contracts` PASS;
+  `git diff --check` PASS. Synthetic host checks only. No hardware run, no new
+  source lift. Blocked test uses a uniform 0xc0 64x64 ring and a fractional
+  position whose vertical retry does not clear flags; other collision geometry
+  remains covered by `menu-check`/Thumb.
 
 ## flint
 
