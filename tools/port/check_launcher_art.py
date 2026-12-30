@@ -8,6 +8,7 @@ from tools.port.launcher_art import BUILD, credits_image, label, question, start
 from tools.port.menu_probe import MENU_CART
 from tools.port.fidelity import Fidelity, picture
 from tools.port.onett_art import DOORS
+from tools.port.reset_contracts import verified_images
 
 
 def main(checks):
@@ -97,6 +98,7 @@ def main(checks):
         return bytes(data)
 
     press(1)
+    checks.select("ebgsb")
     checks.check("giygas-title", 0, capture(20), "giygas-title-0.png")
     press(8)
     advance(40)
@@ -115,5 +117,5 @@ def main(checks):
 
 
 if __name__ == "__main__":
-    with Fidelity(MENU_CART) as checks:
+    with Fidelity(MENU_CART, verified_images()) as checks:
         main(checks)

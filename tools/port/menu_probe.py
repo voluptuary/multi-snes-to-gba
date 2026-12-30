@@ -2,6 +2,7 @@
 import argparse
 from hashlib import sha256
 import json
+from os import environ
 from pathlib import Path
 from subprocess import check_output, run
 from tempfile import TemporaryDirectory
@@ -70,7 +71,7 @@ def scene_assets(refresh=False):
 
     # Always check the patched images against Asar, even on a cache hit.
     inputs = {game: sha256(image).hexdigest() for game, image in verified_images()}
-    inputs.update(pillow=pillow, core=digest(Path(DEFAULT_CORE)))
+    inputs.update(pillow=pillow, core=digest(Path(environ.get("SNES9X_CORE") or DEFAULT_CORE)))
     for module in ("emu/frontend", "port/menu_art", "port/intro_art",
                    "port/onett_art", "port/fidelity"):
         inputs[module] = digest(ROOT / f"tools/{module}.py")
@@ -81,7 +82,8 @@ def scene_assets(refresh=False):
             outputs = cached["outputs"]
             if (cached["inputs"] == inputs and
                     {"eb_menu_art.h", "eb_intro_art.h", "eb_onett.h"} <= outputs.keys()
-                    and all(Path(name).name == name and digest(BUILD / name) == expected
+                    and all(not Path(name).is_absolute() and ".." not in Path(name).parts
+                            and digest(BUILD / name) == expected
                             for name, expected in outputs.items())):
                 print(f"Reusing {len(outputs)} verified scene resources")
                 return
@@ -93,9 +95,11 @@ def scene_assets(refresh=False):
     with TemporaryDirectory(dir=BUILD) as tmp:
         folder = Path(tmp)
         menu_header(folder / "eb_menu_art.h")
-        outputs = {p.name: digest(p) for p in sorted(folder.iterdir())}
+        outputs = {str(p.relative_to(folder)): digest(p)
+                   for p in sorted(folder.rglob("*")) if p.is_file()}
         manifest.unlink(missing_ok=True)
         for name in outputs:
+            (BUILD / name).parent.mkdir(exist_ok=True)
             (folder / name).replace(BUILD / name)
         stamp = folder / manifest.name
         stamp.write_text(json.dumps(dict(inputs=inputs, outputs=outputs), indent=2)+"\n")

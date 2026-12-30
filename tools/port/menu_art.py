@@ -215,15 +215,21 @@ def menu_header(path):
     from tools.port.onett_art import onett_header
     games = []
     for game, image in verified_images():
+        # Keep all host oracles, including timing and palette data, in
+        # the producing patch's namespace. Only C headers leave it.
+        folder = path.parent / game
+        folder.mkdir(exist_ok=True)
+
         def scene(emu):
-            if game == "ebbr":
-                scene_header(emu, image, path.with_name("eb_intro_art.h"))
-            else:
-                onett_header(emu, image, path.with_name("eb_onett.h"))
+            converter, name = {"ebbr": (scene_header, "eb_intro_art.h"),
+                               "ebgsb": (onett_header, "eb_onett.h")}[game]
+            converter(emu, image, folder / name)
+            (folder / name).replace(path.with_name(name))
+
         games.append(art(game, image, scene))
     with path.open("w") as out:
-        beginnings_title(path, out)
-        giygas_title(path, out)
+        beginnings_title(path.parent / "ebbr" / path.name, out)
+        giygas_title(path.parent / "ebgsb" / path.name, out)
         for key in games[0]:
             if key == "font_pts":
                 pts = games[0][key] + games[1][key]

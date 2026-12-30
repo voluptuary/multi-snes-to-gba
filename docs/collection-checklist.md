@@ -69,6 +69,24 @@ Do not read any `PASS` row as real-hardware or gameplay-complete acceptance.
 | SPC700 audio/music/SFX | NOT IMPLEMENTED | No audio playback. |
 | End-to-end playable EarthBound Beginnings / Giygas Strikes Back | NOT IMPLEMENTED | Development preview / room milestone only; not whole-game acceptance. |
 
+## Per-game fidelity acceptance
+
+The shared US input establishes patch compatibility only. For **each**
+game, use its patched SNES rebuild for script decisions, frame timing,
+controls, map and NPC behavior, palette and sound. Shared native code
+does not imply the same expected result. Compare save effects within
+the chosen game's format, then check that the other title was untouched.
+
+| Scope | Reference | Does not establish |
+|---|---|---|
+| Launcher | Supplied cards and localized selector | Any in-game behavior |
+| EBBR | `51BC901B`, `build/native/ebbr/` | EBGSB coverage or gameplay after the opening roll |
+| EBGSB | `F096A9AD`, `build/native/ebgsb/` | EBBR coverage or world behavior outside the recovered route |
+
+Review each title's own list of scenes in the fidelity report.
+Passing all generated captures means all **registered** checkpoints ran,
+not that all scenes in that game have been discovered.
+
 ## Verification split (prior development evidence)
 
 | Check | Status | Evidence / note |

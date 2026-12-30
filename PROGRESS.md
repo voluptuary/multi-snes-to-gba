@@ -1214,3 +1214,23 @@ and VRAM DMA. Title uploads now use the shared DMA helpers. `make` and
 `make collection-check` passed with 223 validated resources reused, both
 links recompiled, 14 standalone comparisons (three new black transition
 checks) and all 221 probe comparisons. No hardware timing claim.
+
+### Independent game fidelity gates
+
+The clean US ROM is a shared patch input, not a gameplay reference. Capture
+each rebuilt title into `build/native/ebbr/` or `build/native/ebgsb/`,
+including timing and palette files. Reports now bind both patch hashes
+and track comparisons, unique references and scenes by title separately
+from the launcher. Cross-game routes, changed references, unassigned
+PNGs and mismatched live captures fail; identical filenames and pixels
+in both directories still require two independent runs. The one-step
+additive allowance belongs only to EBBR's roll.
+
+`make collection-check` passed (24 unit tests, host, Thumb and mGBA).
+After tightening live-source checks, `make`, six fidelity tests and
+`make -C port menu-probe-check launcher-art-check` passed, exercising
+both capture and cache reuse. Fixture: EBBR 35/35 PNGs (title and roll),
+EBGSB 183/183 (title, Onett, bedroom, walk, return and doors), plus live
+EBGSB name substitution. Standalone: four launcher comparisons and ten
+EBGSB comparisons, **zero** EBBR comparisons; its independent button-only
+path is queued. Counts cover registered scenes only, not game completion.

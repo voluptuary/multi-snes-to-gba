@@ -43,7 +43,7 @@ def custom_house_reference():
         emu.close()
 
 
-def run(checks, retained=None):
+def run(checks, images, retained=None):
     probe = PROBE_CART.read_bytes()
     gba = CDLL(str(ROOT / "build/test.so"))
     if gba.gba_open(bytes(PROBE_CART)):
@@ -71,7 +71,7 @@ def run(checks, retained=None):
         phases = []
         name = "giygas" if game else "beginnings"
         for i in range(1 if game else 6):
-            with Image.open(BUILD / f"{name}-title-{i}.png") as ref:
+            with Image.open(checks.reference(f"{name}-title-{i}.png")) as ref:
                 phases.append(ref.convert("RGB").point(lambda c: c & 248).tobytes())
         for i in range(len(phases)+1):
             screen = picture(gba)
@@ -84,10 +84,7 @@ def run(checks, retained=None):
                     raise ValueError(f"{name} title glow touches screen edge")
                 screen.save(BUILD / f"{name}-title-preview.png")
             phase = (start+i)%len(phases)
-            if checks is not None:
-                checks.check(f"{name}-title", i*10, screen, f"{name}-title-{phase}.png")
-            elif screen.tobytes() != phases[phase]:
-                raise ValueError(f"{name} title phase mismatch")
+            checks.check(f"{name}-title", i*10, screen, f"{name}-title-{phase}.png")
             advance(0, 10)
         print(f"{name}: title margins and {len(phases)} phase(s) verified")
 
@@ -115,7 +112,7 @@ def run(checks, retained=None):
                 break
         else:
             raise ValueError("Beginnings intro did not start")
-        timing = list(map(int, (BUILD / "intro-timing.txt").read_text().split()))
+        timing = list(map(int, checks.reference("intro-timing.txt").read_text().split()))
         if len(timing) != 31 or timing[-1]-timing[0] != 3881:
             raise ValueError("unexpected source intro duration")
         elapsed = different = 0
@@ -126,7 +123,7 @@ def run(checks, retained=None):
             elapsed = target
             screen = picture(gba)
             # Only this screen uses hardware additive blending after quantization.
-            different += checks.check("ebbr-roll", target, screen, f"intro-ref-{line}.png", 1)
+            different += checks.check("ebbr-roll", target, screen, f"intro-ref-{line}.png")
             if line in (2, 5, 14):
                 preview.paste(screen, ((2, 5, 14).index(line)*240, 0))
         preview.save(BUILD / "intro-preview.png")
@@ -146,7 +143,7 @@ def run(checks, retained=None):
         preview = Image.new("RGB", (720, 320))
         # The first visible Mode 0 frame is the first camera sample.
         frame = SHOTS[0][0]
-        palette = (BUILD / "onett-palette-ref.bin").read_bytes()
+        palette = checks.reference("onett-palette-ref.bin").read_bytes()
         for shot, (start, _, samples, caption) in enumerate(SHOTS):
             # Sample the middle of every fade-out plateau and forced
             # blank before the caption replaces palette entries 0 and 1.
@@ -189,8 +186,6 @@ def run(checks, retained=None):
         print(f"Bedroom: D-pad west and reverse matched {len(WALK.samples)+len(RETURN.samples)} crops")
         print(f"Bedroom: {len(ROOM_SAMPLES)} sleep, impact and dismount crops matched")
         print("Onett: 16 palette levels and 24 pan/caption crops matched")
-
-    images = list(verified_images())
 
     def label(x, y, text):
         # Decode the source glyphs independently of the packed native font.
@@ -243,7 +238,9 @@ def run(checks, retained=None):
         if game not in (0, 1) or game in seen:
             raise ValueError("wrong launcher choice")
         seen.add(game)
-        title, image = images[game]
+        title = ("ebbr", "ebgsb")[game]
+        image = images[title]
+        checks.select(title)
         widths, font = [int.from_bytes(image[p:p+4], "little") & 0x3fffff
                         for p in (0x3f054, 0x3f058)]
         stride = (0x550, 0x500)[game]
@@ -394,7 +391,8 @@ def run(checks, retained=None):
             label(49, 12, names[0])
             press(1)
             advance(0, 2625)
-            checks.check("custom-house", 2780, picture(gba), custom_house_reference())
+            checks.check("custom-house", 2780, picture(gba), custom_house_reference(),
+                         live_source="ebgsb")
             upstairs()
             press(2)
             label(24, 36, names[0])
@@ -430,8 +428,10 @@ def run(checks, retained=None):
 
 
 if __name__ == "__main__":
+    images = dict(verified_images())
+    checks = Fidelity(PROBE_CART, images.items())
     if sys.argv[1:] == ["--restart"]:
-        run(None, sys.stdin.buffer.read())
+        run(checks, images, sys.stdin.buffer.read())
     else:
-        with Fidelity(PROBE_CART) as checks:
-            run(checks)
+        with checks:
+            run(checks, images)

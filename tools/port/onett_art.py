@@ -13,9 +13,9 @@ SHOTS = (
 
 ROOM_SAMPLES = (3034, 3045, 3047, 3095, 3695, 3700, 3704, 3723, 3751, 3761,
                 3833, 3893, 3894, 3895, 3902, 3910, 3912, 3915, 3950)
-WALK = Route("walk", ((93, "left"), (6, "")), tuple(range(93)))
-RETURN = Route("return", ((38, "right"), (6, "")), tuple(range(38)))
-DOORS = Route("door", ((130, "left"), (171, ""), (4, "right"), (140, "")),
+WALK = Route("ebgsb", "walk", ((93, "left"), (6, "")), tuple(range(93)))
+RETURN = Route("ebgsb", "return", ((38, "right"), (6, "")), tuple(range(38)))
+DOORS = Route("ebgsb", "door", ((130, "left"), (171, ""), (4, "right"), (140, "")),
               (110, 154, 238, 264, 275, 300, 366, 444))
 
 

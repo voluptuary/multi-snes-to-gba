@@ -3,6 +3,7 @@ from ctypes import c_uint16
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+from pathlib import Path
 
 from PIL import Image, ImageChops
 
@@ -10,6 +11,7 @@ from PIL import Image, ImageChops
 @dataclass(frozen=True)
 class Route:
     """Relative to a known scene entry. Tick zero is the first input frame."""
+    game: str
     name: str
     segments: tuple  # (frame count, SNES button string), empty string = idle
     samples: tuple
@@ -33,6 +35,8 @@ class Route:
                 tick += 1
 
     def capture(self, emu, folder):
+        if folder.name != self.game:
+            raise ValueError(f"{self.name}: wrong source title {folder.name}")
         for tick, buttons, _ in self.steps():
             emu.step(buttons)
             if tick in self.samples:
@@ -50,12 +54,36 @@ def picture(gba):
 
 class Fidelity:
     """One local report per link. Comparisons never search adjacent frames."""
-    def __init__(self, rom):
+    def __init__(self, rom, sources):
         self.folder = rom.parent
         self.path = rom.with_suffix(".fidelity.json")
         self.results = []
         self.report = dict(cartridge=rom.name, sha256=sha256(rom.read_bytes()).hexdigest(),
                            status="running", frames=self.results)
+        self.game = "launcher"
+        self.sources = {game: sha256(image).hexdigest() for game, image in sources}
+        self.manifest = (self.folder / "scene-assets.json").read_bytes()
+        assets = json.loads(self.manifest)
+        if (set(self.sources) != {"ebbr", "ebgsb"} or len(set(self.sources.values())) != 2
+                or any(assets["inputs"][g] != h for g, h in self.sources.items())):
+            raise ValueError("scene references do not match the two verified patches")
+        self.outputs = assets["outputs"]
+        self.report.update(manifest_sha256=sha256(self.manifest).hexdigest(),
+                           patch_sha256=self.sources)
+
+    def select(self, game):
+        if game not in self.sources:
+            raise ValueError(f"unknown title {game}")
+        self.game = game
+
+    def reference(self, name):
+        key = f"{self.game}/{name}"
+        if self.game == "launcher" or Path(name).name != name or key not in self.outputs:
+            raise ValueError(f"no {self.game} source reference for {name}")
+        path = self.folder / key
+        if sha256(path.read_bytes()).hexdigest() != self.outputs[key]:
+            raise ValueError(f"changed source reference: {key}")
+        return path
 
     def write(self):
         self.path.write_text(json.dumps(self.report, indent=2)+"\n")
@@ -69,14 +97,25 @@ class Fidelity:
         self.report["status"] = "failed" if kind else "passed"
         if kind:
             self.report["error"] = str(error)
+        self.report["coverage"] = {}
+        for game in ("launcher", *self.sources):
+            rows = [r for r in self.results if r["game"] == game]
+            self.report["coverage"][game] = dict(
+                comparisons=len(rows), scenes=sorted({r["scene"] for r in rows}),
+                compared_images=len({r["reference"] for r in rows if "reference" in r}),
+                source_images=sum(k.startswith(game+"/") and k.endswith(".png") for k in self.outputs))
         self.write()
         print(f"{self.path.name}: {len(self.results)} frame comparisons, {self.report['status']}")
 
-    def check(self, scene, tick, actual, reference, tolerance=0):
+    def check(self, scene, tick, actual, reference, *, live_source="launcher"):
+        # Additive EBBR roll rounding is not a global or cross-title allowance.
+        tolerance = int((self.game, scene) == ("ebbr", "ebbr-roll"))
         if isinstance(reference, str):
-            with Image.open(self.folder / reference) as source:
+            with Image.open(self.reference(reference)) as source:
                 expected = source.convert("RGB")
         else:
+            if live_source != self.game:
+                raise ValueError(f"{live_source} live reference cannot validate {self.game}")
             expected = reference.convert("RGB")
         if expected.size != (240, 160) or actual.size != expected.size:
             raise ValueError(f"{scene} frame {tick}: expected full GBA viewport")
@@ -86,7 +125,7 @@ class Fidelity:
         peak = ImageChops.lighter(ImageChops.lighter(r, g), b)
         count = 38400-peak.histogram()[0]
         largest = peak.getextrema()[1]
-        row = dict(scene=scene, tick=tick, different_pixels=count, max_channel_delta=largest//8,
+        row = dict(game=self.game, scene=scene, tick=tick, different_pixels=count, max_channel_delta=largest//8,
                    tolerance=tolerance)
         if isinstance(reference, str):
             row["reference"] = reference
@@ -105,18 +144,21 @@ class Fidelity:
 
     def verify_coverage(self):
         """Fail on forgotten new checkpoints or stale files from older runs."""
-        manifest = (self.folder / "scene-assets.json").read_bytes()
-        outputs = json.loads(manifest)["outputs"]
-        captured = {name for name in outputs if name.endswith(".png")}
-        compared = {row["reference"] for row in self.results if "reference" in row}
-        self.report.update(manifest_sha256=sha256(manifest).hexdigest(),
-                           source_images=len(captured), compared_images=len(compared))
-        if not captured or captured != compared:
-            raise ValueError(f"uncompared images: {sorted(captured-compared)}; "
-                             f"stale references: {sorted(compared-captured)}")
-        print(f"Both games: all {len(captured)} captured images checked")
+        captured = {name for name in self.outputs if name.endswith(".png")}
+        if any(Path(name).parent.as_posix() not in self.sources for name in captured):
+            raise ValueError("unassigned source image")
+        for game in self.sources:
+            expected = {Path(name).name for name in captured if name.startswith(game+"/")}
+            compared = {row["reference"] for row in self.results
+                        if row["game"] == game and "reference" in row}
+            if not expected or expected != compared:
+                raise ValueError(f"{game}: uncompared images: {sorted(expected-compared)}; "
+                                 f"stale references: {sorted(compared-expected)}")
+            print(f"{game}: all {len(expected)} captured images checked")
 
     def replay(self, gba, route, advance, preview=()):
+        if route.game != self.game:
+            raise ValueError(f"{route.game} route {route.name} cannot run on {self.game}")
         images = []
         for tick, _, keys in route.steps():
             advance(keys, 1)

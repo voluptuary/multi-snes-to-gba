@@ -68,15 +68,30 @@ make collection-check
 
 This rebuilds and byte-compares both SNES patches, runs the host and Thumb
 checks, links the standalone cartridge and test fixture, then replays both
-games in mGBA. The two links share one set of source captures. On subsequent
+games in mGBA. Both links use the same captures **for a given patch**. On subsequent
 runs `build/native/scene-assets.json` verifies the patched images, capture
 tools, core and generated files before reusing them. Native code and test
 results are never reused. Use `make collection-check REFRESH=1` to force
 new captures. For a shorter run after a verified rebuild, use
 `make -C port menu-probe-check` or `make -C port launcher-art-check`.
 
-Inspect `build/native/*.fidelity.json` for the cartridge hash, frame numbers,
-pixel differences and pass/fail status. A failed pixel comparison writes
+The US base ROM is not a gameplay oracle. The games have independent
+references, input paths, timings and coverage gates:
+
+| Game | Patched SNES CRC32 | Local reference directory |
+|---|---|---|
+| EarthBound Beginnings | `51BC901B` | `build/native/ebbr/` |
+| Giygas Strikes Back | `F096A9AD` | `build/native/ebgsb/` |
+
+Capture from the matching rebuilt patch, even when both games use the same
+routine address, filename or screen layout. A shared engine feature needs
+separate evidence in each game that uses it. Do not require matching story
+milestones, controls, maps or frame counts across games. Report a missing
+route as untested rather than borrowing the other game's expected result.
+
+Inspect `build/native/*.fidelity.json` for the cartridge and patch hashes,
+per-game coverage, frame numbers, pixel differences and pass/fail status.
+A failed pixel comparison writes
 `*.fidelity.diff.png` showing the reference, GBA output and magnified color
 differences side by side. The probe requires every generated reference PNG
 to be checked. Exact frame numbers matter: it never searches nearby frames
