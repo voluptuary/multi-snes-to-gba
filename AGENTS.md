@@ -2,6 +2,39 @@
 
 Decompile the patched SNES games and compile the recovered game logic into native ARM7TDMI ARM or Thumb code for the Game Boy Advance. Apply this policy to all new SNES-to-GBA ports and their release builds.
 
+## First priority for every agent — automate the port and its fidelity checks
+
+The goal is one unattended run from verified SNES input to a tested native GBA
+cartridge. **Manual intervention should be needed only when a check fails.**
+Prioritize reusable translation rules, native HAL bindings and automatic test
+generation over rebuilding or inspecting individual scenes by hand. This
+applies to the build and test pipeline. Agent assignments remain manual.
+
+1. Automate code and data discovery, byte-exact SNES rebuilds, ahead-of-time
+   compilation, asset conversion, linking and testing for both games. Reuse
+   verified inputs and unchanged conversions. Always test the current output.
+2. Use each title's verified patched SNES ROM as its own reference. Run the
+   original and the actual linked GBA ROM on the host from equivalent starting
+   states with the same logical actions. Generate cases from code, tables,
+   scripts and reachable paths. Compare game state, events, graphics, audio,
+   timing, input response and save behavior. Keep end-to-end boot and gameplay
+   replays alongside routine checks.
+3. Encode necessary hardware differences in named, tested comparison rules.
+   Map SNES controls to GBA actions including holds and releases, project the
+   256×224 source into the intended 240×160 viewport, and align observations
+   to documented VBlank, display and audio timing. Record the constraint,
+   exact mapping and scope of each exception. Compare everything else exactly.
+   Never search nearby frames, widen tolerances or replace source references
+   with GBA output to make a failure disappear.
+4. Fail closed for mismatches, unsupported required code, missing references
+   and missing required coverage. Report the title, input and output hashes,
+   source address or checkpoint, reproducible inputs, first divergence and
+   expected versus actual values. Distinguish untested work from passed checks.
+   A partial development run cannot certify the full game.
+5. On failure, fix the shared compiler, converter, HAL or comparison rule at
+   its source. Keep the failing case as a regression and rerun automatically.
+   Passing cases advance without manual review or per-scene approval.
+
 ## Port fidelity
 
 The end goal of every SNES decompilation → GBA recompilation is a one-to-one rebuild of the original game. Make changes only where necessary to accommodate GBA hardware, screen dimensions, or input methods. Do not reinvent menu systems, redesign gameplay elements, or rework character progression. Preserve the source game's artwork, layout, behavior, rules, timing, and feel. For patched games, the verified patch is the original for this comparison.
