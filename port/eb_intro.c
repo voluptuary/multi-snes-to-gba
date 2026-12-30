@@ -182,6 +182,27 @@ void eb_queue_event(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
     queue->pending = 1;
 }
 
+// SRC: $C0:75DD | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
+uint32_t eb_queue_take(eb_event_queue_t *queue, uint16_t kind, uint32_t script)
+{
+    /* EBGSB cold map path only. $C0:75DD consumes one queued event:
+     * INC/AND wrap the read index, not the write index. The source does
+     * not test pending, clear slots or advance write. Native guards
+     * reject null, read>=4, an empty ring (read==write) or a kind/script
+     * mismatch (including the script's bank byte) without writes.
+     * Return is a native status, not a 65816 register claim. */
+    if (!queue)
+        return 0;
+    const uint16_t slot = queue->read;
+    if (slot >= 4 || slot == queue->write || queue->kinds[slot] != kind ||
+        queue->scripts[slot] != script)
+        return 0;
+    queue->pending = 0;
+    queue->current = queue->kinds[slot];
+    queue->read = (slot + 1) & 3;
+    return 1;
+}
+
 // SRC: $C2:165E | ENTRY M=16 X=16 | DBR=$7E PBR=$C2
 uint32_t eb_intro_set_flag(eb_intro_t *intro, uint16_t id, uint16_t value)
 {
@@ -300,16 +321,14 @@ uint32_t eb_intro_loaded(eb_intro_t *intro)
     // SRC: $C0:75DD | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
     /* EBGSB cold map only. $C5:EA35 tests flag 18; do not skip its
      * alternate branch on a populated map. $C0:75DD consumes one kind
-     * 8 event. INC/AND wrap the read index, not the write index. */
+     * 8 event through eb_queue_take; keep the consumed slot for the
+     * continuation below. */
     eb_event_queue_t *q = &intro->queue;
-    uint16_t slot = q->read;
-    if (intro->phase != EB_INTRO_WORLD_LOAD || (intro->flags[2] & 2) ||
-        slot >= 4 || slot == q->write || q->kinds[slot] != 8 ||
-        q->scripts[slot] != 0xc5e70b)
+    if (intro->phase != EB_INTRO_WORLD_LOAD || (intro->flags[2] & 2))
         return 0;
-    q->pending = 0;
-    q->current = q->kinds[slot];
-    q->read = (slot+1) & 3;
+    const uint16_t slot = q->read;
+    if (!eb_queue_take(q, 8, 0xc5e70b))
+        return 0;
     /* $C5:E70B: 04 D5 01, 04 0B 00. Stop before 1F EB FF 06. */
     eb_intro_set_flag(intro, 469, 1);
     eb_intro_set_flag(intro, 11, 1);

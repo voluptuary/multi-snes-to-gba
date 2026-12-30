@@ -214,6 +214,96 @@ static void check_event_queue(void)
     assert(queue.kinds[3] == pair_kinds[3] && queue.scripts[3] == pair_scripts[3]);
 }
 
+/* $C0:75DD cold-map dequeue helper: success at each read position
+ * including index wrap and pending clear, then byte-exact rejection for
+ * null, empty, invalid read and kind/script (including bank) mismatch. */
+static void check_queue_take(void)
+{
+    static const uint16_t seed_kinds[4] = {0x11, 0x22, 0x33, 0x44};
+    static const uint32_t seed_scripts[4] = {
+        0x00111111u, 0x00222222u, 0x00333333u, 0x00444444u
+    };
+    static const uint16_t cold_kinds[4] = {8, 9, 10, 11};
+    static const uint32_t cold_scripts[4] = {
+        0x00c5e70bu, 0x00c5e70cu, 0x00c5e70du, 0x00c5e70eu
+    };
+    static const uint16_t invalid_reads[] = {4, 5, 0xffff};
+    eb_event_queue_t queue, expected, saved;
+
+    /* Four read positions, pending set and clear, write kept distinct so
+     * the ring is nonempty; slots and write must survive unchanged. */
+    for (uint32_t read = 0; read < 4; ++read) {
+        for (uint32_t pending = 0; pending < 2; ++pending) {
+            for (uint32_t i = 0; i < 4; ++i) {
+                queue.kinds[i] = seed_kinds[i];
+                queue.scripts[i] = seed_scripts[i];
+            }
+            queue.read = (uint16_t)read;
+            queue.write = (uint16_t)((read + 1) & 3);
+            queue.current = 0x7777;
+            queue.pending = (uint16_t)pending;
+            expected = queue;
+            expected.pending = 0;
+            expected.current = seed_kinds[read];
+            expected.read = (uint16_t)((read + 1) & 3);
+            assert(eb_queue_take(&queue, seed_kinds[read], seed_scripts[read]) == 1);
+            assert(!memcmp(&queue, &expected, sizeof queue));
+        }
+    }
+
+    /* Kind, low script, bank script and extra high byte mismatches, then
+     * the empty ring (read == write) with matching head bytes. */
+    for (uint32_t read = 0; read < 4; ++read) {
+        for (uint32_t i = 0; i < 4; ++i) {
+            queue.kinds[i] = cold_kinds[i];
+            queue.scripts[i] = cold_scripts[i];
+        }
+        queue.read = (uint16_t)read;
+        queue.write = (uint16_t)((read + 1) & 3);
+        queue.current = 0x1234;
+        queue.pending = 1;
+        const uint16_t kind = cold_kinds[read];
+        const uint32_t script = cold_scripts[read];
+        saved = queue;
+        assert(eb_queue_take(&queue, (uint16_t)(kind ^ 1u), script) == 0);
+        assert(!memcmp(&queue, &saved, sizeof queue));
+        assert(eb_queue_take(&queue, kind, script ^ 1u) == 0);
+        assert(!memcmp(&queue, &saved, sizeof queue));
+        assert(eb_queue_take(&queue, kind, script ^ 0x00010000u) == 0);
+        assert(!memcmp(&queue, &saved, sizeof queue));
+        assert(eb_queue_take(&queue, kind, script ^ 0x01000000u) == 0);
+        assert(!memcmp(&queue, &saved, sizeof queue));
+        /* Explicit bank change on the cold $C5:E70B script. */
+        assert(eb_queue_take(&queue, kind, 0x00c6e70bu) == 0);
+        assert(!memcmp(&queue, &saved, sizeof queue));
+        queue.write = queue.read;
+        saved = queue;
+        assert(eb_queue_take(&queue, kind, script) == 0);
+        assert(!memcmp(&queue, &saved, sizeof queue));
+    }
+
+    /* Out-of-range read indices (including read == write) and null. */
+    for (uint32_t i = 0; i < 4; ++i) {
+        queue.kinds[i] = cold_kinds[i];
+        queue.scripts[i] = cold_scripts[i];
+    }
+    for (uint32_t i = 0; i < sizeof invalid_reads / sizeof invalid_reads[0]; ++i) {
+        queue.read = invalid_reads[i];
+        queue.write = 1;
+        queue.current = 0x1234;
+        queue.pending = 1;
+        saved = queue;
+        assert(eb_queue_take(&queue, 8, 0x00c5e70bu) == 0);
+        assert(!memcmp(&queue, &saved, sizeof queue));
+        queue.write = invalid_reads[i];
+        saved = queue;
+        assert(eb_queue_take(&queue, 8, 0x00c5e70bu) == 0);
+        assert(!memcmp(&queue, &saved, sizeof queue));
+    }
+    assert(eb_queue_take(NULL, 8, 0x00c5e70bu) == 0);
+    assert(eb_queue_take(NULL, 0, 0) == 0);
+}
+
 /* $C0:404F normal dry-floor input. Literal table for the 16 D-pad masks
  * with unrelated buttons clear and with every non-direction bit set. */
 static void check_walk_direction(void)
@@ -563,6 +653,7 @@ int main(void)
     check_intro_flag_guards();
     check_intro_alternate_map();
     check_event_queue();
+    check_queue_take();
     check_walk_direction();
     check_walk_step_clear();
     check_walk_guards();
