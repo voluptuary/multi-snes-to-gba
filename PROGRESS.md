@@ -1551,3 +1551,24 @@ No missed deadlines in this workload. Report in `build/native/audio-probe.json`.
 This excludes game logic, rendering, sequencing, effects and real hardware.
 Keep stereo selectable pending combined measurements. Neither title plays
 audio yet. The test cartridge and synthetic signal stay out of both links.
+
+### Automatic frame cleanup and worker regression coverage
+
+Source captures now live only in temporary staging folders. After a
+successful capture `scene-frames.zip` contains 1,137 distinct payloads
+(4,734,535 bytes) for 1,402 separately required checkpoints. Playback
+never extracts them. Unchanged files from the old loose manifest are
+removed after migration; modified and unrelated files are preserved.
+Only explicit `FIDELITY_PREVIEWS=1` writes preview sheets. The first
+mismatch leaves a diagnostic until that link runs again; JSON now
+includes route segments and the first differing pixel's two RGB values.
+
+Integrated Flint's pending five hardware staging tests from the shared
+checkout (`39bd3af` recorded results only). Reviewed field and diagnosis
+results `b8affd7`, `b9f8d1b`, `9d9b073`; new manual queue assignments
+cover signed branch semantics, the PCM oracle and audio probe documentation.
+`make collection-hardware-test` passed 71 tests, 1,405 probe comparisons
+and 1,450 each on standalone and both staged files. `make collection-patch-check`
+reused the cache and passed 1,450 on the applied development build.
+Both independent opening regenerations matched the full archive and
+manifest byte for byte, with zero loose PNGs. No hardware test implied.

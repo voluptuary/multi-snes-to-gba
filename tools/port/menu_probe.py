@@ -1,13 +1,16 @@
 """Link a standalone cartridge from the two verified US EarthBound builds."""
 import argparse
+from contextlib import nullcontext
 from hashlib import sha256
 import json
 from os import environ
 from pathlib import Path, PurePosixPath
 from subprocess import check_output, run
 from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from tools.port.contracts import ROOT
+from tools.port.fidelity import FRAME_CACHE
 
 BUILD = ROOT / "build/native"
 MENU_CART = BUILD / "The EarthBound Collection - File Menu.gba"
@@ -47,11 +50,12 @@ def canonical_scene_output(name):
     return path
 
 
-def valid_scene_outputs(outputs, digest):
+def valid_scene_outputs(outputs, archive, digest):
     """Require a complete canonical resource set and verify every digest."""
     if not isinstance(outputs, dict) or not SCENE_REQUIRED <= outputs.keys():
         return False
     non_title = {game: False for game in SCENE_GAMES}
+    frames = set()
     for name, expected in outputs.items():
         path = canonical_scene_output(name)
         if path is None or not isinstance(expected, str):
@@ -60,12 +64,50 @@ def valid_scene_outputs(outputs, digest):
             game = path.parts[0]
             if not path.name.startswith(SCENE_TITLE_PREFIXES[game]):
                 non_title[game] = True
+            frames.add(expected)
+            continue
         try:
             if digest(BUILD / path) != expected:
                 return False
         except OSError:
             return False
-    return all(non_title.values())
+    if not all(non_title.values()):
+        return False
+    try:
+        with ZipFile(archive) as cache:
+            return (sorted(cache.namelist()) == sorted(frames)
+                    and all(sha256(cache.read(key)).hexdigest() == key for key in frames))
+    except (OSError, BadZipFile, RuntimeError, ValueError):
+        return False
+
+
+def pack_frames(folder, outputs, fresh, previous):
+    """Keep only live, distinct PNG payloads. Never extract old cache members."""
+    with (ZipFile(folder / FRAME_CACHE, "w") as packed,
+          ZipFile(previous) if previous else nullcontext() as prior):
+        seen = set()
+        for name, key in outputs.items():
+            if not name.endswith(".png") or key in seen:
+                continue
+            data = (folder / name).read_bytes() if name in fresh else prior.read(key)
+            # PNG is already compressed. Fixed timestamps keep repeat builds identical.
+            packed.writestr(ZipInfo(key), data)
+            seen.add(key)
+
+
+def remove_loose_frames(outputs):
+    """Migrate pre-pack caches only; never glob or remove modified files."""
+    if not isinstance(outputs, dict):
+        return
+    for name, key in outputs.items():
+        path = canonical_scene_output(name)
+        if path is None or path.suffix != ".png":
+            continue
+        file = BUILD / path
+        if file.parent.is_symlink() or file.is_symlink():
+            continue
+        if file.is_file() and sha256(file.read_bytes()).hexdigest() == key:
+            file.unlink()
 
 
 def growth_data(image):
@@ -131,13 +173,18 @@ def scene_assets(refresh=False):
     for module in ("emu/frontend", "port/menu_art", "port/fidelity", *converters):
         inputs[module] = digest(ROOT / f"tools/{module}.py")
     manifest = BUILD / "scene-assets.json"
+    archive = BUILD / FRAME_CACHE
     opening = None
-    if not refresh and manifest.exists():
+    loose = None
+    if manifest.exists():
         try:
             cached = json.loads(manifest.read_text())
             prior = cached.get("inputs")
-            if (isinstance(prior, dict) and prior.keys() == inputs.keys()
-                    and valid_scene_outputs(cached.get("outputs"), digest)):
+            if "frame_cache" not in cached:
+                loose = cached.get("outputs")
+            if (not refresh and cached.get("frame_cache") == FRAME_CACHE
+                    and isinstance(prior, dict) and prior.keys() == inputs.keys()
+                    and valid_scene_outputs(cached.get("outputs"), archive, digest)):
                 changed = {key for key in inputs if inputs[key] != prior[key]}
                 if not changed:
                     print(f"Reusing {len(cached['outputs'])} verified scene resources")
@@ -173,15 +220,21 @@ def scene_assets(refresh=False):
             name = path.relative_to(BUILD).as_posix()
             return digest(folder / name if name in fresh else path)
 
-        if not valid_scene_outputs(outputs, staged_digest):
+        pack_frames(folder, outputs, fresh, archive if opening else None)
+        if not valid_scene_outputs(outputs, folder / FRAME_CACHE, staged_digest):
             raise ValueError("incomplete scene capture; previous cache left intact")
         manifest.unlink(missing_ok=True)
         for name in fresh:
+            if name.endswith(".png"):
+                continue  # loose captures die with the staging directory
             (BUILD / name).parent.mkdir(exist_ok=True)
             (folder / name).replace(BUILD / name)
+        (folder / FRAME_CACHE).replace(archive)
         stamp = folder / manifest.name
-        stamp.write_text(json.dumps(dict(inputs=inputs, outputs=outputs), indent=2)+"\n")
+        stamp.write_text(json.dumps(dict(inputs=inputs, outputs=outputs, frame_cache=FRAME_CACHE),
+                                    indent=2)+"\n")
         stamp.replace(manifest)
+        remove_loose_frames(loose)
         if opening:
             print(f"Recaptured {len(fresh)} {opening} resources; retained {len(retained)} verified resources")
         else:

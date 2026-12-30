@@ -119,10 +119,16 @@ and sequencing. The development collection itself is still silent.
 The US base ROM is not a gameplay oracle. The games have independent
 references, input paths, timings and coverage gates:
 
-| Game | Patched SNES CRC32 | Local reference directory |
+| Game | Patched SNES CRC32 | Manifest namespace |
 |---|---|---|
-| EarthBound Beginnings | `51BC901B` | `build/native/ebbr/` |
-| Giygas Strikes Back | `F096A9AD` | `build/native/ebgsb/` |
+| EarthBound Beginnings | `51BC901B` | `ebbr/` |
+| Giygas Strikes Back | `F096A9AD` | `ebgsb/` |
+
+Loose PNGs exist only in temporary capture directories, removed on success
+or exception. Replays read verified pixels directly from one deduplicated
+`build/native/scene-frames.zip` cache. Deleting it forces a fresh capture
+on the next build. For optional preview sheets run
+`make collection-check FIDELITY_PREVIEWS=1`.
 
 Capture from the matching rebuilt patch, even when both games use the same
 routine address, filename or screen layout. A shared engine feature needs
@@ -131,7 +137,8 @@ milestones, controls, maps or frame counts across games. Report a missing
 route as untested rather than borrowing the other game's expected result.
 
 Inspect `build/native/*.fidelity.json` for the cartridge and patch hashes,
-per-game coverage, frame numbers, pixel differences and pass/fail status.
+per-game coverage, route inputs, frame numbers, first mismatching RGB
+values and pass/fail status.
 A failed pixel comparison writes
 `*.fidelity.diff.png` showing the reference, GBA output and magnified color
 differences side by side. The probe, standalone, hardware-test and applied

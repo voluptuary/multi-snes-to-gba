@@ -339,7 +339,7 @@ class OpeningCacheTests(unittest.TestCase):
             self.invalidate(*change)
             menu_probe.scene_assets()
         self.invalidate("port/lamp_battle")
-        (self.root / "ebgsb/room.png").unlink()
+        (self.root / menu_probe.FRAME_CACHE).unlink()
         menu_probe.scene_assets()
         self.assertEqual(self.full.call_count, 5)
         self.partial.assert_not_called()

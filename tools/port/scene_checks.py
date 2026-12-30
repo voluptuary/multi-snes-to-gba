@@ -1,5 +1,6 @@
 """Button-only checkpoints shared by the two native collection links."""
 from ctypes import c_uint8
+from io import BytesIO
 
 from PIL import Image
 
@@ -35,7 +36,7 @@ class Playback:
         name, count = {"ebbr": ("beginnings", 6), "ebgsb": ("giygas", 1)}[checks.game]
         phases = []
         for i in range(count):
-            with Image.open(checks.reference(f"{name}-title-{i}.png")) as ref:
+            with Image.open(BytesIO(checks.reference(f"{name}-title-{i}.png"))) as ref:
                 phases.append(ref.convert("RGB").point(lambda c: c & 248).tobytes())
         for i in range(count+1):
             screen = picture(self.gba)
@@ -46,7 +47,7 @@ class Playback:
                 if any(screen.getpixel((x, y)) != screen.getpixel((0, 0)) for y in range(160)
                        for x in (0, 1, 2, 3, 236, 237, 238, 239)):
                     raise ValueError(f"{name} title glow touches screen edge")
-                screen.save(checks.folder / f"{name}-title-preview.png")
+                checks.preview(f"{name}-title-preview.png", screen)
             phase = (start+i)%count
             checks.check(f"{name}-title", i*10, screen, f"{name}-title-{phase}.png")
             self.advance(0, 10)
@@ -57,7 +58,7 @@ class Playback:
         self.confirm_review(0x100, "Onett camera")
         preview = Image.new("RGB", (720, 320))
         frame = SHOTS[0][0]
-        palette = self.checks.reference("onett-palette-ref.bin").read_bytes()
+        palette = self.checks.reference("onett-palette-ref.bin")
         for shot, (start, _, samples, caption) in enumerate(SHOTS):
             # Probe every first-fade plateau and the forced blank around
             # each mode switch, even when the next crop is static.
@@ -87,7 +88,7 @@ class Playback:
                                   f"onett-ref-{target}.png")
                 if target in (samples[-2], caption):
                     preview.paste(screen, (shot*240, 160 if target == caption else 0))
-        preview.save(self.checks.folder / "onett-preview.png")
+        self.checks.preview("onett-preview.png", preview)
         print(f"Onett: 16 palette levels, 24 pan/caption and {len(ROOM_SAMPLES)} bedroom crops matched")
 
     def bedroom_walk(self):
@@ -96,19 +97,19 @@ class Playback:
         shots += self.checks.replay(self.gba, RETURN, self.advance, (37,))
         for i, screen in enumerate(shots):
             walk.paste(screen, (240*i, 0))
-        walk.save(self.checks.folder / "bedroom-preview.png")
+        self.checks.preview("bedroom-preview.png", walk)
         print(f"Bedroom: D-pad west and reverse matched {len(WALK.samples)+len(RETURN.samples)} crops")
 
     def upstairs(self):
         preview = Image.new("RGB", (720, 160))
         for i, screen in enumerate(self.checks.replay(self.gba, DOORS, self.advance, (238, 300, 444))):
             preview.paste(screen, (240*i, 0))
-        preview.save(self.checks.folder / "upstairs-preview.png")
+        self.checks.preview("upstairs-preview.png", preview)
         print(f"Upstairs: bedroom exit, lights and return matched {len(DOORS.samples)} source crops")
 
     def beginnings_roll(self):
         self.confirm_review(0x700, "Beginnings intro")
-        timing = list(map(int, self.checks.reference("intro-timing.txt").read_text().split()))
+        timing = list(map(int, self.checks.reference("intro-timing.txt").split()))
         if len(timing) != 31 or timing[-1]-timing[0] != 3881:
             raise ValueError("unexpected source intro duration")
         elapsed = different = 0
@@ -121,7 +122,7 @@ class Playback:
             different += self.checks.check("ebbr-roll", target, screen, f"intro-ref-{line}.png")
             if line in (2, 5, 14):
                 preview.paste(screen, ((2, 5, 14).index(line)*240, 0))
-        preview.save(self.checks.folder / "intro-preview.png")
+        self.checks.preview("intro-preview.png", preview)
         # Stop immediately before the first completed frame after $C4:9E58.
         self.advance(0, timing[-1]-timing[0]-1-elapsed)
         print(f"Beginnings: 29 source crops, {different} one-step color differences")
@@ -129,23 +130,23 @@ class Playback:
         shots += self.checks.replay(self.gba, BEDROOM, self.advance, (20, 92))
         for i, screen in enumerate(shots):
             preview.paste(screen, (240*i, 0))
-        preview.save(self.checks.folder / "beginnings-room-preview.png")
+        self.checks.preview("beginnings-room-preview.png", preview)
         print(f"Beginnings: {len(AFTER_ROLL.samples)} transition and "
               f"{len(BEDROOM.samples)} bedroom frames matched")
         shots = self.checks.replay(self.gba, LAMP, self.advance, (32, 198, 248))
         for i, screen in enumerate(shots):
             preview.paste(screen, (240*i, 0))
-        preview.save(self.checks.folder / "beginnings-lamp-preview.png")
+        self.checks.preview("beginnings-lamp-preview.png", preview)
         print(f"Beginnings: {len(LAMP.samples)} door and Haunted Lamp frames matched")
         shots = self.checks.replay(self.gba, SWIRL, self.advance, (10, 22, 32))
         for i, screen in enumerate(shots):
             preview.paste(screen, (240*i, 0))
-        preview.save(self.checks.folder / "beginnings-swirl-preview.png")
+        self.checks.preview("beginnings-swirl-preview.png", preview)
         print(f"Beginnings: {len(SWIRL.samples)} encounter transition frames matched")
         shots = self.checks.replay(self.gba, BATTLE, self.advance, (28, 75, 130))
         for i, screen in enumerate(shots):
             preview.paste(screen, (240*i, 0))
-        preview.save(self.checks.folder / "beginnings-battle-preview.png")
+        self.checks.preview("beginnings-battle-preview.png", preview)
         print(f"Beginnings: {len(BATTLE.samples)} Haunted Lamp battle frames matched")
         self.checks.replay(self.gba, TARGET, self.advance)
         print(f"Beginnings: {len(TARGET.samples)} Bash and Check targeting frames matched")

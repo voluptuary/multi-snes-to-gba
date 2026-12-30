@@ -43,7 +43,9 @@ make -C port launcher-art-check
 
 Development-only BPS round trip (not a release/clean-room patcher test): `make collection-patch-check` requires the actual clean US source (no cache-only proof). It encodes a temporary dev-only BPS from clean US source to the standalone native link, applies it with the existing `collection.prepare.apply` reader (separate from the new encoder), byte-compares applied output to the standalone link, then boots/replays in mGBA. Temporary patch/applied files are removed; the report is `build/native/patch-check.fidelity.json`. No release artifact is generated or published.
 
-Generated previews/captures (local, not committed):
+Optional preview sheets (local, not committed): add `FIDELITY_PREVIEWS=1`
+to the commands below. By default the temporary source PNGs are cleaned
+up, and only mismatches write a diagnostic image.
 
 - `build/native/launcher-preview.png` (and `selection.png`) from `make -C port launcher-art-check`.
 - `build/native/intro-preview.png` from `make -C port menu-probe-check` (Beginnings path).

@@ -81,8 +81,8 @@ the chosen game's format, then check that the other title was untouched.
 | Scope | Reference | Does not establish |
 |---|---|---|
 | Launcher | Supplied cards and localized selector | Any in-game behavior |
-| EBBR | `51BC901B`, `build/native/ebbr/` | EBGSB coverage or gameplay after the opening roll |
-| EBGSB | `F096A9AD`, `build/native/ebgsb/` | EBBR coverage or world behavior outside the recovered route |
+| EBBR | `51BC901B`, `ebbr/` manifest keys | EBGSB coverage or gameplay after the opening roll |
+| EBGSB | `F096A9AD`, `ebgsb/` manifest keys | EBBR coverage or world behavior outside the recovered route |
 
 Review each title's own list of scenes in the fidelity report.
 Passing all generated captures means all **registered** checkpoints ran,

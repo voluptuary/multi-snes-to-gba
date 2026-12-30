@@ -1,18 +1,19 @@
 """ROM-free regression checks for route playback and scene diagnostics."""
 from contextlib import redirect_stdout
 from hashlib import sha256
-from io import StringIO
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, call, patch
+from zipfile import ZipFile
 
 from PIL import Image
 
-from tools.port import menu_probe
+from tools.port import hardware_test, menu_probe
 from tools.port.beginnings_art import swirl_objects, swirl_windows
-from tools.port.fidelity import Fidelity, Route
+from tools.port.fidelity import FRAME_CACHE, Fidelity, Route
 from tools.port.scene_checks import Playback
 
 
@@ -66,12 +67,16 @@ class SceneTests(unittest.TestCase):
         self.black = Image.new("RGB", (240, 160))
         self.sources = [("ebbr", b"first"), ("ebgsb", b"second")]
         self.assets = dict(inputs={g: sha256(b).hexdigest() for g, b in self.sources}, outputs={})
+        pixels = BytesIO()
+        self.black.save(pixels, format="PNG")
+        self.digest = sha256(pixels.getvalue()).hexdigest()
+        self.archive = self.folder / FRAME_CACHE
+        with ZipFile(self.archive, "w") as cache:
+            cache.writestr(self.digest, pixels.getvalue())
         for game, _ in self.sources:
             folder = self.folder / game
             folder.mkdir()
-            path = folder / "scene.png"
-            self.black.save(path)
-            self.assets["outputs"][game+"/scene.png"] = sha256(path.read_bytes()).hexdigest()
+            self.assets["outputs"][game+"/scene.png"] = self.digest
         self.stamp = self.folder / "scene-assets.json"
         self.stamp.write_text(json.dumps(self.assets))
 
@@ -92,8 +97,30 @@ class SceneTests(unittest.TestCase):
         report = json.loads(checks.path.read_text())
         self.assertEqual(report["status"], "failed")
         self.assertEqual(report["frames"][0]["bounds"], [239, 159, 240, 160])
+        self.assertEqual(report["frames"][0]["first_difference"],
+                         dict(x=239, y=159, expected=[0, 0, 0], actual=[8, 0, 0]))
         with Image.open(self.folder / report["frames"][0]["diagnostic"]) as image:
             self.assertEqual(image.size, (720, 160))
+        with Fidelity(self.rom, self.sources) as checks:
+            checks.check("pan", 1820, self.black, self.black)
+        self.assertFalse(list(self.folder.rglob("*.png")))
+
+    def test_previews_are_opt_in(self):
+        with patch.dict("os.environ", FIDELITY_PREVIEWS=""):
+            with Fidelity(self.rom, self.sources) as checks:
+                checks.preview("summary.png", self.black)
+        self.assertFalse(list(self.folder.rglob("*.png")))
+        with patch.dict("os.environ", FIDELITY_PREVIEWS="1"):
+            with Fidelity(self.rom, self.sources) as checks:
+                checks.preview("summary.png", self.black)
+        self.assertTrue((self.folder / "summary.png").is_file())
+
+    def test_missing_archive_records_failure(self):
+        self.archive.unlink()
+        checks = Fidelity(self.rom, self.sources)
+        with self.assertRaises(FileNotFoundError), checks:
+            self.fail("missing references must prevent replay")
+        self.assertEqual(json.loads(checks.path.read_text())["status"], "failed")
 
     def test_coverage_requires_the_exact_capture_set(self):
         checks = Fidelity(self.rom, self.sources)
@@ -117,7 +144,8 @@ class SceneTests(unittest.TestCase):
             checks.reference("../ebgsb/scene.png")
         with self.assertRaisesRegex(ValueError, "live reference"):
             checks.check("house", 0, self.black, self.black, live_source="ebgsb")
-        (self.folder / "ebbr/scene.png").write_bytes(b"stale")
+        with ZipFile(self.archive, "w") as cache:
+            cache.writestr(self.digest, b"stale")
         with self.assertRaisesRegex(ValueError, "changed source"):
             checks.reference("scene.png")
 
@@ -167,10 +195,7 @@ class SceneTests(unittest.TestCase):
         with Fidelity(self.rom, self.sources) as checks:
             checks.select("ebbr")
             for tick in route.samples:
-                path = self.folder / "ebbr" / f"{route.name}-ref-{tick}.png"
-                self.black.save(path)
-                checks.outputs[f"ebbr/{route.name}-ref-{tick}.png"] = \
-                    sha256(path.read_bytes()).hexdigest()
+                checks.outputs[f"ebbr/{route.name}-ref-{tick}.png"] = self.digest
             advance = MagicMock()
             gba = MagicMock()
             checks.replay(gba, route, advance)
@@ -179,6 +204,8 @@ class SceneTests(unittest.TestCase):
                               (0, 1), (80, 1), (2, 1), (2, 1)])
             # The replay comparisons use the same sample ticks as capture.
             self.assertEqual([r["tick"] for r in checks.results], list(route.samples))
+        self.assertEqual(json.loads(checks.path.read_text())["routes"],
+                         [dict(game="ebbr", name="walk", segments=[list(s) for s in route.segments])])
 
     def test_cache_revalidates_inputs_and_generated_bytes(self):
         def generate(path):
@@ -199,7 +226,7 @@ class SceneTests(unittest.TestCase):
             menu_probe.scene_assets()
             menu_probe.scene_assets()
             self.assertEqual(capture.call_count, 1)
-            (self.folder / "ebbr/test-ref-1.png").write_bytes(b"corrupt")
+            self.archive.write_bytes(b"corrupt")
             menu_probe.scene_assets()
             (self.folder / "eb_intro_art.h").unlink()
             menu_probe.scene_assets()
@@ -258,14 +285,64 @@ class SceneAssetCacheTests(unittest.TestCase):
         manifest = self.capture_valid()
         for name in self.REQUIRED:
             self.assertIn(name, manifest["outputs"])
+        self.assertFalse(list(self.folder.rglob("*.png")))
+        with ZipFile(self.folder / FRAME_CACHE) as cache:
+            for name in self.REQUIRED:
+                if name.endswith(".png"):
+                    self.assertEqual(cache.read(manifest["outputs"][name]), b"derived:" + name.encode())
         self.scene_assets()
         self.assertEqual(self.captures, 1)
 
+    def test_loose_cache_migration_is_scoped(self):
+        self.generate(self.folder / "eb_menu_art.h")
+        outputs = {name: sha256((self.folder / name).read_bytes()).hexdigest()
+                   for name in self.REQUIRED}
+        keep = self.folder / "ebbr/keep.png"
+        keep.write_bytes(b"unrelated")
+        modified = self.folder / "ebgsb/scene-ref-2.png"
+        modified.write_bytes(b"modified")
+        outputs["ebbr/../ebbr/keep.png"] = sha256(keep.read_bytes()).hexdigest()
+        (self.folder / "scene-assets.json").write_text(json.dumps(dict(outputs=outputs)))
+        self.scene_assets(refresh=True)
+        self.assertEqual(set(self.folder.rglob("*.png")), {keep, modified})
+        self.assertEqual(modified.read_bytes(), b"modified")
+        self.scene_assets()
+        self.assertEqual(self.captures, 2)
+
+    def test_failed_capture_discards_images_and_keeps_cache(self):
+        self.capture_valid()
+        archive = (self.folder / FRAME_CACHE).read_bytes()
+        generate = self.generate
+
+        def fail(path):
+            generate(path)
+            raise ValueError("interrupted")
+
+        with patch.object(self, "generate", side_effect=fail):
+            with self.assertRaisesRegex(ValueError, "interrupted"):
+                self.scene_assets(refresh=True)
+        self.assertFalse(list(self.folder.rglob("*.png")))
+        self.assertEqual((self.folder / FRAME_CACHE).read_bytes(), archive)
+        self.scene_assets()
+        self.assertEqual(self.captures, 2)
+
     def test_missing_required_file_recaptures(self):
         self.capture_valid()
-        for name in self.REQUIRED[:7]:
+        for name in self.REQUIRED[:5]:
             with self.subTest(name=name):
                 (self.folder / name).unlink()
+                before = self.captures
+                self.scene_assets()
+                self.assertEqual(self.captures, before + 1)
+
+    def test_missing_packed_reference_recaptures(self):
+        manifest = self.capture_valid()
+        for name in self.REQUIRED[5:]:
+            with self.subTest(name=name):
+                with ZipFile(self.folder / FRAME_CACHE, "w") as cache:
+                    for key, digest in manifest["outputs"].items():
+                        if key.endswith(".png") and key != name:
+                            cache.writestr(digest, b"derived:" + key.encode())
                 before = self.captures
                 self.scene_assets()
                 self.assertEqual(self.captures, before + 1)
@@ -289,7 +366,7 @@ class SceneAssetCacheTests(unittest.TestCase):
 
     def test_altered_or_missing_scene_file_recaptures(self):
         self.capture_valid()
-        path = self.folder / "ebbr/scene-ref-1.png"
+        path = self.folder / FRAME_CACHE
         data = bytearray(path.read_bytes())
         data[0] ^= 1
         path.write_bytes(data)
@@ -566,6 +643,198 @@ class SwirlTests(unittest.TestCase):
                     swirl_windows(image)
                 with self.assertRaisesRegex(ValueError, message):
                     swirl_objects(image, {})
+
+
+def _stage_resources(folder, sources):
+    """Synthetic manifest, frame cache and text reference inside `folder`."""
+    black = Image.new("RGB", (240, 160))
+    pixels = BytesIO()
+    black.save(pixels, format="PNG")
+    png = pixels.getvalue()
+    text = b"tick 1\ntick 2\n"
+    (folder / "ebbr").mkdir(parents=True, exist_ok=True)
+    (folder / "ebbr" / "intro-timing.txt").write_bytes(text)
+    with ZipFile(folder / FRAME_CACHE, "w") as cache:
+        cache.writestr(sha256(png).hexdigest(), png)
+    manifest = dict(
+        inputs={game: sha256(image).hexdigest() for game, image in sources},
+        outputs={"ebbr/scene-ref-1.png": sha256(png).hexdigest(),
+                 "ebgsb/scene-ref-1.png": sha256(png).hexdigest(),
+                 "ebbr/intro-timing.txt": sha256(text).hexdigest()})
+    (folder / "scene-assets.json").write_text(json.dumps(manifest))
+    return png, text
+
+
+def _decoy_resources(folder, sources):
+    """A look-alike manifest beside the ROM that must never be read."""
+    png = b"decoy png bytes"
+    text = b"decoy text\n"
+    (folder / "ebbr").mkdir(parents=True, exist_ok=True)
+    (folder / "ebbr" / "intro-timing.txt").write_bytes(text)
+    with ZipFile(folder / FRAME_CACHE, "w") as cache:
+        cache.writestr(sha256(png).hexdigest(), png)
+    # Wrong patch digests: reading this copy fails construction outright.
+    manifest = dict(
+        inputs={game: "0" * 64 for game, _ in sources},
+        outputs={"ebbr/scene-ref-1.png": sha256(png).hexdigest(),
+                 "ebgsb/scene-ref-1.png": sha256(png).hexdigest(),
+                 "ebbr/intro-timing.txt": sha256(text).hexdigest()})
+    (folder / "scene-assets.json").write_text(json.dumps(manifest))
+
+
+class HardwareStageTests(unittest.TestCase):
+    """ROM-free staging: hash only the staged bytes, read only resources."""
+
+    def setUp(self):
+        # Staging notices belong in the report, not the test output.
+        output = redirect_stdout(StringIO())
+        output.__enter__()
+        self.addCleanup(output.__exit__, None, None, None)
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.sources = [("ebbr", b"rom-a"), ("ebgsb", b"rom-b")]
+        self.images = dict(self.sources)
+        self.roms = self.root / "roms"
+        self.roms.mkdir()
+        self.resources = self.root / "resources"
+        self.png, self.text = _stage_resources(self.resources, self.sources)
+        self.manifest = sha256((self.resources / "scene-assets.json").read_bytes()).hexdigest()
+
+    def replay_patch(self):
+        # stage() hardcodes the manifest directory from its own MENU_CART.
+        return patch("tools.port.hardware_test.MENU_CART",
+                     self.resources / "menu-cart.bin")
+
+    def test_fidelity_hashes_only_the_staged_rom(self):
+        staged = self.roms / "staged.gba"
+        payload = b"\x00synthetic staged cartridge\xff" * 4
+        staged.write_bytes(payload)
+        other = self.roms / "other.gba"
+        other.write_bytes(b"an unrelated synthetic buffer")
+        _decoy_resources(self.roms, self.sources)
+        with Fidelity(staged, self.sources, resources=self.resources) as checks:
+            self.assertEqual(checks.folder, self.resources)
+            self.assertEqual(checks.report["sha256"], sha256(payload).hexdigest())
+            self.assertNotEqual(checks.report["sha256"],
+                                sha256(other.read_bytes()).hexdigest())
+            self.assertEqual(checks.report["manifest_sha256"], self.manifest)
+            checks.select("ebbr")
+            # Both reference kinds resolve from resources, never from the ROM folder.
+            self.assertEqual(checks.reference("scene-ref-1.png"), self.png)
+            self.assertEqual(checks.reference("intro-timing.txt"), self.text)
+        report = json.loads((self.roms / "staged.fidelity.json").read_text())
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["sha256"], sha256(payload).hexdigest())
+        self.assertEqual(report["manifest_sha256"], self.manifest)
+
+    def test_fidelity_rejects_changed_reference_bytes(self):
+        staged = self.roms / "staged.gba"
+        staged.write_bytes(b"synthetic staged cartridge")
+        cases = (
+            ("packed frame cache",
+             lambda: self._rewrite_cache(self.png + b"\x00")),
+            ("on-disk text reference",
+             lambda: (self.resources / "ebbr" / "intro-timing.txt")
+                    .write_bytes(b"tick 1\n")),
+        )
+        for label, damage in cases:
+            with self.subTest(reference=label):
+                with (self.resources / FRAME_CACHE).open("rb") as old:
+                    cached = old.read()
+                damage()
+                with self.assertRaisesRegex(ValueError, "changed source reference"):
+                    with Fidelity(staged, self.sources, resources=self.resources) as checks:
+                        checks.select("ebbr")
+                        name = ("scene-ref-1.png" if label.startswith("packed")
+                                else "intro-timing.txt")
+                        checks.reference(name)
+                (self.resources / FRAME_CACHE).write_bytes(cached)
+                _stage_resources(self.resources, self.sources)
+
+    def _rewrite_cache(self, content):
+        with ZipFile(self.resources / FRAME_CACHE, "w") as cache:
+            cache.writestr(sha256(self.png).hexdigest(), content)
+
+    def _prior_artifacts(self, folder):
+        folder.mkdir()
+        (folder / "TEST.gba").write_bytes(b"prior cartridge image")
+        (folder / "TEST.sha256").write_text("prior checksum line\n")
+        (folder / "TEST.sav").write_bytes(b"prior save data")
+        return {p.name: p.read_bytes() for p in sorted(folder.iterdir())}
+
+    def _assert_preserved(self, folder, before):
+        self.assertEqual({p.name: p.read_bytes() for p in sorted(folder.iterdir())}, before)
+        self.assertEqual(sorted(before), ["TEST.gba", "TEST.sav", "TEST.sha256"])
+
+    def test_stage_success_publishes_checked_bytes(self):
+        folder = self.root / "stage-ok"
+        folder.mkdir()
+        rom = b"\x00" * 256 + b"synthetic non-game cartridge"
+        digest = sha256(rom).hexdigest()
+        seen = {}
+
+        def replay(checks, images, staged):
+            seen.update(checks=checks, images=images, bytes=staged.read_bytes(),
+                        parent=staged.parent)
+
+        with (self.replay_patch(),
+              patch("tools.port.hardware_test.replay", side_effect=replay)):
+            hardware_test.stage(folder, "TEST.gba", rom, self.images,
+                                "hardware-test.fidelity.json")
+        self.assertEqual((folder / "TEST.gba").read_bytes(), rom)
+        self.assertEqual((folder / "TEST.sha256").read_text(), f"{digest}  TEST.gba\n")
+        # No leaked temporary staging folder beside the published cartridge.
+        self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                         ["TEST.gba", "TEST.sha256"])
+        self.assertEqual(seen["bytes"], rom)
+        self.assertEqual(seen["images"], self.images)
+        self.assertNotEqual(seen["parent"], folder)
+        self.assertFalse(seen["parent"].exists())
+        self.assertEqual(seen["checks"].folder, self.resources)
+        self.assertEqual(seen["checks"].report["sha256"], digest)
+        report = json.loads((self.resources / "hardware-test.fidelity.json").read_text())
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(report["sha256"], digest)
+        self.assertEqual(report["cartridge"], "TEST.gba")
+        self.assertEqual(report["manifest_sha256"], self.manifest)
+        self.assertEqual(report["frames"], [])
+        self.assertFalse((folder / "hardware-test.fidelity.json").exists())
+
+    def test_stage_replay_exception_preserves_prior_artifacts(self):
+        folder = self.root / "stage-replay-error"
+        before = self._prior_artifacts(folder)
+        rom = b"\xff" * 512
+
+        def boom(checks, images, staged):
+            raise RuntimeError("replay failed")
+
+        with (self.replay_patch(),
+              patch("tools.port.hardware_test.replay", side_effect=boom)):
+            with self.assertRaisesRegex(RuntimeError, "replay failed"):
+                hardware_test.stage(folder, "TEST.gba", rom, self.images,
+                                    "hardware-test.fidelity.json")
+        self._assert_preserved(folder, before)
+        report = json.loads((self.resources / "hardware-test.fidelity.json").read_text())
+        self.assertEqual(report["status"], "failed")
+
+    def test_stage_mutated_staged_file_preserves_prior_artifacts(self):
+        folder = self.root / "stage-mutated"
+        before = self._prior_artifacts(folder)
+        rom = b"\xff" * 512
+
+        def mutate(checks, images, staged):
+            staged.write_bytes(b"mutated staged bytes")
+
+        with (self.replay_patch(),
+              patch("tools.port.hardware_test.replay", side_effect=mutate)):
+            with self.assertRaisesRegex(ValueError,
+                                        "staged cartridge changed during verification"):
+                hardware_test.stage(folder, "TEST.gba", rom, self.images,
+                                    "hardware-test.fidelity.json")
+        self._assert_preserved(folder, before)
+        report = json.loads((self.resources / "hardware-test.fidelity.json").read_text())
+        self.assertEqual(report["status"], "failed")
 
 
 if __name__ == "__main__":

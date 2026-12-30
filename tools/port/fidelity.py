@@ -2,10 +2,15 @@
 from ctypes import c_uint16
 from dataclasses import dataclass
 from hashlib import sha256
+from io import BytesIO
 import json
+from os import environ
 from pathlib import Path
+from zipfile import ZipFile
 
 from PIL import Image, ImageChops
+
+FRAME_CACHE = "scene-frames.zip"
 
 
 @dataclass(frozen=True)
@@ -68,8 +73,10 @@ class Fidelity:
                 or any(assets["inputs"][g] != h for g, h in self.sources.items())):
             raise ValueError("scene references do not match the two verified patches")
         self.outputs = assets["outputs"]
+        self.frames = None
+        self.previews = environ.get("FIDELITY_PREVIEWS") == "1"
         self.report.update(manifest_sha256=sha256(self.manifest).hexdigest(),
-                           patch_sha256=self.sources)
+                           patch_sha256=self.sources, routes=[])
 
     def select(self, game):
         if game not in self.sources:
@@ -80,10 +87,24 @@ class Fidelity:
         key = f"{self.game}/{name}"
         if self.game == "launcher" or Path(name).name != name or key not in self.outputs:
             raise ValueError(f"no {self.game} source reference for {name}")
-        path = self.folder / key
-        if sha256(path.read_bytes()).hexdigest() != self.outputs[key]:
+        expected = self.outputs[key]
+        if name.endswith(".png"):
+            # The manifest assigns each checkpoint to a title even when
+            # multiple checkpoints share identical compressed pixels.
+            if self.frames is not None:
+                data = self.frames.read(expected)
+            else:
+                with ZipFile(self.folder / FRAME_CACHE) as frames:
+                    data = frames.read(expected)
+        else:
+            data = (self.folder / key).read_bytes()
+        if sha256(data).hexdigest() != expected:
             raise ValueError(f"changed source reference: {key}")
-        return path
+        return data
+
+    def preview(self, name, image):
+        if self.previews:
+            image.save(self.folder / name)
 
     def write(self):
         self.path.write_text(json.dumps(self.report, indent=2)+"\n")
@@ -91,9 +112,17 @@ class Fidelity:
     def __enter__(self):
         self.path.with_suffix(".diff.png").unlink(missing_ok=True)
         self.write()
+        try:
+            self.frames = ZipFile(self.folder / FRAME_CACHE)
+        except Exception as error:
+            self.report.update(status="failed", error=str(error))
+            self.write()
+            raise
         return self
 
     def __exit__(self, kind, error, trace):
+        self.frames.close()
+        self.frames = None
         self.report["status"] = "failed" if kind else "passed"
         if kind:
             self.report["error"] = str(error)
@@ -111,7 +140,7 @@ class Fidelity:
         # Additive EBBR roll rounding is not a global or cross-title allowance.
         tolerance = int((self.game, scene) == ("ebbr", "ebbr-roll"))
         if isinstance(reference, str):
-            with Image.open(self.reference(reference)) as source:
+            with Image.open(BytesIO(self.reference(reference))) as source:
                 expected = source.convert("RGB")
         else:
             if live_source != self.game:
@@ -131,7 +160,12 @@ class Fidelity:
             row["reference"] = reference
         self.results.append(row)
         if largest > tolerance*8:
-            box = peak.point(lambda c: 255 if c > tolerance*8 else 0).getbbox()
+            mismatches = peak.point(lambda c: 255 if c > tolerance*8 else 0)
+            box = mismatches.getbbox()
+            y = box[1]
+            x = mismatches.crop((0, y, 240, y+1)).getbbox()[0]
+            row["first_difference"] = dict(x=x, y=y, expected=expected.getpixel((x, y)),
+                                           actual=actual.getpixel((x, y)))
             strip = Image.new("RGB", (720, 160))
             strip.paste(expected)
             strip.paste(actual, (240, 0))
@@ -159,6 +193,7 @@ class Fidelity:
     def replay(self, gba, route, advance, preview=()):
         if route.game != self.game:
             raise ValueError(f"{route.game} route {route.name} cannot run on {self.game}")
+        self.report["routes"].append(dict(game=route.game, name=route.name, segments=route.segments))
         images = []
         for tick, _, keys in route.steps():
             advance(keys, 1)

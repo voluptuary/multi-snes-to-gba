@@ -121,10 +121,9 @@ def main(checks, images, cartridge=MENU_CART):
                 raise ValueError("Beginnings did not return to the first cartridge")
             ebbr_save = save_bytes()[:8192]
             print("mGBA: standalone EBBR title, roll, bedroom, unchanged review SRAM and selector return verified")
-    path = MENU_CART.with_name("launcher-preview.png")
-    preview.crop((720, 0, 1200, 160)).save(path.with_name("selection.png"))
-    preview.resize((2400, 320), Image.Resampling.NEAREST).save(path)
-    print(f"mGBA: automatic Nintendo, credits, splash and both selections verified; {path}")
+    checks.preview("selection.png", preview.crop((720, 0, 1200, 160)))
+    checks.preview("launcher-preview.png", preview.resize((2400, 320), Image.Resampling.NEAREST))
+    print("mGBA: automatic Nintendo, credits, splash and both selections verified")
 
     # The second cartridge is selected. Unlike menu-probe-check, use
     # only buttons: no overlay, injected menu state or synthetic records.
