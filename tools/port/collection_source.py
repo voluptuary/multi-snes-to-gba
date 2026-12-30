@@ -8,15 +8,20 @@ from collection.prepare import apply
 from tools.port.contracts import ROOT
 
 
+def clean_source(*, required=True):
+    source_path = Path(environ.get("EARTHBOUND", ROOT / "build/inputs/EarthBound (USA).sfc"))
+    if not required and "EARTHBOUND" not in environ and not source_path.is_file():
+        return None
+    source = source_path.read_bytes()
+    if len(source) != 3145728 or crc32(source) != 0xdc9bb451:
+        raise ValueError("expected clean, unheadered EarthBound (USA), CRC32 DC9BB451")
+    return source
+
+
 def prepare():
     build = ROOT / "build"
-    source_path = Path(environ.get("EARTHBOUND", build / "inputs/EarthBound (USA).sfc"))
-    source = None
-    if source_path.is_file() or "EARTHBOUND" in environ:
-        source = source_path.read_bytes()
-        if len(source) != 3145728 or crc32(source) != 0xdc9bb451:
-            raise ValueError("expected clean, unheadered EarthBound (USA), CRC32 DC9BB451")
-    else:
+    source = clean_source(required=False)
+    if source is None:
         print("Using previously prepared US patch outputs; set EARTHBOUND to rebuild from source.")
     patches = Path(environ.get("TEBC_PATCHES", build / "Patches070326.zip"))
     outputs = {}

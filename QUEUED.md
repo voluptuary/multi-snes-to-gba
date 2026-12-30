@@ -54,7 +54,16 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
    current, pending, resume and phase to an independent expected `Intro`.
    Reject a repeated load. This is only the verified `$C0:75DD`
    M16/X16 DBR=$7E PBR=$C0 cold queue projection, not the flag program.
-   Do not change any source contracts or infer new event behavior. Run
+4. In the same file verify `eb_lamp_start` and `eb_lamp_step` in Unicorn.
+   Use EBBR only; read `tools/port/{beginnings_art,check_file_menu}.py`
+   (`lamp_event`/`check_lamp`) for the tables, ctypes layout and verified
+   `$F8:6EC5` and `$C4:1EFF/1FFF/7044` M16/X16 DBR=$7E PBR=$F8/$C4
+   respectively. Use the known integer target (7980,3416), packed vectors
+   and slopes from `lamp_event` in non-overlapping RAM. Compare all 177
+   successful steps byte-for-byte to host C, then two stationary zero
+   returns. Independently assert final x=`0x1f39edf6`, y=`0x0d526e00`
+   and no changes to hero, ROM-derived table copies or SRAM.
+   Do not change source contracts or infer new event behavior. Run
    `make -C port reset-thumb-check menu-check` plus shared gates.
 
 **Result:** —
@@ -64,8 +73,9 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 **Status:** PENDING
 
 **Goal:** Prevent incomplete cached asset manifests from silently dropping
-one game's reference set. Edit only `tools/port/menu_probe.py`,
-`tools/port/test_fidelity.py` and this slot. Read `scene_assets`,
+one game's reference set; guard clean-source delta checks.
+Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
+`tools/port/test_collection_source.py` and this slot. Read `scene_assets`,
 `tools/port/menu_art.py`, `tools/port/fidelity.py`. No CPU contracts.
 
 1. Factor cached output validation out of `scene_assets`. Require all three
@@ -78,12 +88,21 @@ one game's reference set. Edit only `tools/port/menu_probe.py`,
 2. Add synthetic temporary-directory tests for a valid cache, a missing
    title or timing file, one game's missing scene entries, an altered byte,
    a missing file, malformed paths and malformed output types. No real cache
-   changes in unit tests. Do not hardcode image counts or weaken replay.
+   changes in unit tests. Update the existing mock generator in
+   `test_cache_revalidates_inputs_and_generated_bytes` to provide the new
+   required structure. Do not hardcode image counts or weaken replay.
 3. In `tools/port/test_fidelity.py`, fix the existing synthetic "diagonal"
    input (`right+left` is contradictory) to `up+right` with expected GBA
    mask 80. Preserve separate opposing-direction coverage where present.
    Assert the chronological mock calls for `advance`, not only their totals.
-4. Run `python3 -m unittest -v tools.port.test_fidelity`, `make collection-check`
+4. Read `tools/port/collection_source.py`. Add isolated tests under the
+   existing temporary root verifying `clean_source()` requires a real input
+   even when cached patched outputs exist. Absent default is `None` only
+   with `required=False`; explicit missing path raises in both modes.
+   Invalid default size/CRC must fail in both modes, never silently fall
+   back. No real cartridge input, generated outputs or production changes
+   to the delta workflow.
+5. Run `python3 -m unittest -v tools.port.test_fidelity tools.port.test_collection_source`, `make collection-check`
    and shared gates. Report capture/reuse and both title results separately.
 
 **Result:** —
@@ -112,7 +131,11 @@ and this slot. Read latest `PROGRESS.md`, `tools/port/collection_source.py`,
    +220 vs +200 review clocks; distinguish verified projection from script
    interpretation. Include the EBBR room preview file and any subsequently
    verified door work in the appropriate manual steps.
-3. Check links and CLI examples. Run `python3 -m unittest tools.port.test_collection_source
+3. Read `tools/port/collection_delta.py`; document `make collection-patch-check`,
+   its temporary output and `build/native/patch-check.fidelity.json`.
+   The existing reader is separate from the new encoder, not an external
+   clean-room patcher. Do not publish any generated data or claim release.
+4. Check links and CLI examples. Run `python3 -m unittest tools.port.test_collection_source
    tools.port.test_fidelity` plus shared gates. No ledger or code edits.
 
 **Result:** —

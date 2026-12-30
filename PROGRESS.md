@@ -1321,3 +1321,19 @@ from door approach through contact. Probe: 765 comparisons, all EBBR
 579/579 and EBGSB 183/183 PNGs. Standalone: 594 comparisons; native
 binary 435,100 bytes. The development boundary is before the battle
 swirl; combat, audio and gameplay saving are not implemented.
+
+### Development-only single-BPS round trip
+
+`make collection-patch-check` now requires the actual unheadered US source.
+The bounded-match BPS encoder emitted one 163,418-byte temporary delta
+against `DC9BB451`. The existing `collection.prepare.apply` reader applied
+it with only the US source and the delta as arguments. All 524,288 bytes
+matched the standalone native link; 1,042 SourceRead and 12,240 SourceCopy
+bytes came from the US image. mGBA opened the **applied** file, not the
+original link. `build/native/patch-check.fidelity.json` recorded 594 checks:
+launcher 4, EBBR 580, EBGSB 10. Temporary patch and applied file removed.
+
+`make`, the patch target (including four new synthetic interoperability
+tests) and `git diff --check` passed. This is not an independent third-party
+patcher test or a release. The current SNES reader caps output at 8 MiB;
+revisit this before larger cartridge builds. No release artifact generated.

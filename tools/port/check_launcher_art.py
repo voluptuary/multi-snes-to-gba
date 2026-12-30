@@ -12,14 +12,14 @@ from tools.port.menu_art import suggestions, verified_images
 from tools.port.scene_checks import Playback
 
 
-def main(checks, images):
-    rom = MENU_CART.read_bytes()
+def main(checks, images, cartridge=MENU_CART):
+    rom = cartridge.read_bytes()
     linked = MENU_CART.with_name("menu-cart.bin").read_bytes()
     if (rom[:4] != linked[:4] or rom[192:] != linked[192:].ljust(len(rom)-192, b"\xff")
             or rom[160:178] != b"EARTHBOUND  BECE00" or (sum(rom[160:190])+25) & 255):
         raise ValueError("unexpected header, foreign program or non-erased padding")
     gba = CDLL(str(BUILD / "test.so"))
-    if gba.gba_open(bytes(MENU_CART)):
+    if gba.gba_open(bytes(cartridge)):
         raise RuntimeError("could not open the standalone development cartridge")
 
     playback = Playback(gba, checks)
