@@ -88,7 +88,7 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 
 ## flint
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** When quota permits, add ROM-free hardware staging tests in
 `tools/port/test_fidelity.py` only, plus this slot. Read `hardware_test.py`,
@@ -107,7 +107,40 @@ header/logo, no `build/` or `hardware-test/` access.
 3. Run `python3 -m unittest tools.port.test_fidelity` and shared gates.
    No production edits or new dependencies. Preserve prior notes.
 
-**Result:** —
+**Result:** Added ROM-free staging coverage in `tools/port/test_fidelity.py`
+only (plus this slot): two synthetic builders (`_stage_resources` writes a
+manifest, `scene-frames.zip` and `ebbr/intro-timing.txt`; `_decoy_resources`
+writes a look-alike beside the ROM with wrong patch digests) and the new
+`HardwareStageTests` (5 tests, temporary dirs + `unittest.mock` only).
+(1) `Fidelity(staged, sources, resources=...)` runs with the staged ROM in a
+sibling directory that also holds the decoy manifest/frame cache/text
+reference: construction succeeds (the decoy would fail it), `checks.folder`
+is the resources directory, `report["sha256"]` equals the staged payload
+digest and not a neighbouring buffer's, `report["manifest_sha256"]` equals
+the resources manifest digest, and both the packed PNG and the on-disk text
+reference resolve from resources with exact bytes. Changed reference bytes
+are rejected: a frame-cache entry rewritten under its recorded digest and a
+truncated `intro-timing.txt` each raise `changed source reference`.
+(2) `hardware_test.stage` with `MENU_CART` patched to the synthetic
+resources directory and `replay` mocked: success publishes the exact bytes,
+writes `<name>.sha256` as `"<digest>  <name>\n"`, leaves only the cartridge
+and checksum in the staging folder (no leaked temp directory), hands the
+staged bytes/images/instance to `replay`, and records
+`status=passed`, `sha256`, `cartridge=TEST.gba`, `manifest_sha256` and an
+empty `frames` list in the resources report while writing no report into the
+staging folder. With a fresh directory per case, a `replay` exception and a
+`replay` that mutates the staged file each raise while a prior `TEST.gba`,
+`TEST.sha256` and adjacent `TEST.sav` stay byte-identical and no temp folder
+leaks (only the failure report differs; both asserted `status=failed`).
+PASS: `python3 -m unittest -v tools.port.test_fidelity` (27 tests, 0 skips,
+1.514s), `make`, `make -C port contracts`, `git diff --check`. Limitation:
+synthetic host-only coverage, no emulator/hardware/ROM/header runs; no
+production, Makefile, ledger, `build/` or `hardware-test/` edits (both
+directories untouched by these tests). `tools/port/test_fidelity.py` left
+unstaged: it already carries inherited uncommitted FRAME_CACHE/zip-reference,
+preview and cache-migration work, and these tests need the equally
+uncommitted `fidelity.py` frame-cache reader, so my hunks cannot be staged
+green without staging another agent's files.
 
 ### Previous flint assignment — cache and mask tests
 
