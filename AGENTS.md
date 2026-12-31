@@ -72,8 +72,10 @@ ledger contracts only after the relevant compilation and verification pass.
 - Check `git status --short`, `git diff --stat`, staged changes, and the
   baseline before editing. Preserve changes you did not make.
 - Stage explicit paths or hunks. Never use `git add -A` in this shared tree.
-- Commit locally after scoped checks pass. Only the main engineer may push,
-  and only when the user explicitly asks for that push.
+- Commit locally after scoped checks pass. Push is allowed, but never push
+  files that are already excluded or must not be published (ROMs, patches,
+  extracted assets, generated cartridges, credentials, passwords, or private
+  account data).
 - Inspect intended content, including archives, rather than relying on
   extensions or ignore rules. Do not publish compiled binaries, ROM images,
   credentials, or private account data.
