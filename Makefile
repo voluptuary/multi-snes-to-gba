@@ -4,7 +4,8 @@
 #   make usa / eur  build one region
 #   make disasm     regenerate src/ from the ROMs + config/ annotations
 #                   (names are carried SMB1 -> Lost Levels and USA -> EUR)
-#   make progress   refresh PROGRESS.md (also done by `make disasm`)
+#                   progress snapshots go to docs/historical/progress/
+#   make progress   refresh the EarthBound evidence-log header
 #   make assets     extract graphics, sprites, palettes and samples from your ROM (docs/assets.md)
 #   make app        build the native program (port/README.md)
 #   make emu        build the snes9x libretro core for tools/emu (docs/emulator.md)

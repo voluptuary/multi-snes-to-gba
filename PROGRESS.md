@@ -6,6 +6,8 @@ Purpose: record verified EarthBound native-port contracts, comparisons, coverage
 
 ## Flag & Bank Ledger
 
+
+
 Track entry widths in `docs/flag-ledger.tsv` and re-read before editing any lifted routine.
 
 ### EBBR / EBGSB cold reset and opening verification

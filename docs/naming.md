@@ -87,7 +87,7 @@ Repeated names get `_2`, `_3` ... in address order.
 ### RAM words
 
 `config/ram/<game>.txt` lists `ADDR[-END] Word`. Give an address a word only
-when its meaning is known from the code, and keep the RAM map in `wiki/` in
+when its meaning is known from the code, and keep the RAM map in `docs/historical/wiki/` in
 step. Some scenes (title demo, battle mode, endings, overworld) reuse the same
 addresses for other things: `own REGEX shared ...` lists the routines and the
 addresses whose word still holds there.

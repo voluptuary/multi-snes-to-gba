@@ -1,7 +1,7 @@
 # RAM vocabulary for derived label names (Super Mario Bros. 3).
 # ADDR[-END] Word   - used by tools/disasm/autoname.py to turn an address into a
 # word, e.g. "STA $0756" -> ..._SetPowerup.  Meanings are those of the RAM map
-# article in wiki/; an address without an entry appears as its number.
+# article in docs/historical/wiki/; an address without an entry appears as its number.
 # own REGEX shared ADDR[-END] ...: routines matching REGEX use memory their own
 # way; only the listed addresses keep their word there, the rest stay numbers.
 own SMB3_(Title|Ending|MsgScene|WorldMap|RunTitle|BattleMode|Battle_|2P|Map|DrawMap) shared 0015-001C 0028 0036-0038 00F2-00F9 0100-03FF 0414-042F 070A 0715-0748 0782-078B 0800-1AFF 1D80-1EFF

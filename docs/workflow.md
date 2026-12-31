@@ -3,7 +3,7 @@
 All knowledge goes into `config/<region>/*.cfg`. Files are read in name order. After editing:
 
 ```bash
-make disasm   # regenerate src/, progress/, docs/generated/, PROGRESS.md
+make disasm   # legacy: regenerate Mario sources, configs, docs/generated/ and docs/historical/progress/
 make          # both ROMs must still say OK
 ```
 

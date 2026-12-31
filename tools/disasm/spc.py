@@ -744,7 +744,7 @@ def main():
             "songs": sum(len(set(st.music.pointer_table(a)) - {0}) for a, _ in st.cfg.songs),
             "effects": sum(len(set(st.music.pointer_table(a, set(effects) - {a})) - {0}) for a in effects),
             "names": len(st.cfg.names), "names_by_rule": len(st.auto)}
-    with open(os.path.join(ROOT, "progress", "sound.json"), "w") as fh:
+    with open(os.path.join(ROOT, "docs", "historical", "progress", "sound.json"), "w") as fh:
         json.dump(stats, fh, indent=1)
         fh.write("\n")
 

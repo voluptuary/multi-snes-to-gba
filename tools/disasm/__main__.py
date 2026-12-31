@@ -132,8 +132,9 @@ def main(argv=None):
             else:
                 p += 1
     write_data_map(regions, args.region)
-    os.makedirs(os.path.join(ROOT, "progress"), exist_ok=True)
-    with open(os.path.join(ROOT, "progress", f"{args.region}.json"), "w") as fh:
+    progress_dir = os.path.join(ROOT, "docs", "historical", "progress")
+    os.makedirs(progress_dir, exist_ok=True)
+    with open(os.path.join(progress_dir, f"{args.region}.json"), "w") as fh:
         json.dump(stats, fh, indent=1, sort_keys=True)
         fh.write("\n")
     os.makedirs(os.path.join(ROOT, "build", args.region), exist_ok=True)
@@ -165,7 +166,7 @@ def main(argv=None):
             fh.write(f"| `${pc_to_snes(a):06X}` | `${pc_to_snes(b - 1):06X}` | {r['insns']} | "
                      f"{'yes' if r['self_contained'] else 'no'} | {r['last']} | {r['ptr_refs']} |\n")
     stats["unused_candidates"] = len(cands)
-    with open(os.path.join(ROOT, "progress", f"{args.region}.json"), "w") as fh:
+    with open(os.path.join(ROOT, "docs", "historical", "progress", f"{args.region}.json"), "w") as fh:
         json.dump(stats, fh, indent=1, sort_keys=True)
         fh.write("\n")
     if not args.quiet:
