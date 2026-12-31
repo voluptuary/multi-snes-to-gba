@@ -225,6 +225,28 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 
 **Status:** PENDING
 
+**Goal:** Stress the conservative limits of the new return-width analysis.
+Only edit new `tools/port/test_return_limits.py` and this slot. Read
+`tools/disasm/{return_widths,hirom,opcodes}.py`. Test `ReturnWidths.summary`
+using `hirom.offset`, synthetic 64 KiB inputs at canonical C0 addresses,
+no game bytes. Use `ALL` for all four possible P & $30 values. Require
+`ALL` for an indirect jump, XCE, wrong RTS/RTL kind, an immediate of
+unknown width, a branch into an operand, an unresolved recursive cycle
+without a forced width after the call, and a straight-line body beyond
+the analysis limit. Include a control where REP #$30 *after* a call to
+an opaque target establishes both bits again, and a paired return where
+only the M bit is common. Test that cache keys distinguish return kinds
+and incoming M/X sets. This task covers refusal/ambiguity in the analysis,
+not gameplay, compiler lowering or instruction-emitter changes. Run
+`python3 -m unittest -v tools.port.test_return_limits` and shared checks.
+No shared build outputs, production or ledger changes.
+
+**Result:** Pending.
+
+### Archived HiROM trace tests
+
+**Archived status:** DONE (`c9fd5fa`)
+
 **Goal:** Add ROM-free tests in a new `tools/port/test_hirom_frontend.py`
 only. Read `tools/disasm/hirom.py` and `tools/port/earthbound_profile.py`.
 Use synthetic images with explicit `trace` roots, not the real engine
