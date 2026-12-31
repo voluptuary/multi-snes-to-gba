@@ -34,6 +34,80 @@ def compile_body(body: str, *, calls=None) -> str:
 
 
 class NativeLeafTests(TestCase):
+    def test_descending_word_stores(self):
+        body = ("c2 31 a2 04 00 8a 69 02 00 9d 00 28 ca ca 10 f5 "
+                "a2 02 00 a9 fe ff 9d 00 29 9e 00 2a ca ca 10 f6 60")
+        code, slots = compile_frameless(body, "RTS")
+        self.assertEqual(slots, (0x2800, 0x2802, 0x2804, 0x2900, 0x2902, 0x2a00, 0x2a02))
+        library, call = self.host_probe_leaf(code)
+        buffer, out = self.guarded_out(0x1d00, 0, 0xc3, *([0x5555]*7))
+        self.assertEqual(call(1, 2, 3, out), 0xfffe)
+        self.assertEqual(out[:10], [0xfffe, 3, 0x80, 2, 4, 6, 0xfffe, 0xfffe, 0, 0])
+        self.assert_guards(buffer)
+        for before, after in (("04 00", "05 00"), ("00 28", "fc ff"), ("10 f5", "10 f6"),
+                              ("ca ca", "ca ea"), ("00 2a", "01 29"), ("c2 31", "c2 31 38")):
+            with self.assertRaises(UnsupportedLeaf):
+                compile_frameless(body.replace(before, after), "RTS")
+
+    def test_pretested_parallel_word_fills(self):
+        body = "c2 31 a0 00 00 80 0d 98 0a aa 9e 00 21 a9 ff ff 9d 00 22 c8 c0 02 00 90 ee 6b"
+        code, slots = compile_frameless(body, "RTL")
+        self.assertEqual(slots, (0x2100, 0x2102, 0x2200, 0x2202))
+        library, call = self.host_probe_leaf(code)
+        buffer, out = self.guarded_out(0x1d00, 0, 0xc0, 1, 2, 3, 4)
+        self.assertEqual(call(0, 0, 0, out), 0xffff)
+        self.assertEqual(out[:7], [2, 2, 0x43, 0, 0, 65535, 65535])
+        self.assert_guards(buffer)
+        for before, after in (("00 22", "03 21"), ("00 22", "fe ff"), ("02 00", "00 00"),
+                              ("c8 c0", "88 c0"), ("90 ee", "90 ef")):
+            with self.assertRaises(UnsupportedLeaf):
+                compile_frameless(body.replace(before, after), "RTL")
+
+    def test_rep_join_keeps_hidden_accumulator_and_path_flags(self):
+        code, _ = compile_frameless("c2 31 f0 04 e2 20 a9 ff c2 20 6b", "RTL")
+        library, call = self.host_probe_leaf(code)
+        for flags, expected, status in ((0x40, 0x12ff, 0xc0), (0x42, 0x1234, 0x42)):
+            buffer, out = self.guarded_out(0x1d00, 0, flags)
+            self.assertEqual(call(0x1234, 5, 6, out), expected)
+            self.assertEqual(out[:3], [5, 6, status])
+            self.assert_guards(buffer)
+        for mask in ("e2 30", "e2 10"):
+            with self.assertRaisesRegex(UnsupportedLeaf, "inconsistent width"):
+                compile_frameless(f"c2 31 f0 02 {mask} c2 20 6b", "RTL")
+
+    def test_overlapping_mvn_propagates_the_zero_seed(self):
+        body = "c2 31 9c 00 28 a2 00 28 a0 01 28 a9 03 00 54 7e 7e a9 00 80 60"
+        code, slots = compile_frameless(body, "RTS")
+        self.assertEqual(slots, (0x2800, 0x2802, 0x2804))
+        library, call = self.host_probe_leaf(code)
+        buffer, out = self.guarded_out(0x1d00, 0, 0x41, 0xffff, 0xffff, 0xabcd)
+        self.assertEqual(call(1, 2, 3, out), 0x8000)
+        self.assertEqual(out[:6], [0x2804, 0x2805, 0xc0, 0, 0, 0xab00])
+        self.assert_guards(buffer)
+        for before, after in (("01 28", "02 28"), ("7e 7e", "7f 7e"), ("03 00", "ff ff")):
+            with self.assertRaises(UnsupportedLeaf):
+                compile_frameless(body.replace(before, after), "RTS")
+
+    def test_m8_does_not_shorten_index_stores(self):
+        code, slots = compile_frameless("c2 31 e2 20 8e 10 20 8c 12 20 c2 20 6b", "RTL")
+        library, call = self.host_probe_leaf(code)
+        buffer, out = self.guarded_out(0x1d00, 0, 0xc3, 0, 0)
+        call(0, 0x1234, 0xabcd, out)
+        self.assertEqual(out[:5], [0x1234, 0xabcd, 0xc2, 0x1234, 0xabcd])
+        self.assert_guards(buffer)
+
+    def test_bra_skips_word_path_while_accumulator_is_short(self):
+        code, _ = compile_frameless("c2 31 f0 06 e2 20 a9 80 80 05 a9 34 12 e2 20 c2 20 6b", "RTL")
+        library, call = self.host_probe_leaf(code)
+        for z, expected, flags in ((0, 0xab80, 0xc0), (2, 0x1234, 0x40)):
+            buffer, out = self.guarded_out(0x1500, 0, z | 0x41)
+            self.assertEqual(call(0xab00, 3, 4, out), expected)
+            self.assertEqual(out[:3], [3, 4, flags])
+            self.assert_guards(buffer)
+        for body in ("80 01 ea", "f0 01 a9 12 00", "80 20", "f0 02 e2 20 a9 12"):
+            with self.assertRaises(UnsupportedLeaf):
+                compile_frameless(f"c2 31 {body} 6b", "RTL")
+
     def host_probe(self, code):
         so = Path(self.enterContext(TemporaryDirectory())) / "probe.so"
         run(["cc", "-std=c11", "-Werror", "-Wall", "-Wextra", "-shared", "-fPIC",

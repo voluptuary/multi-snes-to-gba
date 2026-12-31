@@ -24,6 +24,31 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_extended_pair_requires_all_callers_to_store_both_words(self):
+        child = "c2 31 0b 7b 69 f2 ff 5b a5 1c 8d 00 20 a5 1e 8d 02 20 2b 60"
+        pair = "85 0e a5 06 85 10 20 30 01"
+        image, graph = program(pair+" 6b", child)
+        leaf, _, slots = CallGraph(image, graph.insns).resolve(0xc00130)
+        self.assertEqual(leaf.dp_args, (14, 16))
+        with self.assertRaisesRegex(UnsupportedLeaf, "escapes WRAM"):
+            leaf.addresses(slots, 0x1fef)
+        for body in ("f0 06 "+pair, pair+" 20 30 01", pair.replace("85 10", "85 12")):
+            image, graph = program(body+" 6b", child)
+            with self.assertRaises(UnsupportedLeaf):
+                CallGraph(image, graph.insns).resolve(0xc00130)
+
+    def test_low_wram_below_nested_frames(self):
+        prefix = "c2 31 0b 48 7b 69 f0 ff 5b 68 "
+        image, graph = program(prefix+"22 30 01 c0 2b 6b", prefix+"ad fe 1b 2b 6b")
+        leaf, _, slots = CallGraph(image, graph.insns).resolve(0xc00110)
+        self.assertEqual(leaf.addresses(slots, 0x1c20), (0x1bfe,))
+        with self.assertRaisesRegex(UnsupportedLeaf, "DP arena"):
+            leaf.addresses(slots, 0x1c1f)
+        for address in ("ff 1b", "00 1c", "fe 1f"):
+            image, graph = program(f"ad {address} 6b")
+            with self.assertRaisesRegex(UnsupportedLeaf, "reserved scalar"):
+                CallGraph(image, graph.insns).resolve(0xc00110)
+
     def test_word_immediate_after_short_accumulator_call(self):
         image, _ = program("e2 20 a9 23 22 30 01 c0 09 00 04 6b", "c2 31 6b")
         graph = trace(image, [(0xc00100, 0)], {}, infer_returns=True)

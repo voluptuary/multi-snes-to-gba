@@ -19,7 +19,7 @@ def bind_probe(image: bytes, leaf: Leaf):
     inherited = {addr for child in leaf.callees.values() for addr in child.reads}
     cells = set(inherited)
     frame = frame_setup(image, leaf)[1]
-    arguments = set()
+    arguments = set(leaf.dp_args)
     for _, op, mode, address in scalar_code(image, leaf):
         if mode == "words":
             cells.update(address)
@@ -36,9 +36,7 @@ def bind_probe(image: bytes, leaf: Leaf):
     views = frozenset(p for p in cells-inherited if p & 1 and p-1 in cells and p+1 in cells)
     slots = tuple(sorted(cells-views))
     for addr in slots:
-        # The host shim uses $00..07. Reserve the private DP and stack
-        # arena; sub-$100 scratch is below every permitted caller frame.
-        if (addr < 8 or 0xff <= addr < 0x2000 or addr == 0xffff
+        if (addr < 8 or 0x1bff <= addr < 0x2000 or addr == 0xffff
                 or (addr-1 in cells and addr-1 not in views)):
             raise UnsupportedLeaf(f"${leaf.start:06X}: overlapping or reserved scalar")
     depth = frame + max(
@@ -56,12 +54,25 @@ class CallGraph:
     def __init__(self, image, insns):
         self.image, self.insns = image, insns
         self.contracts = defaultdict(set)
-        for ins in insns.values():
+        self.callers = defaultdict(list)
+        self.targets = {ins.target for ins in insns.values() if ins.target is not None}
+        for pc, ins in insns.items():
             if ins.mnem in ("JSR", "JSL") and ins.target is not None:
                 self.contracts[ins.target+0xc00000].add((ins.mnem, ins.m, ins.x))
+                self.callers[ins.target+0xc00000].append(pc)
         self.compiled = {}
         self.blocked = {}
         self.edges = {}
+
+    def passes_word_pair(self, site):
+        if any(pc in self.targets for pc in range(site-5, site+1)):
+            return False
+        for pc, op, pos in ((site-6, "STA", 14), (site-4, "LDA", None), (site-2, "STA", 16)):
+            ins = self.insns.get(pc)
+            if (not ins or ins.m or ins.x or (ins.mnem, ins.mode, ins.size) != (op, "dp", 2)
+                    or (pos is not None and ins.operand != pos)):
+                return False
+        return True
 
     def scan(self, address):
         contracts = self.contracts.get(address, ())
@@ -117,6 +128,10 @@ class CallGraph:
             nxt = decoded[i+1][0] if i+1 < len(decoded) else candidate.end-int(not candidate.frameless)
             if not ins or (op, mode, nxt-loc) != (ins.mnem, ins.mode, ins.size):
                 raise UnsupportedLeaf(f"${loc:06X}: inconsistent decode")
+        frame = frame_setup(self.image, candidate)[1]
+        if (frame and any(row[1:] == ("LDA", "dp", frame+16) for row in decoded)
+                and all(self.passes_word_pair(site) for site in self.callers[address])):
+            candidate = replace(candidate, dp_args=(16,))
         return candidate
 
     def resolve(self, address, path=()):

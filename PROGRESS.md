@@ -2081,3 +2081,68 @@ Standalone SHA-256 `ccc476ed4bfe5672d0876cb60d85f34987533650bae314317b2502486d80
 Probe SHA-256 `3a3874aff7b4a1e2f3bce4a2a88b5a7b7e0229c97b44fa88195fbe1ff6d8f0c6`.
 These links exercise existing cartridge paths. New scalar probes remain
 separate from cartridge gameplay. See HANDOFF.md for unresolved callers.
+
+## 2026-12-31 — branch widths and WRAM initialization
+
+The compiler had followed an impossible fallthrough at $C0:7510. Both
+SNES9x traces now cover both mismatch branches to $C0:7512 in M16 and
+the matching record's BRA to $C0:7524 in M8. X remains 16-bit. The
+independent test selects a one-record sector from each verified patch
+and checks each path's PCs, widths, banks and returned kind. The generic
+$C0:7477 scalar probe still rejects the indirect read at $C0:74AA.
+
+Compared with the previous verified object reports, EBBR advanced from
+82 to 90 of 998 entries (303,213 cases) and EBGSB from 72 to 80 of
+931 (290,630 cases). No verified addresses were lost. 1,759 entries
+remain outstanding. Both patches added the same eight M16/X16 entries
+under DBR $7E and their canonical program banks.
+
+| Entry | Cases per patch | Checked effect |
+|---|---:|---|
+| $C0:0000 | 19,736 | Overlapping MVN propagates a zero byte through $280C..$2848 and preserves $2849 |
+| $C0:1A69 | 43,921 | Thirty iterations initialize three disjoint word arrays, X=58 and Y=30 at exit |
+| $C0:927C | 127,169 | Five descending loops and the call to $C0:0000, 262 compared words |
+| $C0:AE4C | 1,444 | A, X and Y stores at $1ACC, $1ACE and $1AD2 |
+| $C0:AE56 | 722 | A store at $1AD4 |
+| $C0:B65F | 2,527 | STX/STY retain both bytes while M8 is active |
+| $C1:AD0A | 1,805 | All 12 direct sites per patch store the pair at incoming D+$0E and D+$10 |
+| $C2:EACF | 1,083 | Byte masks and conditional reads at $1B9E and $AEC2 |
+
+The probe rejects low words overlapping the maximum nested frame at the
+actual D and rejects arguments outside the WRAM mirror. Descending index
+tables require clear carry, even initial X, two decrements and BPL to
+the first store sequence. Repeated ADC #2 stays in range and leaves C/V
+clear. The final decrement leaves X=$FFFE and sets N before the next
+instruction. Existing linked routines and isolated probes can cover the
+same source address, including $C0:B65F.
+
+Use the same verified input hashes as the preceding section. Reproduce
+in an isolated checkout with the local inputs and tools.
+
+```sh
+export PATH="$PWD/build/usr/bin:$PATH"
+make
+make -C port contracts
+python3 -m unittest tools.port.check_native_branches
+python3 -m unittest discover -s tools/port -t . -p 'test_*.py'
+for rom in "build/01 EBBR.sfc" "build/02 EBGSB.sfc"; do
+    python3 -m tools.port.snes_to_gba --rom "$rom" --require C0927C --require C01A69 --require C00000 --require C0AE4C --require C0AE56 --require C0B65F --require C1AD0A --require C2EACF || exit 1
+done
+make collection-recompile collection-check
+git diff --check
+```
+
+| Patch | Thumb SHA-256 | Object SHA-256 |
+|---|---|---|
+| EBBR | `27a74acbd6b0bebae7f2c5cbac8dafd76949b058cd72a1b3fa1a1ea1d6011add` | `c884d6f32495ac2ecf0e0a73f4f40adcd7a846f6e42952b47f95536ebf794dee` |
+| EBGSB | `2ae7bf7c7707856057b04453deb2e5e26f65a04c688632ebf8a489a674c9655b` | `283d8524f606413eff8b144faace5c262bd59f9ebbe553102e65feee652eef2f` |
+
+All commands above passed, including 262 unit tests and the separate
+SNES9x branch test. The two live routes matched 11,122 EBBR and 39,773
+EBGSB automatic calls. Each title exercised $C0:0000, $C0:1A69 and
+$C0:927C once and $C0:B65F twice. EBBR also exercised $C0:AE4C and
+$C0:AE56 481 times each. Other new entries have isolated coverage only.
+The development cartridge hashes match the previous section. The links
+passed 3,759 standalone and 1,410 probe frame comparisons, 1,152 walk
+frames per title and 129 reset cases per title per link. These checks
+cover the current development routes. Full gameplay remains unverified.

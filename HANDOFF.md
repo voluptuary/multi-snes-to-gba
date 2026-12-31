@@ -9,10 +9,21 @@ The isolated object comparisons and hashes are in PROGRESS.md. No manual
 worker slot was taken. The running scheduler owns its manifest. Recompute
 discovery from each verified patch before using any batch totals.
 
+Resume assignment A at the next dependency of $C0:B67F. After the
+$C0:927C initialization loops it calls $C0:1A86 at $C0:B68B. Both
+patches enter $C0:1A86 with REP #$31, LDX #0 and BRA to CPX #$0380
+at $C0:1A95. The first comparison is M16 and later comparisons are M8
+after SEP #$20. X stays 16-bit. Prove the first test separately and
+the bounded INX back edge before accepting the byte fill. Check the
+hidden B byte, final CPX flags, REP #$20 return and the entire write
+span $7E:467E..$49FD including neighboring guards. Keep arbitrary
+mixed-width joins rejected. Run the commands in PROGRESS.md plus
+`--require C01A86` on each patch if newly supported.
+
 * The first unresolved edge from 85 distinct EBBR entries ultimately reaches
   $F8:9A7C. Only constant callers $F8:9A55 and $F8:9A60 passed. $F8:9A2E
   now stops at the external D+$16 store at $F8:9A35. The $C3:E7E3 check
-  against #$FFFF does not bound the other values. EBGSB has 37 blocked
+  against #$FFFF does not bound the other values. EBGSB has 39 blocked
   callers leading to $C3:E7F4, where ASL/TAX selects a whole word.
   Prove the producing stores and index domains separately for each patch.
 * On both patches $C0:8756 starts with SEP #$20 (M8 or M16, X16).
@@ -20,12 +31,20 @@ discovery from each verified patch before using any batch totals.
   D+$7B at $C0:841D (24 distinct blocked callers per title). The path sets
   D and DBR to zero before JSR and polls $4212. It needs a real hardware
   binding and a DP contract outside the normal probe arena.
-* Both patches still reject $C1:DC1C at $C1:86B1 (return ABI) and
-  $C1:DC66 through $C1:AD0A at $C1:AD16 (external DP). $C0:7526 still
-  depends on $C0:7477. At $C0:74B6 the taken edge enters $C0:74BE
-  with M16 while the fallthrough sets M8 and branches away at $C0:74BC.
-  Recover the incoming edge state before decoding $C0:74C4. Check the
-  indirect reads, loop termination and M8 return before admitting the caller.
+* The decoder was following an impossible fallthrough after BRA. On both
+  patches $C0:74E1 and $C0:74F6 branch to $C0:7512 in M16. $C0:7510
+  branches directly to $C0:7524 in M8. Reproduce all three paths with
+  `python3 -m unittest tools.port.check_native_branches`. $C0:7477 still
+  needs a bounded indirect read at $C0:74AA for scalar compilation. Its
+  existing linked eb_map_object binding uses map_sectors in compile_field.py
+  and check_objects in check_field.py. Preserve the M8 return and restrict
+  callers to the converted 1,280 sectors.
+* $C1:AD0A now passes on both patches. $C1:DC66 and $C1:DC1C reach
+  $C1:86B1. The RTS at $C1:87E6 dispatches indirectly after PEA #$87E6
+  and a pushed target minus one. Its continuation at $C1:87E7 jumps to
+  $C1:8754. The outer PLD/RTL is at $C1:8B2A. Prove the handler set
+  before following this dispatch. The foreground specialization in
+  docs/collection-intros.md covers only selected scripts.
 
 Standalone rebase resolved: caption drawing now fits the original schedule
 at conservative Game Pak timing. No active manual handoff.

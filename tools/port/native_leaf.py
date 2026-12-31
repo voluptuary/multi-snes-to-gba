@@ -42,6 +42,12 @@ class Leaf:
     entry_m: tuple[int, ...] = (16,)  # Observed callers; REP normalizes A before any use.
 
     def addresses(self, slots, direct_page):
+        if any(direct_page+offset+2 > 0x2000 for offset in self.dp_args):
+            raise UnsupportedLeaf(f"${self.start:06X}: DP argument escapes WRAM mirror")
+        for address in slots:
+            if address < 0x2000 and address+2 > direct_page-self.frame_bytes:
+                raise UnsupportedLeaf(f"${self.start:06X}: scalar ${address:04X} overlaps "
+                                      f"DP arena at D=${direct_page:04X}, depth={self.frame_bytes}")
         return slots + tuple(direct_page+offset for offset in self.dp_args)
 
 
@@ -71,16 +77,26 @@ def frame_setup(image: bytes, leaf: Leaf) -> tuple[int, int, bool]:
     return pos+5+int(saved), size, saved
 
 
+def incoming_width(image, pc, m8, x8):
+    offset = pc-0xc00000
+    if m8 and not x8 and offset >= 0 and image[offset:offset+2] in (b"\xc2\x20", b"\xe2\x20"):
+        return False, False
+    return m8, x8
+
+
 def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
     offset, _, _ = frame_setup(image, leaf)
     begin, end = leaf.start+offset, leaf.end
     pending = [(begin, False, False)]
     states = {}
     decoded = {}
+    covered = set()
     while pending:
         pc, m8, x8 = pending.pop()
+        if not begin <= pc < end:
+            raise UnsupportedLeaf(f"${pc:06X}: escaping edge")
         while begin <= pc < end:
-            state = (m8, x8)
+            state = incoming_width(image, pc, m8, x8)
             if pc in states:
                 if states[pc] != state:
                     raise UnsupportedLeaf(f"${pc:06X}: inconsistent width at decode join")
@@ -90,6 +106,10 @@ def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
             size = 1 + operand_size(mode, m8, x8)
             if pc+size > end:
                 raise UnsupportedLeaf(f"${pc:06X}: truncated {op}")
+            span = range(pc, pc+size)
+            if not covered.isdisjoint(span):
+                raise UnsupportedLeaf(f"${pc:06X}: branch into operand")
+            covered.update(span)
             value = int.from_bytes(image[pc-0xc00000+1:pc-0xc00000+size],
                                    "little", signed=mode == "rel8")
             decoded[pc] = (pc, op, mode, value)
@@ -104,15 +124,16 @@ def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
                 m8 = x8 = False
             if op in BRANCHES | {"BRA"} and mode == "rel8":
                 pending.append((pc+2+value, m8, x8))
-                if op != "BRA":
-                    pc += size
-                    continue
+                if op == "BRA":
+                    break
             elif (op, mode) == ("JMP", "abs"):
                 pending.append(((pc & 0xff0000) | value, m8, x8))
                 break
             elif op in ("RTS", "RTL", "RTI"):
                 break
             pc += size
+    if len(covered) != end-begin:
+        raise UnsupportedLeaf(f"${begin:06X}: unreachable bytes in routine")
     result = [decoded[pc] for pc in sorted(decoded)]
     suffix = [leaf.ret] if leaf.frameless else ["PLD", leaf.ret]
     if leaf.ret not in ("RTL", "RTS") or [i[1] for i in result[-len(suffix):]] != suffix:
@@ -136,11 +157,105 @@ def word_fill(code):
     return range(start, start+2*count, 2)
 
 
+def indexed_word_fills(code):
+    if len(code) < 11 or code[-1][1] not in ("RTL", "RTS"):
+        return None
+    count = code[-3][3]
+    if not 1 <= count <= 64 or [row[1:] for row in code[-4:-1]] != [
+            ("INY", "imp", 0), ("CPY", "immx", count),
+            ("BCC", "rel8", code[2][0]-code[-1][0])]:
+        return None
+    if [row[1:] for row in code[:5]] != [
+            ("LDY", "immx", 0), ("BRA", "rel8", code[-3][0]-code[2][0]),
+            ("TYA", "imp", 0), ("ASL", "imp", 0), ("TAX", "imp", 0)]:
+        return None
+    result = [(code[0][0], "LDY", "immx", count),
+              (code[4][0], "LDX", "immx", 2*(count-1))]
+    used = set()
+    loaded = False
+    for pc, op, mode, value in code[5:-4]:
+        if (op, mode) == ("LDA", "immm"):
+            result.append((pc, op, mode, value))
+            loaded = True
+            continue
+        if mode != "absx" or not (op == "STZ" or (op == "STA" and loaded)):
+            return None
+        span = range(value, value+2*count, 2)
+        if value < 0x2000 or span.stop > 0x10000 or not used.isdisjoint(range(value, span.stop)):
+            return None
+        used.update(range(value, span.stop))
+        result.append((pc, "CLEAR" if op == "STZ" else "FILL", "words", span))
+    if loaded and 0 < len(used) <= 256:
+        return result+[code[-3], code[-1]]
+    return None
+
+
+def descending_word_stores(code):
+    if not any(op == "BPL" for _, op, _, _ in code):
+        return code
+    if any(op in (BRANCHES - {"BPL"}) | {"BRA", "JMP", "SEP", "PLP"}
+           for _, op, _, _ in code):
+        return code
+    result = []
+    start = 0
+    for i, (pc, op, mode, offset) in enumerate(code):
+        if op != "BPL":
+            continue
+        if i-start < 4 or mode != "rel8" or any(row[1:3] != ("DEX", "imp") for row in code[i-2:i]):
+            return code
+        entry = next((j for j in range(start+1, i-2) if code[j][0] == pc+2+offset), None)
+        if entry is None:
+            return code
+        init = entry-1
+        if code[init][1:3] == ("LDA", "immm"):
+            init -= 1
+        if init < start or code[init][1:3] != ("LDX", "immx"):
+            return code
+        limit = code[init][3]
+        if limit & 1 or limit > 254:
+            return code
+        result.extend(code[start:entry])
+        body = code[entry:i-2]
+        indexed = [row[1:] for row in body[:2]] == [("TXA", "imp", 0), ("ADC", "immm", 2)]
+        if indexed:
+            body = body[2:]
+        if not body or (indexed and len(body) != 1):
+            return code
+        used = set()
+        for loc, store, form, base in body:
+            if form != "absx" or store not in ("STA", "STZ") or (indexed and store != "STA"):
+                return code
+            span = range(base, base+limit+2, 2)
+            if base < 8 or span.stop > 0x10000 or not used.isdisjoint(range(base, span.stop)):
+                return code
+            used.update(range(base, span.stop))
+            action = "INDEX_WORDS" if indexed else "CLEAR" if store == "STZ" else "FILL"
+            result.append((loc, action, "words", span))
+        result.append((pc, "LDX", "immx", 0xfffe))
+        start = i+1
+    return result+code[start:]
+
+
 def scalar_code(image, leaf):
     """Specialize probe accesses only on paths with a unique constant index."""
     code = decode(image, leaf)
     if not leaf.probe or not code:
         return code
+    code = descending_word_stores(code)
+    fills = indexed_word_fills(code)
+    if fills:
+        return fills
+    if len(code) == 7 and code[0][1:3] == ("STZ", "abs"):
+        start, count = code[0][3], code[3][3]+1
+        if (0x2000 <= start and count <= 128 and start+count+1 <= 0x10000
+                and [row[1:] for row in code[1:5]] == [
+                    ("LDX", "immx", start), ("LDY", "immx", start+1),
+                    ("LDA", "immm", count-1), ("MVN", "blk", 0x7e7e)]
+                and code[5][1:3] == ("LDA", "immm") and code[6][1] == leaf.ret):
+            return [(code[1][0], "LDX", "immx", start+count),
+                    (code[2][0], "LDY", "immx", (start+count+1) & 65535),
+                    (code[4][0], "CLEAR", "words", range(start, start+count+1, 2)),
+                    code[5], code[6]]
     span = word_fill(code)
     if span:
         count = len(span)
@@ -181,7 +296,7 @@ def scalar_code(image, leaf):
         indices = incoming.get(pc, {None})
         if mode == "absx" and op in ("LDA", "STA") and None not in indices and len(indices) == 1:
             address = value + next(iter(indices))
-            if 0x2000 <= address <= 0xfffe:
+            if 0x100 <= address <= 0xfffe:
                 code[i] = pc, op, "abs", address
         if (op, mode) == ("LDX", "immx"):
             indices = {value}
@@ -272,16 +387,15 @@ def lower(image: bytes, leaf: Leaf) -> str:
 
         if pc not in incoming:
             reject("unreachable or misaligned entry")
-        if shapes[pc] != (m8, x8, stack):
-            reject("inconsistent width or temporary stack")
+        m8, x8, stack = shapes[pc]
         defined = incoming[pc].copy()
         if pc in loops:
             defined = {key: 65535 for key in defined}
         if x8 and (not m8 or op not in ("REP", "PLP", "LDA", "STA", "STZ", "TYA", "TXA",
                                         "LDX", "LDY", "STX", "STY", "AND", "ORA", "EOR", "INC", "DEC")):
             reject("unsupported X8 operation")
-        if m8 and not x8 and not (leaf.probe and op in ("JSR", "JSL")) and op not in (
-                             "REP", "XBA", "LDA", "STA", "STZ", "TYA", "TXA", "PHA", "PLA",
+        if m8 and not x8 and not (leaf.probe and op in BRANCHES | {"JSR", "JSL", "BRA"}) and op not in (
+                             "REP", "XBA", "LDA", "STA", "STZ", "STX", "STY", "TYA", "TXA", "PHA", "PLA",
                              "PLP", "AND", "ORA", "EOR"):
             reject("unsupported M8 operation")
         lines = []
@@ -301,7 +415,8 @@ def lower(image: bytes, leaf: Leaf) -> str:
             lines.append(f"{name} = {expr};")
 
         def edge(target, facts=None):
-            if shapes.setdefault(target, (m8, x8, stack)) != (m8, x8, stack):
+            shape = (*incoming_width(image, target, m8, x8), stack)
+            if shapes.setdefault(target, shape) != shape:
                 reject("inconsistent width or temporary stack")
             if loops.get(target) == pc:
                 return
@@ -412,6 +527,18 @@ def lower(image: bytes, leaf: Leaf) -> str:
             mode = "product"
 
         match op, mode:
+            case "INDEX_WORDS", "words":
+                if defined.get("carry") != 0:
+                    reject("unproven index carry")
+                for address in reversed(value):
+                    lines.append(writes[address].format(value=str(address-value.start+2)))
+                assign("a", "2")
+                assign("carry", "0")
+                assign("overflow", "0")
+            case "CLEAR", "words":
+                for address in value:
+                    result = "0" if address+1 < value.stop else f"{reads[address]} & 0xff00u"
+                    lines.append(writes[address].format(value=result))
             case "FILL", "words":
                 for address in value:
                     lines.append(writes[address].format(value=read("a")))
@@ -488,7 +615,9 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 assign("negative", f"{reg} >> 7")
             case ("STA" | "STZ"), "dp" if m8 and leaf.probe:
                 assign(dp(), f"{read('a')} & 255" if op == "STA" else "0", 255)
-            case ("STA" | "STZ" | "STX" | "STY"), _ if m8:
+            case ("STX" | "STY"), "dp" if not x8:
+                assign(local(value, 2), read(op[-1].lower()))
+            case ("STA" | "STZ" | "STX" | "STY"), _ if x8 or (m8 and op in ("STA", "STZ")):
                 if mode != "abs" or value not in writes or value not in reads:
                     reject("unbound byte write")
                 low = "0" if op == "STZ" else f"({read(op[-1].lower())} & 255)"
