@@ -7,7 +7,7 @@ English launcher for the two verified patched SNES games:
 - **EarthBound: Giygas Strikes Back** (EBGSB)
 
 The goal is to recover each patch's game logic and compile it ahead of time to
-native ARM7TDMI code. The patches—not the stock Japanese games—are the source
+native ARM7TDMI code. The patches—not the stock games—are the source
 of truth for maps, scripts, rules, text, graphics, sound, and behavior. Preserve
 the original experience except for adaptations required by GBA hardware,
 screen dimensions, or controls. The finished port must not depend on a runtime
