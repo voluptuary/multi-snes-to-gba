@@ -3,6 +3,7 @@ import json
 from hashlib import sha256
 import math
 import os
+from pathlib import Path
 import re
 import selectors
 import shutil
@@ -17,6 +18,33 @@ FREE = ("opencode/deepseek-v4.1-flash-free", "opencode/flint-v1.1-free", "openco
 GPT = ("openai/gpt-6-luna#low", "openai/gpt-6.1-terra#medium", "openai/gpt-6.3-astra#low")
 CODEX = tuple(model.replace("openai/", "codex/") for model in GPT)
 CLI = shutil.which("opencode")
+_OPENCODE_CAPS = None
+
+
+def opencode_caps(refresh=False):
+    global _OPENCODE_CAPS
+    if _OPENCODE_CAPS is not None and not refresh:
+        return _OPENCODE_CAPS
+    caps = {"cli": CLI, "version": "", "standalone": False, "archived": False}
+    if not CLI:
+        _OPENCODE_CAPS = caps
+        return caps
+    try:
+        out = subprocess.check_output([CLI, "--version"], text=True, stdin=subprocess.DEVNULL,
+                                      stderr=subprocess.STDOUT, timeout=10).strip()
+        caps["version"] = out.splitlines()[0] if out else ""
+    except Exception:
+        pass
+    try:
+        out = subprocess.check_output([CLI, "run", "--help"], text=True, stdin=subprocess.DEVNULL,
+                                      stderr=subprocess.STDOUT, timeout=10)
+        caps["standalone"] = "--standalone" in out
+        caps["archived"] = "--archived" in out
+    except Exception:
+        # Fall back to conservative defaults for unknown older/newer CLIs.
+        pass
+    _OPENCODE_CAPS = caps
+    return caps
 
 
 class TemporaryFailure(Exception):
@@ -24,7 +52,10 @@ class TemporaryFailure(Exception):
 
 
 def launch(folder, env, args, timeout=30):
-    return run_cli(folder, env, [CLI, "--standalone", *args], timeout)
+    cmd = [CLI]
+    if opencode_caps().get("standalone"):
+        cmd.append("--standalone")
+    return run_cli(folder, env, cmd + list(args), timeout)
 
 
 def run_cli(folder, env, command, timeout):
@@ -54,10 +85,12 @@ def run_cli(folder, env, command, timeout):
             # Still honor provider reset/login errors on an unsuccessful exit,
             # but never accept a partial answer or diagnostic as C.
             if "run" not in command and "exec" not in command:
-                raise TemporaryFailure("CLI discovery failed")
+                detail = output.strip().splitlines()[-1] if output.strip() else f"exit {code}"
+                raise TemporaryFailure(f"CLI discovery failed: {detail[:500]}")
             state, _ = codex.classify(output) if "exec" in command else classify(output)
             if state not in ("disabled", "limit", "refused"):
-                raise TemporaryFailure("worker process failed")
+                detail = output.strip().splitlines()[-1] if output.strip() else f"exit {code}"
+                raise TemporaryFailure(f"worker process failed: {detail[:500]}")
         return output
     finally:
         proc.stdout.close()
@@ -70,7 +103,15 @@ def run_cli(folder, env, command, timeout):
 
 def environment(home, *, plus=False):
     # Never inherit credential variables, global config or the shared service.
-    env = {"HOME": home, "PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}
+    # Keep system bins plus directories that provide the worker CLIs and their
+    # runtimes (for example nvm node), without inheriting the full user PATH.
+    parts = ["/usr/local/bin", "/usr/bin", "/bin"]
+    for exe in (CLI, codex.CLI, shutil.which("node")):
+        if exe:
+            parent = str(Path(exe).resolve().parent)
+            if parent not in parts:
+                parts.append(parent)
+    env = {"HOME": home, "PATH": os.pathsep.join(parts), "LANG": "C.UTF-8"}
     if plus:
         # Let the CLI use its own login store. Never export/copy credentials.
         env["XDG_DATA_HOME"] = os.path.expanduser("~/.local/share")
@@ -207,9 +248,11 @@ def proposal(folder, model, title, prompt, code=""):
             if model in CODEX:
                 output = run_cli(folder, env, codex.command(model, prompt), 150)
             else:
-                output = launch(folder, env, ["run", "--agent", "build", "--format", "json",
-                                             "--title", title, "--archived",
-                                             "--model", model, prompt], 150)
+                args = ["run", "--agent", "build", "--format", "json", "--title", title]
+                if opencode_caps().get("archived"):
+                    args.append("--archived")
+                args.extend(["--model", model, prompt])
+                output = launch(folder, env, args, 150)
         except subprocess.TimeoutExpired:
             return "timeout", 120
         if before != snapshot(folder) or target.is_symlink() or not target.is_file():
@@ -353,6 +396,63 @@ def choose(db, game, addr, now):
             return model, 0
         wake.append(routes[model])
     return None, min(wake, default=0)
+
+
+def self_test_routes():
+    """One small real call per route; returns rows (route, ok, detail)."""
+    rows = []
+    caps = opencode_caps(refresh=True)
+    rows.append(("opencode-cli", bool(caps["cli"]),
+                 f"cli={caps['cli'] or 'NOT FOUND'} version={caps['version'] or 'unknown'} "
+                 f"standalone={caps['standalone']} archived={caps['archived']}"))
+    rows.append(("codex-cli", bool(codex.CLI), codex.CLI or "NOT FOUND"))
+    rows.append(("codex-version", bool(codex.version()), codex.version() or "unknown"))
+
+    def record(name, fn):
+        try:
+            detail = fn()
+            rows.append((name, True, detail))
+        except Exception as exc:
+            rows.append((name, False, f"{type(exc).__name__}: {exc}"))
+
+    def opencode_call(model):
+        with TemporaryDirectory(prefix="eb-selftest-") as home, TemporaryDirectory(prefix="eb-selftest-") as work:
+            folder = Path(work)
+            (folder / "opencode.json").write_text(json.dumps({
+                "$schema": "https://opencode.ai/config.json",
+                "permissions": [
+                    {"action": "*", "resource": "*", "effect": "deny"},
+                    {"action": "read", "resource": "context/*", "effect": "allow"},
+                    {"action": "read", "resource": "routine.c", "effect": "allow"},
+                    {"action": "edit", "resource": "routine.c", "effect": "allow"},
+                ],
+            }) + "\n")
+            (folder / "context").mkdir()
+            (folder / "routine.c").write_text("// test\n")
+            env = environment(home, plus=model in GPT)
+            args = ["run", "--agent", "build", "--format", "json", "--title", "self-test"]
+            if caps.get("archived"):
+                args.append("--archived")
+            args.extend(["--model", model, "Reply with only: OK"])
+            out = launch(folder, env, args, 60)
+            state, answer = classify(out)
+            return f"state={state} answer={str(answer)[:200]}"
+
+    def codex_call(model):
+        with TemporaryDirectory(prefix="eb-selftest-") as home, TemporaryDirectory(prefix="eb-selftest-") as work:
+            folder = Path(work)
+            env = environment(home)
+            routes, reason = codex.routes(folder, env, (model,))
+            if model not in routes:
+                raise RuntimeError(reason or f"{model} unavailable")
+            out = run_cli(folder, env, codex.command(model, "Reply with only: OK"), 60)
+            state, answer = codex.classify(out)
+            return f"state={state} answer={str(answer)[:200]}"
+
+    record(f"opencode-free:{FREE[0]}", lambda: opencode_call(FREE[0]))
+    record(f"opencode-oauth:{GPT[0]}", lambda: opencode_call(GPT[0]))
+    record(f"codex-device:{CODEX[0]}", lambda: codex_call(CODEX[0]))
+    return rows
 
 
 def cooldown(db, model, state, seconds):

@@ -56,11 +56,22 @@ def main():
                         help="rebuild inventory once after tool changes; retain quotas and cache")
     parser.add_argument("--engineering", action="store_true",
                         help="include verified compiler and hardware proposal lanes")
+    parser.add_argument("--self-test", action="store_true",
+                        help="make one small real call per worker route, then exit")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = str(ROOT / "build/usr/bin")+os.pathsep+os.environ["PATH"]
     with (OUT / "service.lock").open("a") as lock:
         flock(lock, LOCK_EX | LOCK_NB)
+        if args.self_test:
+            from tools.port import routine_workers as workers
+            rows = workers.self_test_routes()
+            ok = True
+            for route, passed, detail in rows:
+                status = "PASS" if passed else "FAIL"
+                print(f"{status} {route}: {detail}", flush=True)
+                ok = ok and passed
+            return 0 if ok else 1
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGHUP, stop)
         try:

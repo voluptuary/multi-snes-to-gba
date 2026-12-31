@@ -14,6 +14,17 @@ OFF = ("shell_tool", "hooks", "plugins", "apps", "multi_agent", "multi_agent_v2"
 DISABLE = [part for feature in OFF for part in ("--disable", feature)]
 
 
+def version():
+    if not CLI:
+        return ""
+    try:
+        return subprocess.check_output([CLI, "--version"], text=True, stdin=subprocess.DEVNULL,
+                                       stderr=subprocess.STDOUT, timeout=10).strip().splitlines()[0]
+    except Exception:
+        return ""
+
+
+
 def routes(folder, env, models):
     if not CLI:
         return set(), "Codex CLI unavailable"
@@ -42,6 +53,7 @@ def command(model, prompt):
     slug, effort = model.removeprefix("codex/").split("#")
     return [CLI, "exec", "--json", "--ephemeral", "--strict-config",
             "--ignore-user-config", "--ignore-rules", "--no-subagents", "--no-read-memories",
+            "--skip-git-repo-check",
             "--web-search", "disabled", *DISABLE,
             "-c", 'forced_login_method="chatgpt"', "-c", 'approval_policy="never"',
             "-c", "project_doc_max_bytes=0", "-c", 'default_permissions="batch"',
