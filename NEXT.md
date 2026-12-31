@@ -1,13 +1,12 @@
 # Resume here
 
-Batch stopped. The manifest was copied to build/routine-batch/pre-patch.sqlite.
-Task 1 needs the missing build/scheduler-quota-fixes.patch. Keep the batch
-stopped until that patch and task 4 pass. Confirm which account hosts Astra
-before choosing task 6 caps. Then run task 7 against the fresh STATUS.md.
+## Current blocker
+Engineering lane A is open: C01A86 / C0841B pointer and controller path.
+Engineering lane B is open: C08D92 sprite publication and C0B039 color math.
+Neither is a linked cartridge proof. Routine probes are not gameplay coverage.
 
+Exact commands (from a clean tree):
 ```sh
-git apply --check build/scheduler-quota-fixes.patch
-git apply build/scheduler-quota-fixes.patch
 make
 make -C port contracts
 git diff --check
@@ -15,10 +14,24 @@ export PATH="$PWD/build/usr/bin:$PATH"
 python3 -m unittest discover -s tools/port -t . -p 'test_*.py'
 ```
 
-Manual [handoff](HANDOFF.md) is IDLE. [Engineering A and B](docs/codex-blockers.md)
-remain open. A covers C01A86 and the C0841B pointer and controller paths.
-B covers C08D92 sprite publication and C0B039 color math. See [pipeline
-baseline](STATE.md) and [batch operations](docs/routine-batch.md).
+## Batch
+Routine batch is stopped until task 7/manual restart is confirmed.
+Manifest backup: `build/routine-batch/pre-patch.sqlite`.
+Before restarting after a `tools/` change, stop the batch first; use `--refresh`.
 
-History only: [progress](docs/history/PROGRESS.md), [combined checks](docs/history/combined.md),
-[handoffs](docs/history/HANDOFF.md), [completed queue](docs/history/QUEUED.md).
+## Active assignments
+- Manual handoff: [HANDOFF.md](HANDOFF.md) is IDLE (no worker assignment).
+- Engineering A and B: [docs/codex-blockers.md](docs/codex-blockers.md).
+- Flag/entry contracts: [docs/flag-ledger.tsv](docs/flag-ledger.tsv).
+
+## Read only when needed
+- [PROGRESS.md](PROGRESS.md) — verified evidence summary (generated).
+- [docs/history/PROGRESS.md](docs/history/PROGRESS.md) — completed evidence history.
+- [docs/history/HANDOFF.md](docs/history/HANDOFF.md) — completed handoffs.
+- [docs/history/QUEUED.md](docs/history/QUEUED.md) — completed queue.
+- [docs/history/combined.md](docs/history/combined.md) — combined checks.
+- [STATE.md](STATE.md) — pipeline baseline.
+- [docs/routine-batch.md](docs/routine-batch.md) — batch operations.
+
+## Rule
+Start from AGENTS.md and this file. Open other files only for the task at hand.
