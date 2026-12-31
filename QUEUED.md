@@ -32,6 +32,24 @@ No hardware runs or ledger edits from these queue items.
 
 **Status:** PENDING
 
+**Goal:** Add synthetic cross-call ABI checks in a new
+`tools/port/test_call_abi.py` only. Read `native_leaf.py`, `native_calls.py`
+and `test_native_calls.py`. Use the host C fixture pattern, not game bytes.
+Test a private-frame M16/X16 caller that stores a word, calls a second
+private-frame routine via JSL and reuses its own word after return.
+For a no-PHA child verify the result uses the child's actual incoming D
+(original D minus parent allocation), not a fixed probe value. Check
+registers, N/V/Z/C after PLD, shared scalar stores and output canaries over
+at least three safe D values. Include rejection of a recursive two-node
+graph. Run `python3 -m unittest -v tools.port.test_call_abi` and the shared
+checks. No production or ledger edits.
+
+**Result:** Pending.
+
+### Archived frameless assignment
+
+**Archived status:** DONE (`29d0257`)
+
 **Goal** Exercise frameless M16/X16 scalar leaves on the host. Edit only
 `tools/port/test_native_leaf.py` and this slot. Read `native_leaf.py`,
 `recompile.py` and existing ctypes fixtures. Use synthetic bytes only.
@@ -182,6 +200,23 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 ## flint
 
 **Status:** PENDING
+
+**Goal:** Add ROM-free tests in a new `tools/port/test_hirom_frontend.py`
+only. Read `tools/disasm/hirom.py` and `tools/port/earthbound_profile.py`.
+Use synthetic images with explicit `trace` roots, not the real engine
+signature. Test M/X propagation across SEP/REP and PHP/PLP, a profile
+return mask after JSL, an indirect jump, an out-of-cartridge target,
+overlapping instructions and conflicting immediate widths. Assert byte
+ownership and specific issues, not just counts. Test a wrong-size image
+and wrong reset layout rejected by `analyze`. Run
+`python3 -m unittest -v tools.port.test_hirom_frontend` and shared checks.
+No production or ledger edits.
+
+**Result:** Pending.
+
+### Archived event and walk assignment
+
+**Archived status:** DONE (`509cd72`)
 
 **Goal** Strengthen the event reference tests. Edit only
 `tools/port/test_event_trace.py` and this slot. Read `event_trace.py`,
@@ -369,6 +404,23 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 ## iceman
 
 **Status:** PENDING
+
+**Goal:** Update only `docs/port-inventory.md` and
+`docs/collection-checklist.md` for the shared compiler. Read README,
+`tools/port/{snes_to_gba,native_calls,compile_field,check_live}.py` and
+the latest progress and ledger. Explain single-image objects vs. the
+paired development link, the transitive unit hash, shared-return watch
+groups and the generated party binding. Distinguish automatic probes,
+linked state checks and end-to-end playback. Do not imply that the
+compiler handles reset or that a new hack automatically gets a game
+cartridge. Check examples against `python3 -m tools.port.snes_to_gba --help`
+and run the shared checks. No code, ledger or release changes.
+
+**Result:** Pending.
+
+### Archived coverage documentation assignment
+
+**Archived status:** DONE (`37e55d8`)
 
 **Goal** Reconcile the automatic fidelity documentation with the current
 build. Edit only `docs/port-inventory.md`, `docs/collection-checklist.md`
