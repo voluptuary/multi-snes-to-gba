@@ -73,7 +73,11 @@ class SpriteHalTests(unittest.TestCase):
         self.assertEqual(bytes(state), before)
 
     def test_both_verified_patches_have_identical_source_contract(self):
-        for game, image in verified_images():
+        try:
+            images = list(verified_images())
+        except FileNotFoundError as exc:
+            self.skipTest(f"patched ROM files absent: {exc.filename}")
+        for game, image in images:
             with self.subTest(game=game):
                 self.assertEqual(image[0x43:0x4a],
                                  bytes.fromhex("a9 62 00 22 92 8d c0"))
