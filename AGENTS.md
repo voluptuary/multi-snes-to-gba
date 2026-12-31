@@ -2,10 +2,9 @@
 
 Purpose: orient agents to the project, document core engineering limits, and
 keep shared-checkout work safe. User instructions take precedence over this
-file. Read [STATE.md](STATE.md) and your assignment first. Check
-[HANDOFF.md](HANDOFF.md) for manual work and [engineering tasks](docs/codex-blockers.md)
-for A/B. Open docs/archive/ only for specific past evidence. The current
-batch guide is [routine-batch.md](docs/routine-batch.md).
+file. All roles start with AGENTS.md and [NEXT.md](NEXT.md). Open other
+files only as needed. Workers read their assigned section of HANDOFF.md
+or QUEUED.md and docs/flag-ledger.tsv. Never take an archived assignment.
 
 ## Port goal
 
