@@ -30,7 +30,7 @@ No hardware runs or ledger edits from these queue items.
 
 ## deepseek
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Exercise the signed DEY loop boundary in new
 `tools/port/test_transfer_limits.py` only, plus this slot. Read
@@ -46,7 +46,7 @@ bytes by a descending reference loop. Run
 `python3 -m unittest -v tools.port.test_transfer_limits` and shared
 checks. No production or ledger edits.
 
-**Result:** Pending.
+**Result:** `tools/port/test_transfer_limits.py` only (plus this slot). Synthetic relocated copy/fill loops at `$C0:0800`/`$C0:0900` in a 64 KiB HiROM image with relocated pointer operands (`$44`/`$3A` copy, `$2E` fill), lowered through `lower_transfer(...).emit()`, compiled with strict `cc -std=c11 -Wall -Wextra -Werror -fPIC -shared` and run via ctypes (no game bytes). Copy matrix: 6 counts (`0`, `1`, `$7FFF`, `$8000`, `$8001`, `$FFFF`) on a 32768-byte guarded destination and patterned source; expects descending reference loop output and packed Y:A, including the copy's preserved high byte and final loaded low byte (`src[0]` only when the body runs), exact 32768 changed bytes at `$8000`, zero changed bytes at `$8001`/`$FFFF`, untouched 64-byte guards, and unchanged source bytes. Fill matrix: 6 counts x 4 incoming A words (`$0000`, `$1234`, `$BEEF`, `$FFFF`) = 24 cases; expects packed Y:A with A unchanged, exact write counts, and guards. Overlap copy: both directions (`dst_before_src`, `src_before_dst`) x 2 offsets (1, 64) x 6 counts = 24 cases over a shared buffer; full memory derived by descending reference loop, guards and non-overlapping source tails/prefixes unchanged. Total 54 calls. PASS: `python3 -m unittest -v tools.port.test_transfer_limits` (3 tests, 0.325s), `make`, `make -C port contracts`, `git diff --check`. Limitations: synthetic host-only compiler/C coverage; no game images, production/ledger edits, cartridge, emulator, hardware or gameplay claims.
 
 ### Archived rotate flag tests
 
