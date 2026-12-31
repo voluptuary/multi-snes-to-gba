@@ -248,6 +248,25 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 
 **Status:** PENDING
 
+**Goal:** Cover the tracked BPS reader with malformed but correctly
+checksummed synthetic streams. Edit only new `tools/port/test_bps.py`
+and this slot. Read `tools/port/{bps,collection_delta,test_collection_delta}.py`.
+Build tiny BPS1 fixtures from biased integers, source/target CRCs and
+recomputed patch CRC so malformed commands reach the intended checks.
+Require ValueError for truncated metadata or literal, unterminated
+integer, target overflow, source-copy overrun, target-copy before any
+output, negative copy offset and bad final target CRC. Include valid
+overlapping TargetCopy and nonempty metadata controls. No ROMs, shared
+outputs, production edits or ledger changes. Run
+`python3 -m unittest -v tools.port.test_bps tools.port.test_collection_delta`
+and shared checks. Record the cases and remaining limits here.
+
+**Result:** Pending.
+
+### Archived return-width limits
+
+**Archived status:** DONE (`d88a999`)
+
 **Goal:** Stress the conservative limits of the new return-width analysis.
 Only edit new `tools/port/test_return_limits.py` and this slot. Read
 `tools/disasm/{return_widths,hirom,opcodes}.py`. Test `ReturnWidths.summary`
@@ -264,7 +283,16 @@ not gameplay, compiler lowering or instruction-emitter changes. Run
 `python3 -m unittest -v tools.port.test_return_limits` and shared checks.
 No shared build outputs, production or ledger changes.
 
-**Result:** Pending.
+**Result:** New `tools/port/test_return_limits.py` only (plus this slot).
+PASS: `python3 -m unittest -v tools.port.test_return_limits` (19 tests),
+`make`, `make -C port contracts`, `git diff --check`. Synthetic 64 KiB
+images at canonical $C0 addresses via `hirom.offset`; `ReturnWidths.summary`
+refusal/ambiguity cases (indirect jump, XCE, wrong RTS/RTL kind, unknown-width
+immediate, branch into an operand, unresolved recursive cycle, straight-line
+body beyond the limit) require `ALL`; REP #$30 after a call to an opaque target
+establishes both bits (control without REP stays `ALL`); paired return keeps
+only the M bit common; cache keys distinguish return kind and incoming M/X sets.
+No production, ledger or shared build output changes.
 
 ### Archived HiROM trace tests
 
