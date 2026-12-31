@@ -120,7 +120,7 @@ class Scheduler(TestCase):
 
     def test_routes_retry_and_shared_cap(self):
         self.assertEqual(workers.choose(self.db, "compiler", 123, 100), (workers.GPT[0], 0))
-        self.assertEqual(workers.choose(self.db, "hardware", 123, 100), (workers.CODEX[0], 0))
+        self.assertEqual(workers.choose(self.db, "hardware", 123, 100), (workers.GPT[0], 0))
         self.db.execute("update models set until=200 where model like 'openai/%'")
         self.assertEqual(workers.choose(self.db, "compiler", 123, 100), (workers.CODEX[0], 0))
         self.db.execute("insert into calls values(?,'hardware',123,99,'failed')", (workers.CODEX[0],))

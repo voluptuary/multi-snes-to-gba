@@ -27,6 +27,15 @@ Keep this process separate from manual work in `HANDOFF.md`.
 
 ## Continuous service
 
+Both titles and engineering lanes use ready free workers first. Within each
+subscription tier the ready route with fewer weekly reservations wins.
+Per account, rolling five-hour / weekly caps are Luna low 50/500, Terra
+medium 10/50 and Astra low 2/10. Override with EB_LUNA_18000 or
+EB_LUNA_604800 for OpenCode and EB_CODEX_LUNA_18000 or EB_CODEX_LUNA_604800
+for Codex. Substitute TERRA or ASTRA as needed. Zero disables that route.
+Quota cools only the affected account. Failure or refusal consumes the tier.
+STATUS.md shows local reservations and next expiry, independent of provider limits.
+
 The optional `routine_service` watches for eligible work and changed inputs.
 Run one service for the shared checkout. It owns the SQLite manifest and build
 outputs while active. Follow `build/routine-batch/run.log` and `STATUS.md`.

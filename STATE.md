@@ -12,3 +12,4 @@ git diff --check
 ```
 
 Phase 1 complete. Polish requires EB_POLISH=1. Next: balance account reservations and update caps.
+Phase 2 complete. Both accounts balanced, independent caps and resets, 289 tests passed. Next: archive history.

@@ -176,14 +176,26 @@ class Routing(TestCase):
         self.assertIn("--engineering", execute.call_args.args[1])
 
     @patch.object(workers.time, "time", return_value=1000000)
-    def test_codex_job_never_switches_accounts(self, clock):
+    def test_both_titles_balance_and_fail_over(self, clock):
         for model in workers.FREE[:2]:
             self.record(model, "refused")
             self.db.execute("insert into calls values(?,'ebgsb',1,1000000,'refused')", (model,))
-        self.assertEqual(workers.choose(self.db, "ebgsb", 1, 1000000), (workers.CODEX[0], 0))
+        for title in ("ebbr", "ebgsb"):
+            self.assertEqual(workers.choose(self.db, title, 1, 1000000), (workers.GPT[0], 0))
+        self.db.execute("insert into calls values(?,'compiler',2,999999,'interrupted')", (workers.GPT[0],))
+        for title in ("ebbr", "ebgsb"):
+            self.assertEqual(workers.choose(self.db, title, 1, 1000000), (workers.CODEX[0], 0))
         workers.cooldown(self.db, workers.CODEX[0], "limit", 45)
-        self.assertEqual(workers.choose(self.db, "ebgsb", 1, 1000000), (None, 1000045))
+        self.assertEqual(workers.choose(self.db, "ebgsb", 1, 1000000), (workers.GPT[0], 0))
         self.assertEqual(self.choose(), (workers.GPT[0], 0))
+
+    @patch.dict("os.environ", {"EB_LUNA_18000": "0", "EB_CODEX_TERRA_604800": "0"}, clear=True)
+    def test_independent_limits(self):
+        self.assertIsNone(workers.budget(self.db, workers.GPT[0], 1))
+        self.assertIsNone(workers.budget(self.db, workers.CODEX[1], 1))
+        for route, caps in zip((workers.CODEX[0], workers.GPT[1], workers.GPT[2]),
+                               ((50, 500), (10, 50), (2, 10))):
+            self.assertEqual(tuple(c for _, c, _ in workers.usage(self.db, route, 1)), caps)
 
     def test_codex_response(self):
         message = json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "body"}})

@@ -14,7 +14,7 @@ from tools.port import routine_codex as codex
 
 
 FREE = ("opencode/deepseek-v4.1-flash-free", "opencode/flint-v1.1-free", "opencode/iceman-free")
-GPT = ("openai/gpt-6-luna#low", "openai/gpt-6.1-terra#medium", "openai/gpt-6.3-astra#medium")
+GPT = ("openai/gpt-6-luna#low", "openai/gpt-6.1-terra#medium", "openai/gpt-6.3-astra#low")
 CODEX = tuple(model.replace("openai/", "codex/") for model in GPT)
 CLI = shutil.which("opencode")
 
@@ -245,6 +245,13 @@ def setup(db, worktree):
     """)
     with db:
         db.execute("update calls set outcome='interrupted' where outcome='running'")
+        for route in (GPT[-1], CODEX[-1]):
+            old = route.replace("#low", "#medium")
+            db.execute("update calls set model=? where model=?", (route, old))
+            db.execute("insert into models(model,until,disabled) select ?,until,disabled from models "
+                       "where model=? on conflict(model) do update set until=max(until,excluded.until)",
+                       (route, old))
+            db.execute("delete from models where model=?", (old,))
     delay = 15
     while True:
         try:
@@ -284,18 +291,23 @@ def eligible(unit):
             and "goto" not in code and len(code) <= 5000)
 
 
+def usage(db, model, now):
+    name = model.split("-")[-1].split("#")[0].upper()
+    prefix = "EB_CODEX_" if model in CODEX else "EB_"
+    defaults = {"LUNA": (50, 500), "TERRA": (10, 50), "ASTRA": (2, 10)}
+    for window, default in zip((18000, 604800), defaults[name]):
+        cap = int(os.getenv(f"{prefix}{name}_{window}", default))
+        times = [t for t, in db.execute("select started from calls where model=? and started>? "
+                                       "order by started", (model, now-window))]
+        yield window, cap, times
+
+
 def budget(db, model, now):
     """Account for all call reservations, including interrupted calls."""
     ready = 0
-    for window, default in ((18000, 2), (604800, 10)):
-        name = model.split("-")[-1].split("#")[0].upper()
-        cap = int(os.getenv(f"EB_{name}_{window}", default))
-        if model in CODEX:
-            cap = int(os.getenv(f"EB_CODEX_{name}_{window}", cap))
+    for window, cap, times in usage(db, model, now):
         if cap <= 0:
             return None
-        times = [t for t, in db.execute("select started from calls where model=? and started>? "
-                                       "order by started", (model, now-window))]
         if len(times) >= cap:
             ready = max(ready, times[-cap]+window)
     return ready
@@ -327,7 +339,8 @@ def choose(db, game, addr, now):
         for primary, alternate in zip(GPT, CODEX):
             if primary in attempts or alternate in attempts:
                 continue
-            tier = ((primary, alternate) if game in ("ebbr", "compiler") else (alternate,))
+            tier = sorted((primary, alternate), key=lambda m: db.execute(
+                "select count(*) from calls where model=? and started>?", (m, now-604800)).fetchone()[0])
             options.extend(m for m in tier if m in routes)
     wake = []
     for model in options:
@@ -366,8 +379,8 @@ def stats(db):
     if not db.execute("select 1 from sqlite_master where name='models'").fetchone():
         return []
     lines = ["", "## Agent simplification (separate from compiler probes)", ""]
-    lines.append("After free workers: EBBR OpenCode → Codex per tier; EBGSB Codex only. "
-                 "Both titles share Codex caps.")
+    lines.append("Polish " + ("enabled" if os.getenv("EB_POLISH") == "1" else "off"))
+    now = time.time()
     for status, count in db.execute("select status,count(*) from jobs group by status"):
         lines.append(f"- {status}: {count}")
     for model, until, disabled in db.execute("select * from models"):
@@ -382,12 +395,17 @@ def stats(db):
                                    (model,)).fetchone()
         state = disabled or (time.strftime("cooling until %F %T UTC", time.gmtime(until))
                              if until > time.time() else "ready")
-        lines.append(f"- {model}: {passed}/{total} passed; {state}")
+        detail = []
+        if model in GPT+CODEX:
+            for window, cap, times in usage(db, model, now):
+                reset = time.strftime("%F %T UTC", time.gmtime(times[0]+window)) if times else "none"
+                detail.append(f"{'5h' if window == 18000 else 'week'} {len(times)}/{cap}, next reset {reset}")
+        lines.append(" | ".join([f"- {model}: {passed}/{total} passed; {state}", *detail]))
     for row in db.execute("select game,address,diagnostic from jobs where status='failed'"):
         lines.append("- %s $%06X: %s" % row)
     if db.execute("select 1 from sqlite_master where name='engineering'").fetchone():
         lines.extend(["", "## Engineering (isolated proposals, not cartridge coverage)", "",
-                      "Compiler: OpenCode then Codex; hardware: Codex. Ready free workers first.",
+                      "Both lanes use ready free workers first, then balance accounts within each tier.",
                       "One proposal may cover both titles; each is independently compared.",
                       "", "|Lane|State|Proposals|Cases|", "|---|---|---:|---:|"])
         for row in db.execute("select lane,status,count(*),sum(cases) from engineering group by lane,status"):

@@ -12,8 +12,8 @@ not model-authored results.
 
 | Lane | Subscription routing after free workers | Admitted work |
 |---|---|---|
-| A: compiler | OpenCode ChatGPT, same-tier Codex fallback | Bounded indexed WRAM summaries and a proven mixed-width byte fill |
-| B: hardware | Codex ChatGPT | Ordered write-only effects with register, scratch and flag checks; `$C0:8D92` also feeds both linked sprite adapters |
+| A: compiler | Both accounts | Bounded indexed WRAM summaries and a proven mixed-width byte fill |
+| B: hardware | Both accounts | Ordered write-only effects with register, scratch and flag checks; `$C0:8D92` also feeds both linked sprite adapters |
 
 After `make collection-check` has built both current links, use the
 [routine batch operations guide](routine-batch.md). With the scheduler stopped,
