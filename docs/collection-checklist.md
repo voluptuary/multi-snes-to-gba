@@ -26,6 +26,16 @@ Do not read any `PASS` row as real-hardware or gameplay-complete acceptance.
 | No SPC700 runtime emulation in native build | DEV ONLY | No SPC700 playback path is implemented in the native EarthBound preview modules; audio is unported. |
 | Preview specializations distinguished from lifted SNES logic | DEV ONLY | `eb_intro_video` is a native GBA Mode 0/Mode 4 display specialization; `eb_menu_probe` is a native harness; `eb_menu_keys` and `eb_intro_set_flag` bounds guard are native adapters/guards. Lifted/verified SRC contracts are listed in [docs/port-inventory.md](port-inventory.md). |
 
+## Shared compiler (development evidence only)
+
+| Check | Status | Evidence / note |
+|---|---|---|
+| Single-image object build (`snes_to_gba.py`) | DEV ONLY | `python3 -m tools.port.snes_to_gba --rom <patched.sfc>` (or `--asm` with `--rom`/`--sha256`; repeatable `--require <hex>`) builds one unheadered US EarthBound FastROM HiROM at a time into `build/ports/earthbound-us-dc9bb451/<input-sha256>/objects/` (`source.asm`, `data.bin`, `rebuilt.sfc`, `native.c/.h/.o/.elf/.bin`, `report.json`). The object is host-callable test/build output, **not a cartridge**. |
+| Paired development link (`--collection-dev`) | DEV ONLY | Only for an exact verified EBBR or EBGSB rebuild; otherwise fails closed (`no collection HAL for this revision; native objects only`). Links the existing two-game development HAL as `collection-dev/collection-dev.gba`, requires/checks generated `eb_random_draw`/`eb_bounded_roll` on the actual link, then runs shorter launcher/opening mGBA replay in a disposable save dir. Does **not** make a new hack a game cartridge and does **not** handle reset/interrupts/indirect calls/hardware effects. |
+| Transitive unit hash / party binding | DEV ONLY | `plan()` records `source_sha256` and `unit_sha256` (emitted code + transitive callee unit hashes), so callee/table changes invalidate callers. `compile_field.party_header()` binds generated `$C0:8E9A/$C0:915B/$C0:9231/$C4:5F7B` to native party RNG/roll; both verified revisions must agree. Bounded check only. |
+| Shared-return watch groups | DEV ONLY | `check_live.watch_batches()` reserves anchor + linked entry/return pairs under SNES `MAXWATCH` and batches automatic probes by common epilogue (`end`) because shared-return fallthrough does not push a new return address. Linked routines take precedence over isolated probes at the same address. |
+| Automatic probes vs linked state checks vs end-to-end playback | DEV ONLY | Automatic probes = isolated Thumb leaves vs SNES9x (test-only). Linked state checks = actual linked cartridge path (`field-check` synthetic/generated inputs; `check_live` direct live JSR/JSL + persistent ring/event-state). End-to-end playback = mGBA exact frame/tick replay (`menu-probe-check`/`launcher-art-check`/`collection-check`). No class implies whole-game acceptance. |
+
 ## Launcher and packaging
 
 | Check | Status | Evidence / note |
