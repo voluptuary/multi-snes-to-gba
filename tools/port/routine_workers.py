@@ -307,9 +307,16 @@ def choose(db, game, addr, now):
         free = [m for m in free if m != first]
         if len(attempts) == 1 and first in routes and (first, "failed") in history:
             free.insert(0, first)
-    # Predetermine account by title, never by quota or failure state.
-    escalation = CODEX if game == "ebgsb" else GPT
-    options = free or [m for m in escalation if m in routes and m not in attempts]
+    # Fall back within a tier, not after exhausting higher-cost tiers.
+    # A functional failure/refusal consumes the tier on both accounts.
+    # Quota and transport errors only affect route availability.
+    options = free
+    if not options:
+        for primary, alternate in zip(GPT, CODEX):
+            if primary in attempts or alternate in attempts:
+                continue
+            tier = (primary, alternate) if game == "ebbr" else (alternate,)
+            options.extend(m for m in tier if m in routes)
     wake = []
     for model in options:
         if model in GPT+CODEX:
@@ -347,6 +354,8 @@ def stats(db):
     if not db.execute("select 1 from sqlite_master where name='models'").fetchone():
         return []
     lines = ["", "## Agent simplification (separate from compiler probes)", ""]
+    lines.append("After free workers: EBBR OpenCode → Codex per tier; EBGSB Codex only. "
+                 "Both titles share Codex caps.")
     for status, count in db.execute("select status,count(*) from jobs group by status"):
         lines.append(f"- {status}: {count}")
     for model, until, disabled in db.execute("select * from models"):

@@ -1,4 +1,5 @@
 """Supervise one continuous local batch. Explicit stops and gate failures are final."""
+import argparse
 from fcntl import flock, LOCK_EX, LOCK_NB
 import os
 from pathlib import Path
@@ -12,10 +13,11 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "build/routine-batch"
 
 
-def supervise():
+def supervise(refresh=False):
     failures = []
     while True:
-        mode = "--resume" if (OUT / "manifest.sqlite").exists() else "--run"
+        mode = "--resume" if not refresh and (OUT / "manifest.sqlite").exists() else "--run"
+        refresh = False  # Subsequent crash recovery must resume, not reset jobs.
         command = [sys.executable, "-u", "-m", "tools.port.routine_batch",
                    mode, "--agents", "--continuous"]
         proc = subprocess.Popen(command, cwd=ROOT, start_new_session=True)
@@ -47,6 +49,10 @@ def stop(*_):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--refresh", action="store_true",
+                        help="rebuild inventory once after tool changes; retain quotas and cache")
+    args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = str(ROOT / "build/usr/bin")+os.pathsep+os.environ["PATH"]
     with (OUT / "service.lock").open("a") as lock:
@@ -54,7 +60,7 @@ def main():
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGHUP, stop)
         try:
-            return supervise()
+            return supervise(args.refresh)
         except KeyboardInterrupt:
             return 130
 

@@ -67,9 +67,14 @@
   This is a tmux process, not a Windows startup service. It idles after
   completion and watches for changed compiler commits and patched rebuilds.
   Cache hits still have to pass the title's current compiler and emulator.
-- The user's second ChatGPT device login stays in Codex. Route by title,
-  never by quota: EBGSB escalations use Codex, EBBR uses OpenCode. Both
-  retain the free-first order. Codex checks `login status`, model/effort
+  For a stopped batch with changed tools, back up the manifest and add
+  `--refresh` to `routine_service` once. It rebuilds jobs but retains model
+  reservations, cooldowns and cached proposals; crash retries use resume.
+- The user's second ChatGPT device login stays in Codex. After free workers,
+  EBGSB uses Codex only. EBBR prefers OpenCode at each model tier and falls
+  back to the same tier on Codex if unavailable, cooling or capped. Failures
+  and refusals advance the tier, not the account. Both titles share Codex
+  reservations and account cooldowns. Codex checks `login status`, model/effort
   catalog and disabled features, forces ChatGPT, denies sandbox filesystem
   and network access, ignores user config and accepts only a text result.
   `EB_CODEX_LUNA_18000`, etc. override per-model caps for this account.

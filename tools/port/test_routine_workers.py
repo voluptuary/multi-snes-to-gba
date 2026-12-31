@@ -128,6 +128,15 @@ class Routing(TestCase):
 
     @patch.object(routine_service.time, "sleep")
     @patch.object(routine_service.subprocess, "Popen")
+    def test_refresh_once_then_resume(self, popen, sleep):
+        with TemporaryDirectory() as tmp, patch.object(routine_service, "OUT", Path(tmp)):
+            (Path(tmp)/"manifest.sqlite").touch()
+            popen.return_value.wait.side_effect = [-9, 0]
+            self.assertEqual(routine_service.supervise(refresh=True), 0)
+            self.assertEqual([call.args[0][4] for call in popen.call_args_list], ["--run", "--resume"])
+
+    @patch.object(routine_service.time, "sleep")
+    @patch.object(routine_service.subprocess, "Popen")
     def test_supervisor_stops_on_gate_failure_and_crash_loop(self, popen, sleep):
         popen.return_value.wait.side_effect = [-9, 2]
         self.assertEqual(routine_service.supervise(), 2)
@@ -155,9 +164,30 @@ class Routing(TestCase):
         state, seconds = workers.classify('{"type":"error","error":{"status":429,"retryAfterMs":30000}}')
         self.assertEqual((state, seconds), ("limit", 30))
         workers.cooldown(self.db, workers.GPT[0], state, seconds)
-        self.assertEqual(self.choose(), (None, 1000030))
+        self.assertEqual(self.choose(), (workers.CODEX[0], 0))
         self.assertIn(self.choose(2)[0], workers.FREE)
+        workers.cooldown(self.db, workers.CODEX[0], "limit", 60)
+        self.assertEqual(self.choose(), (None, 1000030))
         self.assertEqual(self.choose(now=1000030), (workers.GPT[0], 0))
+
+    @patch.dict("os.environ", {"EB_LUNA_604800": "1", "EB_CODEX_LUNA_604800": "1"})
+    def test_weekly_fallback_shares_codex_budget_between_titles(self):
+        for m in workers.FREE[:2]:
+            self.record(m, "failed")
+        self.record(workers.GPT[0], "verified", 900000, address=2)
+        self.assertEqual(self.choose(), (workers.CODEX[0], 0))
+        self.db.execute("insert into calls values(?,'ebgsb',3,900001,'verified')", (workers.CODEX[0],))
+        self.assertEqual(self.choose(), (workers.GPT[1], 0))
+        self.assertEqual(self.choose(now=1504800), (workers.GPT[0], 0))
+
+    def test_fallback_does_not_repeat_failed_tier_or_use_disabled_route(self):
+        for m in workers.FREE[:2]:
+            self.record(m, "failed")
+        self.record(workers.CODEX[0], "refused")
+        self.assertEqual(self.choose(), (workers.GPT[1], 0))
+        self.db.execute("update models set disabled='no subscription' where model like 'codex/%'")
+        self.db.execute("update models set until=1000500 where model like 'openai/%'")
+        self.assertEqual(self.choose(), (None, 1000500))
 
     @patch.dict("os.environ", {"EB_LUNA_18000": "2", "EB_LUNA_604800": "3"})
     def test_rolling_caps(self):
