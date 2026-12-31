@@ -47,13 +47,28 @@ The development collection build needs:
 
 - A clean, unheadered North American `EarthBound (USA).sfc` image.
 - The EBBR and EBGSB BPS patches from the local patch archive.
-- Asar, Pillow, the ARM GNU toolchain, an instrumented SNES9x build, and mGBA
-  development libraries used by the checks.
+- Local defaults are `build/inputs/EarthBound (USA).sfc` and
+  `build/Patches070326.zip`. Set `EARTHBOUND` or `TEBC_PATCHES` to use other
+  local paths.
+- `TEBC_PASSWORD` or `build/tebc-start.jpg` for the launcher splash art.
+  `TEBC_PASSWORD` is the password for the encrypted `tebc-start.jpg` entry in
+  the patch archive; keep it out of version control.
 
-Local defaults are `build/inputs/EarthBound (USA).sfc` and
-`build/Patches070326.zip`. Set `EARTHBOUND` or `TEBC_PATCHES` to use other
-local paths. Keep all ROM images, extracted game content, and generated
-cartridges out of version control.
+System dependencies (WSL2 Ubuntu 24.04):
+
+- Python 3 with `pip` packages: `Pillow` (launcher art), `numpy` and
+  `unicorn` (ARM/GBA test harnesses used by some port checks).
+- Asar (`tools/bin/asar` is used by the build when present).
+- ARM GNU toolchain: `gcc-arm-none-eabi`, `binutils-arm-none-eabi`, and
+  `libnewlib-arm-none-eabi` (provides `arm-none-eabi-gcc`/`objcopy`).
+- mGBA development libraries/headers (`libmgba-dev`, providing
+  `mgba/core/core.h` and `libmgba`) for `build/test.so` and mGBA harnesses.
+- SDL2 development files for the optional desktop port app (`libsdl2-dev`).
+- The instrumented SNES9x libretro core at `tools/bin/snes9x_libretro.so`
+  for source-side comparisons.
+
+Keep all ROM images, extracted game content, generated cartridges, passwords,
+and login data out of version control.
 
 Basic checks and the complete development gate are:
 
