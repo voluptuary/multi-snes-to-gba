@@ -9,7 +9,7 @@ from tools.port.routine_probe import ProbeError
 
 class LiveTests(TestCase):
     def test_watch_batches_reserve_anchor_and_linked_pairs_once(self):
-        isolated = {str(i): (SimpleNamespace(start=i), "", ()) for i in range(12)}
+        isolated = {str(i): (SimpleNamespace(start=i, end=i+20, exits=()), "", ()) for i in range(12)}
         with (patch.object(live, "MAXWATCH", 9),
               patch.object(live, "linked_entries", return_value={0: (), 1: (), 2: ()})):
             batches = list(live.watch_batches(b"", isolated))
@@ -20,6 +20,18 @@ class LiveTests(TestCase):
               patch.object(live, "linked_entries", return_value={0: (), 1: ()})):
             with self.assertRaisesRegex(ProbeError, "capacity"):
                 list(live.watch_batches(b"", isolated))
+
+    def test_multiple_returns_reserve_watches_and_group_shared_suffixes(self):
+        probes = {str(i): (SimpleNamespace(start=i, exits=exits), "", ())
+                  for i, exits in enumerate(((10,), (11,), (10, 11), (14, 15)))}
+        with (patch.object(live, "MAXWATCH", 6),
+              patch.object(live, "linked_entries", return_value={})):
+            batches = list(live.watch_batches(b"", probes))
+            self.assertEqual([set(b) for b in batches], [{"0", "1", "2"}, {"3"}])
+        with (patch.object(live, "MAXWATCH", 5),
+              patch.object(live, "linked_entries", return_value={})):
+            with self.assertRaisesRegex(ProbeError, "shared exits"):
+                list(live.watch_batches(b"", probes))
 
     def test_caller_must_reach_exact_entry(self):
         ram = bytearray(8192)

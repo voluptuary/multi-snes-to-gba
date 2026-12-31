@@ -251,3 +251,17 @@ $EF:026E	eb_both_leaf_ef026e_probe	16	16	$7E	$EF	verified
 $C0:05E7	ebbr_leaf_c005e7_probe	16	16	$7E	$C0	verified
 $F8:CAAD	ebbr_leaf_f8caad_probe	16	16	$7E	$F8	verified
 $F3:AE4C	ebgsb_leaf_f3ae4c_probe	16	16	$7E	$F3	verified
+# Automatic M16/X16, binary DBR=$7E probes. $8FF7: M8 byte push/pull,
+# RTL $9021 for nonzero high A or $9031 otherwise (only latter seen
+# live). $9032: returns M16; $B1/$B5 straddle adjacent scratch words.
+$C0:8FF7	eb_both_leaf_c08ff7_probe	16	16	$7E	$C0	verified
+$C0:9032	eb_both_leaf_c09032_probe	16	16	$7E	$C0	verified
+$C0:5DE7	eb_both_leaf_c05de7_probe	16	16	$7E	$C0	verified
+$C1:003C	eb_both_leaf_c1003c_probe	16	16	$7E	$C1	verified
+$C1:9EE6	eb_both_leaf_c19ee6_probe	16	16	$7E	$C1	verified
+$C1:DD4D	eb_both_leaf_c1dd4d_probe	16	16	$7E	$C1	verified
+$C2:24E1	eb_both_leaf_c224e1_probe	16	16	$7E	$C2	verified
+$C2:3FEA	eb_both_leaf_c23fea_probe	16	16	$7E	$C2	verified
+$EF:0262	eb_both_leaf_ef0262_probe	16	16	$7E	$EF	verified
+$F8:E1CA	ebbr_leaf_f8e1ca_probe	16	16	$7E	$F8	verified
+$F8:F0BD	ebbr_leaf_f8f0bd_probe	16	16	$7E	$F8	verified

@@ -28,4 +28,4 @@ def analyze(image):
         if not 0x8000 <= target < 0xffc0:
             raise ValueError(f"invalid action target ${target:04X} at $80:{pos:04X}")
         roots.append((0x800000 | target, 0))
-    return trace(image, roots, RETURNS16)
+    return trace(image, roots, RETURNS16, infer_returns=True)

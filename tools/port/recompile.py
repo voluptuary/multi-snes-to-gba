@@ -60,6 +60,8 @@ def discover(image: bytes, graph=None, *, include_heuristic=True):
         if f"${leaf.start:06X}" not in blocked:
             isolated[f"leaf_{leaf.start:06x}"] = (leaf, code, slots)
     summary = dict(decoded_bytes=len(graph.owner), issues=sorted(graph.issues),
+                   return_width_changes={f"${pc+0xc00000:06X}": [before, after]
+                                         for pc, (before, after) in sorted(graph.width_changes.items())},
                    frameless=[name for name, (leaf, _, _) in accepted.items() if leaf.frameless],
                    bare=[name for name, (leaf, _, _) in accepted.items() if leaf.bare],
                    call_sites={f"${addr:06X}": {f"${pc:06X}": f"${target:06X}"
@@ -110,12 +112,18 @@ def probe_cases(image, leaf, slots):
     """
     pairs = input_pairs(image, leaf)
     values = set(EDGES)
-    for _, op, mode, value in decode(image, leaf):
+    code = decode(image, leaf)
+    for _, op, mode, value in code:
         if op in ("CMP", "CPX", "CPY", "LDA") and mode in ("immm", "immx"):
             values.update(((value-1) & 65535, value, (value+1) & 65535))
     for index, (a, x) in enumerate(pairs):
         yield a, x, (a*257+x*73) & 65535, tuple(EDGES[(index+i) % len(EDGES)]
                                                for i in range(len(slots)))
+    if any(row[1:] == ("STA", "absl", 0x004202) for row in code):
+        # Exercise both byte lanes of both factors independently of X,
+        # including the early-return and full-width paths.
+        for i, (a, y) in enumerate(product(EDGES, repeat=2)):
+            yield a, 0xa55a, y, tuple(EDGES[(i+j) % len(EDGES)] for j in range(len(slots)))
     for i in range(len(slots)):
         for a, word in product(sorted(values), repeat=2):
             inputs = [0] * len(slots)
@@ -198,9 +206,11 @@ def compile_and_compare(report) -> None:
                     "leaf_c49ca8", "leaf_c4fd45", "leaf_efe6cf", "leaf_efe746",
                     "leaf_efe759", "leaf_efea9e", "leaf_c08e9a", "leaf_c090e6", "leaf_c0914b",
                     "leaf_c0915b", "leaf_c091f4", "leaf_c09231", "leaf_c11fd4", "leaf_c45f7b",
-                    "leaf_c491ee", "leaf_c4d274"}
+                    "leaf_c491ee", "leaf_c4d274", "leaf_c05de7", "leaf_c08ff7", "leaf_c09032",
+                    "leaf_c1003c", "leaf_c19ee6", "leaf_c1dd4d", "leaf_c224e1", "leaf_c23fea",
+                    "leaf_ef0262"}
         if game == "ebbr":
-            required.update(("leaf_f8e29c", "leaf_c4b587", "leaf_c4b595"))
+            required.update(("leaf_f8e29c", "leaf_c4b587", "leaf_c4b595", "leaf_f8e1ca", "leaf_f8f0bd"))
         if missing := required-accepted.keys():
             reasons = {name: summary["excluded"].get("$"+name[5:].upper(), "undiscovered")
                        for name in sorted(missing)}

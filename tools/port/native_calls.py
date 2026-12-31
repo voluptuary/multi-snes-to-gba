@@ -2,6 +2,7 @@
 from collections import defaultdict
 from dataclasses import replace
 
+from tools.disasm.opcodes import BRANCHES
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, frame_setup, lower
 
 
@@ -15,15 +16,21 @@ def probe_leaf(start: int, end: int, ret: str, *, frameless=False, bare=False) -
 
 def bind_probe(image: bytes, leaf: Leaf):
     """Allocate a stable scalar layout for this routine and all its callees."""
-    cells = {addr for child in leaf.callees.values() for addr in child.reads}
+    inherited = {addr for child in leaf.callees.values() for addr in child.reads}
+    cells = set(inherited)
     for _, op, mode, address in decode(image, leaf):
         if mode == "abs" and op not in ("JMP", "JSR"):
             cells.add(address)
-    slots = tuple(sorted(cells))
+    # An odd word fully enclosed by two explicit aligned words is a view,
+    # not a third independent input. Never change a child's existing ABI
+    # or invent bytes outside the caller's declared spans.
+    views = frozenset(p for p in cells-inherited if p & 1 and p-1 in cells and p+1 in cells)
+    slots = tuple(sorted(cells-views))
     for addr in slots:
         # The host shim uses $00..07. Reserve the private DP and stack
         # arena; sub-$100 scratch is below every permitted caller frame.
-        if addr < 8 or 0xff <= addr < 0x2000 or addr == 0xffff or addr-1 in cells:
+        if (addr < 8 or 0xff <= addr < 0x2000 or addr == 0xffff
+                or (addr-1 in cells and addr-1 not in views)):
             raise UnsupportedLeaf(f"${leaf.start:06X}: overlapping or reserved scalar")
     depth = frame_setup(image, leaf)[1] + max(
         (child.frame_bytes for child in leaf.callees.values()), default=0)
@@ -31,7 +38,7 @@ def bind_probe(image: bytes, leaf: Leaf):
         raise UnsupportedLeaf(f"${leaf.start:06X}: excessive DP depth")
     reads = {address: f"out[{index}]" for index, address in enumerate(slots, 3)}
     return replace(leaf, reads=reads, writes={key: dest+" = {value};" for key, dest in reads.items()},
-                   frame_bytes=depth), slots
+                   frame_bytes=depth, word_views=views), slots
 
 
 class CallGraph:
@@ -55,8 +62,15 @@ class CallGraph:
         ret = "RTL" if call == "JSL" else "RTS"
         start = pc = address-0xc00000
         sites = self.edges[address] = {}
+        furthest = start
+        exits = []
         while pc in self.insns and pc-start < 1024:
             ins = self.insns[pc]
+            # A conditional edge may jump over a complete early return.
+            # Do not consume the next routine unless an actual edge covers
+            # it. The lowerer still rejects holes and misaligned joins.
+            if ins.mnem in BRANCHES and ins.target is not None:
+                furthest = max(furthest, ins.target)
             if ins.mnem in ("JSR", "JSL"):
                 if ins.target is None or ins.mode not in ("abs", "absl"):
                     raise UnsupportedLeaf(f"${pc+0xc00000:06X}: indirect call")
@@ -67,17 +81,20 @@ class CallGraph:
                 sites[pc+0xc00000] = target
             pc += ins.size
             if ins.mnem in ("RTS", "RTL", "RTI"):
-                break
+                if ins.mnem != ret:
+                    raise UnsupportedLeaf("different return ABI")
+                exits.append(pc-1+0xc00000)
+                if pc > furthest:
+                    break
         else:
             raise UnsupportedLeaf("incomplete bounded routine")
-        if ins.mnem != ret:
-            raise UnsupportedLeaf("different return ABI")
         # A callee can run under a short-call shim in an ancestor's bank.
         if start & 65535 < 0x8170 and (pc-1) & 65535 >= 0x8141:
             raise UnsupportedLeaf("routine overlaps host probe")
         prefix = self.image[start:start+3]
         candidate = probe_leaf(address, pc+0xc00000, ret, frameless=prefix != b"\xc2\x31\x0b",
                                bare=not prefix.startswith(b"\xc2\x31"))
+        candidate = replace(candidate, exits=tuple(exits))
         # Require agreement with the independent disassembler, including
         # immediate widths. A missed call must never become operand data.
         decoded = decode(self.image, candidate)

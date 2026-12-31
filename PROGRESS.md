@@ -1850,3 +1850,32 @@ byte-identical counterpart to the single-image native.o, then the same
 paired development cartridge as hardware-test/TEBC-HT1.gba. Each staged
 cartridge passed 1,455 frame comparisons before publication. Seven
 targeted compiler tests passed including the mixed-width blocker report.
+
+### Interprocedural width recovery and shared arithmetic
+
+Reviewed `a3dd880` (private-frame calls), `1d5c114` (object vs. cartridge
+documentation), `c9fd5fa` (HiROM frontend). New queue tasks are independent.
+`make`, 53 targeted tests, `make collection-recompile` and
+`python3 -m tools.port.check_live` passed.
+
+The frontend now specializes bounded return summaries to incoming M/X
+and expected return kind. A forced bit changes the trace only when all
+exits agree. The original apparent M8 call at $C2:4D8B inherited stale
+widths across $C2:4D6B. The new trace corrects 100/99 call continuations,
+decodes 169,729/160,017 bytes, and reports 16 remaining issues per patch
+(including unexpected BRKs at $C1:3802 and $C1:ECB6). This finds more
+unsupported targets too: 926/858 direct targets, 870/808 still excluded.
+845/4,408 and 814/4,135 static call sites now point to translatable
+functions; this does not imply their callers or enclosing game run.
+
+Both patches now compile $C0:8FF7 (512/513 sites) and $C0:9032 (81/64).
+The shared rules handle multiple RTL exits, M8 transfers and byte saves,
+settled products including low-factor reuse, and little-endian views
+across two fully bound scalar words. No runtime bus simulation. SNES9x
+vs Thumb: 722/2,527 cases for the two routines per patch. Both $8FF7
+exits have synthetic inputs; all 4,383/1,979 live calls returned at
+$C0:9031, none at $C0:9021. All 1,585/7,192 live $9032 calls matched.
+Including heuristic candidates: 57/51 automatic probes, 74,720/65,509
+synthetic cases, 8,862/39,526 live probe calls. These are not new
+cartridge bindings. The 1,379/1,488 field calls and 1,152 movement
+fields per link passed separately.

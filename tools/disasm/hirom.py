@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from .emit import Emitter
 from .opcodes import BRANCHES, OPCODES, TERMINATORS, operand_size
+from .return_widths import ReturnWidths
 from .tracer import Insn
 
 
@@ -16,6 +17,7 @@ class Graph:
     insns: dict[int, Insn] = field(default_factory=dict)
     owner: dict[int, int] = field(default_factory=dict)
     issues: set[str] = field(default_factory=set)
+    width_changes: dict[int, tuple[int, int]] = field(default_factory=dict)
 
 
 def offset(address, size):
@@ -26,13 +28,15 @@ def offset(address, size):
     return pc if pc < size else None
 
 
-def trace(image, roots, returns16):
+def trace(image, roots, returns16, *, infer_returns=False):
     """Follow vectors, known callbacks, branches and calls; keep byte ownership.
 
     M/X are stored as the two status bits. A call starts a fresh PHP stack;
-    the caller resumes under its prior widths except for profile contracts.
+    the caller resumes under its prior widths except for profile contracts
+    or bits proven by the optional interprocedural pass.
     """
     graph = Graph(len(image))
+    widths = ReturnWidths(image, offset, returns16) if infer_returns else None
     work = deque((address, flags, ()) for address, flags in roots)
     while work:
         address, flags, stack = work.popleft()
@@ -87,7 +91,10 @@ def trace(image, roots, returns16):
                 call = op in ("JSR", "JSL")
                 work.append((target, flags, () if call else stack))
                 if call:
-                    flags &= ~returns16.get(target, 0)
+                    prior = flags & ~returns16.get(target, 0)
+                    flags = widths.resume(target, op, flags) if widths else prior
+                    if flags != prior:
+                        graph.width_changes[pc] = prior & 0x30, flags & 0x30
             if op in TERMINATORS:
                 break
             address = nxt

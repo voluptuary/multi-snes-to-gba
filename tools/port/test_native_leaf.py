@@ -141,10 +141,20 @@ class NativeLeafTests(TestCase):
             ("direct page store", "c2 31 85 02 6b"),
             ("unmatched PLD", "c2 31 2b 6b"),
             ("SEP width change", "c2 31 e2 20 6b"),
-            ("REP width change", "c2 31 c2 20 6b"),
+            ("REP changes other flags", "c2 31 c2 21 6b"),
         ):
             with self.subTest(cause=cause), self.assertRaises(UnsupportedLeaf):
                 compile_frameless(body, "RTL")
+
+    def test_redundant_width_masks_preserve_arithmetic_flags(self):
+        for mask in ("10", "20", "30"):
+            code, _ = compile_frameless(f"c2 31 c2 {mask} 6b", "RTL")
+            library, run_leaf = self.host_probe_leaf(code)
+            for flags in (incoming_flags(*bits) for bits in FLAG_BITS):
+                buffer, out = self.guarded_out(0x1d00, 0, flags)
+                self.assertEqual(run_leaf(0x9876, 0x4321, 0xabcd, out), 0x9876)
+                self.assertEqual(list(buffer[1:4]), [0x4321, 0xabcd, flags & ~1])
+                self.assert_guards(buffer)
 
     def test_frameless_branch_return_conventions(self):
         for ret, final in (("RTS", "60"), ("RTL", "6b")):

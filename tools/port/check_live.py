@@ -27,12 +27,14 @@ REQUIRED = {
              0xc14049: 11, 0xc0263d: 120, 0xc4fb42: 7, 0xc2effd: 3, 0xc2f04e: 1,
              0xc064d4: 1, 0xc10036: 1, 0xc1007e: 3, 0xc1ac9b: 3, 0xc44e44: 21,
              0xc49ca8: 17, 0xc4fd45: 1, 0xc08e9a: 264, 0xc0914b: 167,
-             0xc0915b: 871, 0xc09231: 663, 0xc45f7b: 158},
+             0xc0915b: 871, 0xc09231: 663, 0xc45f7b: 158, 0xc08ff7: 4383,
+             0xc09032: 1585, 0xf8f0bd: 286, 0xc1dd4d: 3, 0xc1003c: 1, 0xef0262: 1},
     "ebgsb": {0xc06aca: 3, 0xc06b3d: 6, 0xc064e3: 6, 0xc06537: 1, 0xc0654e: 1,
               0xc0404f: 1060, 0xc054c9: 410, 0xc14012: 15, 0xc14049: 15,
               0xc00434: 1920, 0xc4fb42: 4, 0xc00aa1: 6,
                0xc064d4: 1, 0xc44e44: 18, 0xc49ca8: 3, 0xc4fd45: 1,
-               0xc08e9a: 124, 0xc0914b: 4990, 0xc0915b: 8324, 0xc09231: 4886, 0xc45f7b: 93},
+               0xc08e9a: 124, 0xc0914b: 4990, 0xc0915b: 8324, 0xc09231: 4886, 0xc45f7b: 93,
+               0xc08ff7: 1979, 0xc09032: 7192},
 }
 ANCHORS = {"ebbr": (0xc49e58, 4309), "ebgsb": (0xc1ff2a, 389)}
 NESTED = {0xc06aca: {0xc064e3}, 0xc06b3d: {0xc064e3, 0xc06537, 0xc0654e}}
@@ -163,23 +165,34 @@ def linked_entries(image):
 def watch_batches(image, automatic):
     linked = linked_entries(image)
     pending = {name: row for name, row in automatic.items() if row[0].start not in linked}
-    capacity = (MAXWATCH-1)//2
-    if len(linked) > capacity:
+    capacity = MAXWATCH-1  # one route anchor, then entries and all exit PCs
+    if 2*len(linked) > capacity:
         raise ProbeError("linked calls exceed SNES watch capacity")
     # Routines with a common epilogue must be watched together: entering
     # a suffix by fallthrough does not push a new return address.
-    groups = {}
+    groups = []
     for name, row in pending.items():
-        groups.setdefault(getattr(row[0], "end", name), {})[name] = row
-    batch, used = {}, len(linked)
-    for group in groups.values():
-        if len(group) > capacity:
+        leaf = row[0]
+        exits = set(leaf.exits or (leaf.end-1,))
+        group = {name: row}
+        # Merge transitively: a two-return function can share either
+        # return with another entry, even if their final PCs differ.
+        for other, members in groups[:]:
+            if exits & other:
+                groups.remove((other, members))
+                exits.update(other)
+                group.update(members)
+        groups.append((exits, group))
+    batch, used = {}, 2*len(linked)
+    for exits, group in groups:
+        size = len(group)+len(exits)
+        if size > capacity:
             raise ProbeError("shared exits exceed SNES watch capacity")
-        if len(group)+used > capacity:
+        if size+used > capacity:
             yield batch
             batch, used = {}, 0
         batch.update(group)
-        used += len(group)
+        used += size
     yield batch
 
 
@@ -193,18 +206,18 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
     """Watch entry and the actual return opcode on every call."""
     emu.unwatch()
     linked = {} if probes_only else linked_entries(image)
-    entry = {pc: end for pc, (end, _) in linked.items()}
+    entry = {pc: {end} for pc, (end, _) in linked.items()}
     returns = {pc: ret for pc, (_, ret) in linked.items()}
     slots = {}
     nested = NESTED.copy()
     for leaf, _, cells in automatic.values():
         slots[leaf.start] = cells
-        entry[leaf.start] = leaf.end-1
+        entry[leaf.start] = set(leaf.exits or (leaf.end-1,))
         returns[leaf.start] = leaf.ret
         nested[leaf.start] = set(descendants(leaf))
     ebb = game == "ebbr"
     anchor, anchor_tick = ANCHORS[game]
-    for pc in dict.fromkeys((anchor, *entry, *entry.values())):
+    for pc in dict.fromkeys((anchor, *entry, *sorted(set().union(*entry.values())))):
         emu.watch(pc)
     active = []
     events = None
@@ -233,7 +246,7 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
                     or r["m8"] or r["x8"] or not 0x100 <= r["d"] < 0x1ff0):
                 raise ProbeError(f"{where}: invalid live contract {r}")
             if pc in entry:
-                if (active and active[-1][0] < pc and entry[active[-1][0]] == entry[pc]
+                if (active and active[-1][0] < pc and entry[pc] <= entry[active[-1][0]]
                         and active[-1][1]["s"] == r["s"]):
                     continue  # Checked as part of the complete outer function.
                 if active and pc not in nested.get(active[-1][0], ()):
@@ -273,13 +286,14 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
             if not active:
                 raise ProbeError(f"{where}: unmatched return")
             start, before, inputs, results, origin = active.pop()
-            if pc != entry[start] or (r["d"], r["s"]) != (before["d"], before["s"]):
+            if pc not in entry[start] or (r["d"], r["s"]) != (before["d"], before["s"]):
                 raise ProbeError(f"{origin}: bad return at {where}")
             expected = source_result(start, r, ram, slots.get(start, ()))
             for digest, actual in results.items():
                 if expected != actual:
                     raise ProbeError(f"{origin} {inputs} {digest}: expected {expected}, got {actual}")
             counts[f"${start:06X}"] += 1
+            report.setdefault("returns", {}).setdefault(f"${start:06X}", Counter())[f"${pc:06X}"] += 1
             callers.setdefault(f"${start:06X}", Counter())[inputs["caller"]] += 1
         return False
 

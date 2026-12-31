@@ -36,6 +36,8 @@ class Leaf:
     bare: bool = False  # No REP #$31: inherit C as well as N/V/Z.
     callees: dict[int, "Leaf"] = field(default_factory=dict)
     frame_bytes: int = 0  # Maximum simultaneous private DP allocation.
+    exits: tuple[int, ...] = ()  # Reachable return opcodes, not call continuations.
+    word_views: frozenset[int] = frozenset()  # Unaligned views of adjacent scalar words.
 
 
 def frame_setup(image: bytes, leaf: Leaf) -> tuple[int, int, bool]:
@@ -121,6 +123,16 @@ def lower(image: bytes, leaf: Leaf) -> str:
     code = decode(image, leaf)
     _, frame_size, saved = frame_setup(image, leaf)
     inputs = leaf.inputs.copy()
+    reads, writes = leaf.reads.copy(), leaf.writes.copy()
+    for addr in leaf.word_views:
+        # Little endian; form a view without a misaligned ARM load or an
+        # aliased C pointer. Snapshot before changing either backing word.
+        lo, hi = reads[addr-1], reads[addr+1]
+        reads[addr] = f"(({lo} >> 8) | (({hi} & 255u) << 8))"
+        writes[addr] = ("{{ uint16_t view = {value}; "
+                        f"{lo} = ({lo} & 255u) | (view << 8); "
+                        f"{hi} = ({hi} & 0xff00u) | (view >> 8); "
+                        "}}")
     # Probe input out[0] holds caller D before it becomes the X result.
     # For $0100 <= D < $1FF0, binary ADC of -size sets C and clears V.
     # PLA restores A and sets word N/Z; otherwise TCD sets N/Z.
@@ -159,7 +171,7 @@ def lower(image: bytes, leaf: Leaf) -> str:
         defined = incoming[pc].copy()
         if pc in loops:
             defined = {key: 65535 for key in defined}
-        if m8 and op not in ("REP", "XBA", "LDA", "STA", "STZ"):
+        if m8 and op not in ("REP", "XBA", "LDA", "STA", "STZ", "TYA", "TXA", "PHA", "PLA"):
             reject("unsupported M8 operation")
         lines = []
 
@@ -198,8 +210,8 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 return str(value)
             if mode == "dp":
                 return read(dp())
-            if mode == "abs" and value in leaf.reads:
-                return leaf.reads[value]
+            if mode == "abs" and value in reads:
+                return reads[value]
             if mode == "absx" and value in leaf.byte_arrays:
                 # The next AND discards the high byte. Never overread
                 # the final byte of an external native array.
@@ -238,59 +250,87 @@ def lower(image: bytes, leaf: Leaf) -> str:
             for name, bit in (("carry", 0), ("overflow", 6), ("negative", 7), ("zero", 1)):
                 assign(name, f"({expr} >> {bit}) & 1", 1)
 
+        def load_low(expr):
+            # M8 retains the hidden B byte. Only the new low byte sets N/Z.
+            assign("a", f"({read('a')} & 0xff00u) | (({expr}) & 255)")
+            assign("zero", "(a & 255) == 0")
+            assign("negative", "(a >> 7) & 1")
+
+        # The long operand fetch contributes four CPU cycles before the
+        # result data phase. Count only straight-line minimum cycle costs.
+        # A jump into this interval could observe an older product.
+        if multiply is not None and (op, mode, value) in (
+                ("LDA", "absl", 0x004216), ("ADC", "absl", 0x004216)):
+            costs = {("CLC", "imp"): 2, ("ADC", "immm"): 3, ("STA", "abs"): 5,
+                     ("NOP", "imp"): 2, ("REP", "imm8"): 3, ("TYA", "imp"): 2,
+                     ("XBA", "imp"): 3, ("AND", "immm"): 3, ("TAY", "imp"): 2,
+                     ("LDY", "abs"): 5, ("LDA", "abs"): 4, ("SEP", "imm8"): 3}
+            delay = code[multiply+1:index]
+            if (pc in targets or any(p in targets or (n, f) not in costs for p, n, f, _ in delay)
+                    or 4+sum(costs[n, f] for _, n, f, _ in delay) < 8):
+                reject("unproven multiply latency")
+            multiply = None
+            mode = "product"
+
         match op, mode:
+            case "NOP", "imp":
+                pass
+            case "REP", "imm8" if value in (0x10, 0x20, 0x30) and not m8:
+                pass  # Both widths are already 16.
             case "PHP", "imp" if leaf.probe and not index and leaf.bare:
                 # Only save entry status. PLP must restore at M16/X16.
                 stack += ("status",)
             case "PLP", "imp" if stack == ("status",):
                 stack = ()
                 restore("out[2]")
-            case "REP", "imm8" if (m8 and value == 0x20) or (
-                    leaf.bare and index <= 1 and value in (0x20, 0x30)):
+            case "REP", "imm8" if value in (0x20, 0x30):
                 m8 = False
             case "SEP", "imm8" if value == 0x20:
                 m8 = True
+            case "PHA", "imp" if m8:
+                assign(f"temp_{len(stack)}", f"{read('a')} & 255")
+                stack += ("byte",)
+            case "PLA", "imp" if m8:
+                if not stack or stack[-1] != "byte":
+                    reject("unmatched byte pull")
+                stack = stack[:-1]
+                load_low(read(f"temp_{len(stack)}"))
+            case ("TYA" | "TXA"), "imp" if m8:
+                load_low(read(op[1].lower()))
             case ("PHA" | "PHX" | "PHY"), "imp":
                 assign(f"temp_{len(stack)}", read(op[-1].lower()))
                 stack += ("word",)
             case ("PLA" | "PLX" | "PLY"), "imp" if stack and stack[-1] == "word":
                 stack = stack[:-1]
                 load(op[-1].lower(), read(f"temp_{len(stack)}"))
-            case "STA", "absl" if value == 0x004202 and not m8 and leaf.probe:
-                # One word write starts an unsigned 8x8 multiply. Only fold
-                # straight-line, fully settled result reads, never the bus.
+            case "STA", "absl" if leaf.probe and (value, m8) in ((0x004202, False), (0x004203, True)):
+                # Word store supplies both unsigned factors. A subsequent
+                # byte write can reuse the low factor only if it dominates.
                 if multiply is not None or pc in loops:
                     reject("overlapping multiplier use")
                 multiply = index
-                assign("product", f"({read('a')} & 255) * (a >> 8)")
-            case "LDA", "absl" if value == 0x004216 and not m8 and multiply is not None:
-                # At least eight CPU cycles before the read, even with
-                # fast ROM. Reject alternate paths and intervening I/O.
-                costs = {("CLC", "imp"): 2, ("ADC", "immm"): 3, ("STA", "abs"): 5}
-                delay = code[multiply+1:index]
-                if (pc in targets or any(p in targets or (n, f) not in costs for p, n, f, _ in delay)
-                        or sum(costs[n, f] for _, n, f, _ in delay) < 8):
-                    reject("unproven multiply latency")
-                multiply = None
+                if not m8:
+                    assign("factor", f"{read('a')} & 255", 255)
+                other = f"{read('a')} & 255" if m8 else f"{read('a')} >> 8"
+                assign("product", f"{read('factor')} * ({other})", 65025)
+            case "LDA", "product" if not m8:
                 load("a", read("product"))
             case "LDA", _ if m8:
-                assign("a", f"({read('a')} & 0xff00u) | (({operand()}) & 255)")
-                assign("zero", "(a & 255) == 0")
-                assign("negative", "(a >> 7) & 1")
+                load_low(operand())
             case ("STA" | "STZ"), _ if m8:
-                if mode != "abs" or value not in leaf.writes or value not in leaf.reads:
+                if mode != "abs" or value not in writes or value not in reads:
                     reject("unbound byte write")
                 low = f"({read('a')} & 255)" if op == "STA" else "0"
-                expr = f"({leaf.reads[value]} & 0xff00u) | {low}"
-                lines.append(leaf.writes[value].format(value=expr))
+                expr = f"({reads[value]} & 0xff00u) | {low}"
+                lines.append(writes[value].format(value=expr))
             case ("LDA" | "LDX" | "LDY"), _:
                 load(op[-1].lower(), operand())
             case ("STA" | "STX" | "STY"), "dp":
                 assign(dp(), read(op[-1].lower()))
-            case ("STA" | "STX" | "STY"), "abs" if value in leaf.writes:
-                lines.append(leaf.writes[value].format(value=read(op[-1].lower())))
-            case "STZ", "abs" if value in leaf.writes:
-                lines.append(leaf.writes[value].format(value="0"))
+            case ("STA" | "STX" | "STY"), "abs" if value in writes:
+                lines.append(writes[value].format(value=read(op[-1].lower())))
+            case "STZ", "abs" if value in writes:
+                lines.append(writes[value].format(value="0"))
             case "STZ", "dp":
                 assign(dp(), "0")
             case ("TXA" | "TAX" | "TAY" | "TYA" | "TXY" | "TYX"), "imp":
@@ -302,6 +342,9 @@ def lower(image: bytes, leaf: Leaf) -> str:
             case ("INC" | "DEC" | "INX" | "DEX" | "INY" | "DEY"), "imp":
                 reg = "a" if op in ("INC", "DEC") else op[-1].lower()
                 load(reg, read(reg)+(" + 1" if op.startswith("IN") else " - 1"))
+            case ("INC" | "DEC"), "abs" if value in writes:
+                load("result", operand()+(" + 1" if op == "INC" else " - 1"))
+                lines.append(writes[value].format(value=read("result")))
             case ("AND" | "ORA" | "EOR"), _:
                 rhs = operand()
                 operator = {"AND": "&", "ORA": "|", "EOR": "^"}[op]
@@ -328,9 +371,9 @@ def lower(image: bytes, leaf: Leaf) -> str:
                     expr, shifted = f"(rotated >> 1) | ({read('carry')} << 15)", "rotated & 1"
                 if mode == "imp":
                     load("a", expr)
-                elif value in leaf.writes:
+                elif value in writes:
                     assign("result", expr)
-                    lines.append(leaf.writes[value].format(value="result"))
+                    lines.append(writes[value].format(value="result"))
                     assign("negative", "result >> 15")
                     assign("zero", "result == 0")
                 else:
@@ -339,7 +382,7 @@ def lower(image: bytes, leaf: Leaf) -> str:
             case ("CLC" | "SEC"), "imp":
                 assign("carry", "0" if op == "CLC" else "1")
             case ("ADC" | "SBC"), _:
-                rhs = operand()
+                rhs = read("product") if mode == "product" else operand()
                 if op == "SBC":
                     rhs = f"(0xffffu ^ ({rhs}))"
                 maximum = bound("a")+bound(rhs)+bound("carry")
@@ -375,6 +418,7 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 child = leaf.callees.get(target)
                 if not child or child.ret != ("RTL" if op == "JSL" else "RTS"):
                     reject("unresolved call ABI")
+                defined.pop("factor", None)
                 # Scalars are gathered afresh at each call, then scattered
                 # back to the parent. Never alias the caller's private DP.
                 args = [f"out[0] - {frame_size}", "0", flags()]
@@ -394,7 +438,8 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 call = leaf.calls[value]
                 lines.append(call.statement.format(*(read(name) for name in call.arguments)))
                 defined = {k: v for k, v in defined.items() if k.startswith("local_")}
-            case ("PLD" | "RTS" | "RTL"), "imp" if index == len(code)-1:
+            case ("PLD" | "RTS" | "RTL"), "imp" if index == len(code)-1 or (
+                    leaf.frameless and op == leaf.ret and pc in leaf.exits):
                 if stack or multiply is not None:
                     reject("unbalanced temporary stack or multiplier")
                 if leaf.probe:

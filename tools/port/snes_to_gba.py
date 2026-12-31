@@ -64,6 +64,8 @@ def plan(image, graph, required):
         for target in leaf.callees:
             unit.update(bytes.fromhex(table[f"leaf_{target:06x}"]["unit_sha256"]))
         table[name] = dict(entry=f"${leaf.start:06X}", end_exclusive=f"${leaf.end:06X}",
+                           exits=[f"${pc:06X}" for pc in leaf.exits],
+                           word_views=[f"$7E:{a:04X}" for a in sorted(leaf.word_views)],
                            return_kind=leaf.ret, m=16, x=16, dbr="$7E", pbr=f"${leaf.start >> 16:02X}",
                            max_dp_bytes=leaf.frame_bytes, words=[f"$7E:{a:04X}" for a in slots],
                            source_sha256=sha256(image[leaf.start-0xc00000:leaf.end-0xc00000]).hexdigest(),
@@ -81,6 +83,10 @@ def plan(image, graph, required):
     summary["blocked_calls"] = [
         dict(target=pc, sites=sum(calls[pc].values()), contracts=calls[pc], reason=why)
         for pc, why in sorted(summary["excluded"].items(), key=lambda row: (-sum(calls[row[0]].values()), row[0]))]
+    summary["direct_sites"] = sum(sum(row.values()) for row in calls.values())
+    for row in table.values():
+        row["sites"] = sum(calls[row["entry"]].values())
+    summary["sites_with_native_target"] = sum(row["sites"] for row in table.values())
     summary["missing_required"] = {
         f"${p:06X}": summary["excluded"].get(f"${p:06X}", "not a discovered direct target")
         for p in required if f"leaf_{p:06x}" not in routines}
