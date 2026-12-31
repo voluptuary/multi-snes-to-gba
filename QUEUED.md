@@ -558,6 +558,24 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 
 **Status:** PENDING
 
+**Goal:** Reconcile save verification in `docs/collection-checklist.md`
+only, plus this slot. Read the save subsection of README and
+`tools/port/{check_save_boot,check_save_replay,check_transfers,collection_report}.py`.
+Describe separate cold SRAM ($EF:0B9E through $EF:0BF9), synthetic
+linked transfer and two-process standalone menu evidence. Record exact
+scope of the two 8 KiB partitions and the $C0:A11C alias at +$1FF0,
+distinct from the preference bytes. The new checks do not establish
+actual cartridge power-cycle retention, game progress saves, battery
+health or full-game equivalence. Cite measured results only if present
+in PROGRESS or a passing save-check report. Run shared checks, no
+emulators, code, hardware, README or ledger edits.
+
+**Result:** Pending.
+
+### Archived source and BPS instructions
+
+**Archived status:** DONE (`523a301`)
+
 **Goal:** Reconcile the source and patch instructions in
 `docs/port-inventory.md` only, plus this slot. First ensure your prior
 `docs/native-compiler.md` task is committed separately if still outstanding.
@@ -571,7 +589,8 @@ prototype for native targets. Check `make -n collection-dev-patch` and
 `python3 -I tools/port/bps.py --help`, plus shared checks. No media,
 emulators, code, ledger or new runtime claims.
 
-**Result:** Pending.
+**Result:** Committed prior outstanding `docs/native-compiler.md` change separately first (`c317154`, docs-only, 75 insertions; matched archived DP-arg/stat-growth task). Updated `docs/port-inventory.md` only: replaced the thin `collection_source.py` bullet and added "Source, patch, and rebuild instructions (development)" grounded in `collection_source.py`/`collection_delta.py`/`bps.py`/`hirom.py`/Makefile. Documents clean US source (`EarthBound (USA).sfc`, 3,145,728 bytes, CRC32 `DC9BB451`, `EARTHBOUND` default/local input), verified EBBR/EBGSB BPS inputs (`TEBC_PATCHES`/`Patches070326.zip`, source/target CRC checks), fresh rebuild vs reuse behavior (`prepare()` writes when source present/explicit; otherwise reuses only checksum-verified existing patched outputs), banked vs flat Asar products (`HiROMEmitter.rebuild`: banked=`main.asm`+`bankC0..asm`+`unclassified.bin`, flat=`source.asm`+`data.bin`, both byte-verified against input), local inputs needed to build patched images/native dev outputs vs apply dev BPS (apply needs only clean US source + BPS data + patcher/`python3 -I tools/port/bps.py`; no untracked `collection/` prototype/Asar/ARM toolchain), and dev-patch clearing/keeping (`collection-check-start` removes `collection-check.json` and `collection-dev.bps`; `collection-patch-check` round-trip only; `collection-dev-patch` saves only after passing gate+round-trip). Kept planned release explicit as a single `The EarthBound Collection.bps` against clean North American SNES EarthBound source; no release patch available. No stale "untracked prototype required for native targets" claim found in `docs/port-inventory.md`; added explicit "not required" statements for the untracked `collection/` prototype in build/apply contexts.
+Checks: `make -n collection-dev-patch` (dry-run shows check-start clears dev patch/check json, full collection-check sequence, then `collection_delta --save-dev`); `python3 -I tools/port/bps.py --help` (expected usage/output path must not exist); `make` PASS; `make -C port contracts` PASS; `git diff --check` PASS. No emulators, no code/build-rule/ledger/media changes, no new runtime claims. QUEUED.md was already dirty from inherited uncommitted changes before this run; this slot edit is left unstaged because it cannot be isolated from unrelated QUEUED.md hunks.
 
 ### Archived growth ABI documentation
 
