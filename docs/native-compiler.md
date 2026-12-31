@@ -186,6 +186,81 @@ Checks:
   exact verified collection rebuilds and inspect `collection-dev.fidelity.json`
   alongside `report.json`.
 
+## Packed DP frames and caller arguments
+
+The compiler's private-frame model separates absolute scalar slots from
+caller-DP arguments:
+
+- **`words` / scalar slots**: absolute `$7E` scalar words selected by the probe
+  layout (reported as `words` in `report.json` and `scalar_words` in
+  `recompile.py` summaries, in address order). These are the routine's explicit
+  scalar read/write slots.
+- **`caller_words` / DP args**: read-only word reads relative to **incoming D**
+  (reported as `caller_words` as `D+$..` offsets, in incoming-D offset order).
+  They are passed after scalar slots, not aliased to the caller's private frame.
+- **Incoming vs adjusted D**: incoming D is the caller's direct-page base at
+  entry. A private-frame routine adjusts D with `TDC; ADC #-size; TCD`, so
+  adjusted D = incoming D - `frame_bytes` for that frame. Local DP words/bytes
+  live inside the allocated private frame; caller-word reads use the incoming-D
+  offset (`dp_args`) while the routine executes at adjusted D.
+- **Byte packing**: only exact same-span DP reuse is valid. Packed private
+  frames may place a word at an odd offset after a single byte. A word read of a
+  byte local is accepted only when the immediately following `AND #$00FF`
+  discards the other byte and provisional N/Z. An odd unaligned word view is
+  allowed only over two explicit adjacent aligned scalar words (little-endian
+  view); it is not a third independent input.
+- **Maximum nested depth**: `max_dp_bytes` is the routine's maximum simultaneous
+  private-DP allocation, including nested callees. Depths above `$100` are
+  rejected (`excessive DP depth`).
+- **Partial initialization blocks lowering**: a read of an unbound local/value
+  is rejected, and control-flow joins keep only facts initialized on all
+  incoming edges. Nested calls also require initialized caller argument storage;
+  missing initialization is reported as an unsupported/block reason rather than
+  being guessed.
+
+## Stat-growth specialization (`$C1:D08B`, verified milestone)
+
+`$C1:D08B` (`eb_stat_growth`) is a lifted M16/X16, DBR=$7E, PBR=$C1 JSR routine
+(see `docs/flag-ledger.tsv`). The source contract used by the native binding is:
+level in A, with rate/current packed at incoming D+`$0E`/`$0F` (low/high bytes).
+The generated routine has a private DP frame and nested direct calls; the report
+records its `caller_words`, `max_dp_bytes`, `words`, callees, and hashes.
+
+The collection-dev party specialization is narrow and checked:
+
+- It binds the `$C3:F2B1` weight table as a checked four-byte window
+  (`weights`, length 4) and keeps the source index calculation; changed/missing
+  binding fails closed.
+- The native party wrapper accepts levels `1..26` only; invalid levels return
+  `UINT16_MAX` before calling the generated routine. (Source-side early
+  vitality/IQ bypass is a separate reported behavior; do not treat this wrapper
+  check as a full level-up model.)
+- Only A (result) and the two RNG words (`random`/`auxiliary`) escape the native
+  specialization. Caller D, arithmetic flags, and scratch locals are not part of
+  that gameplay ABI.
+
+Tested outputs (as reported by the existing checks):
+
+- **Each linked cartridge** (`menu-cart` and `menu-probe` links in
+  `tools/port/check_field.py`): specialized `eb_stat_growth` return A and the
+  two persisted RNG words are compared against SNES9x for valid level/rate/
+  current cases; invalid levels must return `UINT16_MAX` without changing the
+  guarded state (weights/RNG/guards unchanged).
+- **Isolated Thumb party probe** (`tools/port/routine_probe.py` / field party
+  probe path): stateful growth comparisons plus random-draw/bounded-roll
+  comparisons over the routine-level native link. This is probe/link evidence,
+  not reset/interrupt/audio/save/hardware or whole-game certification.
+
+For a raw-image object build that requires this routine and its known call
+dependencies, the command shape is:
+
+```sh
+python3 -m tools.port.snes_to_gba --rom "path/to/patched.sfc" --require C08FF7 --require C09032 --require C1D08B --require C45F7B
+```
+
+`--collection-dev` remains limited to the exact verified collection rebuilds and
+the existing native HAL/launcher prerequisites.
+
 ## Safety notes
 
 - The object ELF/bin is host-callable test output, not a padded GBA ROM.
