@@ -52,7 +52,7 @@ def summarize(report, folder, images, links):
         require(f"{game} compiled Thumb", compiled["thumb_sha256"], binary)
         require(f"{game} live Thumb", observed["thumb_sha256"], binary)
         for category in ("directions", "surfaces", "objects", "misses", "doors", "resets",
-                         "queue", "interactions", "filters"):
+                         "queue", "interactions", "filters", "destinations", "gate_cases"):
             require(f"{game} {category}", tested[category], compiled[category])
         movement = observed["walk_paths"]
         video = plays["standalone"]["walk_video"][game]
@@ -71,6 +71,7 @@ def summarize(report, folder, images, links):
             automatic_cases=sum(compiled["automatic"].values()),
             excluded_direct_targets=len(compiled["excluded"]),
             disassembly_issues=len(compiled["issues"]),
+            destinations=tested["destinations"], gate_cases=tested["gate_cases"],
             walk_routes=len(video["routes"]), walk_fields=video["fields"],
             event_fields=observed["event_fields"], comparisons={})
         for name, play in plays.items():

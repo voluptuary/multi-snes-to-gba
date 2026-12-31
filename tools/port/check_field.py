@@ -2,6 +2,7 @@ from hashlib import sha256
 from itertools import product
 from struct import pack, unpack_from
 
+from tools.port.check_destinations import check_destinations
 from tools.port.compile_field import BUILD, map_sectors
 from tools.port.menu_probe import MENU_CART, PROBE_CART
 from tools.port.reset_contracts import verified_images
@@ -274,12 +275,15 @@ def check_links(report) -> None:
         resets = check_reset(game, links)
         queue = check_queue(game, image, links)
         interactions = check_doors(game, image, links)
+        destinations, gates = check_destinations(game, image, links)
         filters = check_filter(game, links)
         result.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
-                      doors=doors, resets=resets, queue=queue, interactions=interactions, filters=filters)
+                      doors=doors, resets=resets, queue=queue, interactions=interactions, filters=filters,
+                      destinations=destinations, gate_cases=gates)
         print(f"{game}: both Thumb links match SNES9x on {directions} inputs, {surfaces} cells, "
               f"{hits} objects ({doors} doors), {misses} misses, {queue} queue cases, "
-              f"{resets} resets, {interactions} door gates and {filters} queue filters")
+              f"{resets} resets, {interactions} interactions, {filters} queue filters, "
+              f"{destinations} destinations and {gates} post-script gate cases")
 
 
 if __name__ == "__main__":

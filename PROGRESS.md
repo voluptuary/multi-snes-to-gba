@@ -1766,3 +1766,20 @@ git diff --check and separate discovery of 118 port + 3 HiROM tests passed.
 Remaining work includes automatic coverage beyond the starting rooms,
 unsupported calls, destination scripts, NPCs, combat resolution, gameplay
 audio and saves, hardware timing and power cycles. No release certification.
+
+### Recovered destination build and worker review
+
+The interrupted build already had generated per-patch type-2 door tables.
+Reviewed and rechecked the current links: all 748 EBBR and 840 EBGSB
+distinct masked offsets match the original dispatch blocks, including
+coordinates, script, gate, facing and style. 1,075/1,161 post-script
+flag cases match, including EBBR's second flag base. The host inserts
+returns at balanced block exits, not in the rebuilt files. Both links
+consume the tables on supported opening routes; this does not run
+arbitrary destination scripts or implement new maps.
+
+Reviewed 29d0257 (frameless ABI), 509cd72 (event projections and two-link
+walk divergence) and 37e55d8 (coverage docs). `make`, 35 targeted tests,
+`python3 -m tools.port.check_field`, `python3 -m tools.port.collection_report`
+and `git diff --check` passed. The inherited full gate log also records
+122 port and three HiROM tests. No physical test.

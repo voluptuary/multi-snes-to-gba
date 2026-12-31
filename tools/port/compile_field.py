@@ -71,6 +71,46 @@ def pack_sectors(sectors: list[list[tuple[int, int, int, int]]]) -> list[int]:
     return offsets+data
 
 
+def door_records(image, sectors):
+    """Fold the type-2 references and $C0:6CFC arrival calculation per patch."""
+    if len(image) != 0x400000:
+        raise UnsupportedLeaf("incomplete door image")
+    directions = unpack_from("<4H", image, 0x3e1d8)
+    if sorted(directions) != [0, 2, 4, 6]:
+        raise UnsupportedLeaf("invalid $C3:E1D8 door facing table")
+    offsets = sorted({arg & 0x7fff for sector in sectors for _, _, kind, arg in sector if kind == 2})
+    records = []
+    for offset in offsets:
+        script, gate, row, column, style = unpack_from("<IHHHB", image, 0xf0000+offset)
+        if script and not 0xc00000 <= script <= 0xffffff:
+            raise UnsupportedLeaf(f"$CF:{offset:04X}: invalid door script ${script:08X}")
+        if gate == 0x8000 or column >= 1024 or (row & 0x3fff) >= 1280:
+            raise UnsupportedLeaf(f"$CF:{offset:04X}: invalid door gate or coordinates")
+        # M16/X8 for the shift by 14, then M16/X16 for the table index.
+        # CMP #2 bypasses the CLC/ADC #8 adjustment only when facing east.
+        facing = directions[row >> 14]
+        x = column*8 + (0 if facing == 2 else 8)
+        y = (row & 0x3fff)*8
+        records.append((script, offset, gate, x, y, facing, style))
+    if not records:
+        raise UnsupportedLeaf("missing type-2 door records")
+    return records
+
+
+def pack_doors(records):
+    effects = {}
+    index = []
+    for script, offset, gate, x, y, facing, style in records:
+        key = script, gate, facing, style
+        effect = effects.setdefault(key, len(effects))
+        if effect >= 1024 or (x | y) & 7 or not (0 <= x < 16384 and 0 <= y < 16384):
+            raise UnsupportedLeaf(f"$CF:{offset:04X}: unrepresentable door")
+        # The two 11-bit tile coordinates leave five bits each for a
+        # shared effect index. Three aligned halfwords per lookup key.
+        index.append((offset, (x >> 3) | ((effect & 31) << 11), (y >> 3) | ((effect >> 5) << 11)))
+    return index, list(effects)
+
+
 def compile_field(folder: Path = BUILD) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     routines = None
@@ -88,13 +128,22 @@ def compile_field(folder: Path = BUILD) -> None:
         routines = code
         sectors = map_sectors(image)
         values = pack_sectors(sectors)
+        doors = door_records(image, sectors)
+        index, effects = pack_doors(doors)
+        for name, kind, data in (("doors", "eb_door_key_t", index), ("effects", "eb_door_effect_t", effects)):
+            rows = ["{"+",".join(map(str, row))+"}" for row in data]
+            tables.append(f"static const {kind} {game}_{name}[] = {{" + ",".join(rows) + "};\n")
         scripts = opening_scripts(game, image)
         for name, value in scripts.items():
-            tables.append(f"static const uint32_t {game}_{name} = {value}u;\n")
+            if name != "lamp_script":
+                tables.append(f"static const uint32_t {game}_{name} = {value}u;\n")
         tables.append(f"const uint16_t {game}_objects[] = {{" + ",".join(map(str, values)) + "};\n")
         report[game] = dict(
             patch_sha256=sha256(image).hexdigest(), sectors=len(sectors),
             table_bytes=2*len(values), opening=scripts,
+            destinations=len(doors), gated=sum(bool(row[2]) for row in doors),
+            door_effects=len(effects), door_bytes=6*len(index)+8*len(effects),
+            scripted=sum(bool(row[0]) for row in doors), styles=Counter(row[-1] for row in doors),
             records=Counter(k for entries in sectors for _, _, k, _ in entries),
             routines=[dict(entry=f"${leaf.start:06X}", end_exclusive=f"${leaf.end:06X}",
                            signature=leaf.signature) for leaf in leaves+queue+(clear, door)])

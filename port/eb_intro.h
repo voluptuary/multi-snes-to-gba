@@ -26,6 +26,14 @@ typedef struct {
 } eb_opening_events_t;
 
 #ifdef EB_COMPILED_FIELD
+typedef struct {
+    uint32_t script;
+    uint16_t offset, gate, x, y;
+    uint8_t facing, style;
+} eb_door_record_t;
+
+uint16_t eb_door_find(uint16_t game, uint16_t offset, eb_door_record_t *out);
+uint16_t eb_door_allowed(const eb_door_record_t *door, const uint8_t *flags, uint16_t bytes);
 uint16_t eb_field_direction(uint16_t keys, uint16_t pending);
 void eb_interact_door(eb_event_queue_t *queue, eb_door_state_t *state, uint16_t offset);
 void eb_opening_control(eb_event_queue_t *queue, eb_opening_events_t *events);

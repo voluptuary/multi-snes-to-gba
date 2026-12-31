@@ -220,3 +220,10 @@ $C4:FD45	eb_both_live_c4fd45	16	16	$7E	$C4	verified
 $C1:0036	ebbr_live_c10036	16	16	$7E	$C1	verified
 $C1:007E	ebbr_live_c1007e	16	16	$7E	$C1	verified
 $C1:AC9B	ebbr_live_c1ac9b	16	16	$7E	$C1	verified
+# Both patches, isolated balanced blocks; not standalone call sites.
+$C0:6C0F	eb_door_script_block	16	16	$7E	$C0	verified
+$C0:6C4D	eb_door_gate_block	16	16	$7E	$C0	verified
+$C0:6C6B	eb_door_gate_word	16	16	$7E	$C0	verified
+$C0:6CC1	eb_door_style_block	16	16	$7E	$C0	verified
+$C0:6CFC	eb_door_position_block	16	16	$7E	$C0	verified
+$C0:6D7B	eb_door_facing_block	16	16	$7E	$C0	verified

@@ -7,6 +7,7 @@ from struct import pack, unpack
 from subprocess import run
 
 from collection.disasm import trace
+from tools.port.check_destinations import check_destinations
 from tools.port.check_field import (check_direction, check_doors, check_filter, check_objects,
                                     check_queue, check_reset, check_surface)
 from tools.port.compile_field import BUILD, compile_field
@@ -268,10 +269,12 @@ def compile_and_compare(report) -> None:
         resets = check_reset(game, (machine,))
         queue = check_queue(game, image, (machine,))
         interactions = check_doors(game, image, (machine,))
+        destinations, gates = check_destinations(game, image, (machine,))
         filters = check_filter(game, (machine,))
         summary.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
-                       doors=doors, resets=resets, queue=queue, interactions=interactions, filters=filters)
-        total = directions+surfaces+hits+misses+resets+queue+interactions+filters
+                       doors=doors, resets=resets, queue=queue, interactions=interactions, filters=filters,
+                       destinations=destinations, gate_cases=gates)
+        total = directions+surfaces+hits+misses+resets+queue+interactions+filters+destinations+gates
         print(f"{game}: {len(cases)} automatically selected leaves, {sum(cases.values())} "
               f"register/memory cases, {total} field checks, "
               f"{len(summary['excluded'])} direct targets outside automatic selection")

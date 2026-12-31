@@ -1,6 +1,7 @@
 /* Beginnings' two additive 256x256 layers and a rolling text plane. */
 #include "../eb_intro.h"
 #include "../eb_party.h"
+#include "../eb_save.h"
 #include "eb_intro_art.h"
 #include "eb_onett.h"
 
@@ -385,8 +386,7 @@ static void house_camera(const eb_walk_position_t *pos, uint16_t room)
 
 /* Style 7, specialized to $CF:0615 and $CF:04DA. The first traversal
  * runs the $C9:9930 light change; later trips keep the lights on. */
-static uint16_t house_door(eb_walk_position_t *pos, const uint16_t *door,
-                           uint16_t offset, uint16_t to)
+static uint16_t house_door(eb_walk_position_t *pos, const eb_door_record_t *door, uint16_t to)
 {
     eb_opening_events_t *events = &eb_active_field.events;
     const uint16_t inks = sizeof(onett_day_colors)/2;
@@ -396,8 +396,8 @@ static uint16_t house_door(eb_walk_position_t *pos, const uint16_t *door,
     uint16_t black = to == BED_DAY ? 43 : 44;
     for (uint16_t t = 1; t <= end; ++t) {
         if (!wait_frame()) return 0;
-        if (!eb_door_step(eb_active_field.queue, events, offset, t)) return 0;
-        if (t == 2) bedroom_pose(3+2*door[4]);
+        if (!eb_door_step(eb_active_field.queue, events, door->offset, t)) return 0;
+        if (t == 2) bedroom_pose(3+2*door->facing);
         if (t >= black-19 && t < black) {
             IO(0x50) = 0xc3;
             IO(0x54) = (t+20-black)*16/20;
@@ -412,8 +412,8 @@ static uint16_t house_door(eb_walk_position_t *pos, const uint16_t *door,
             volatile uint16_t *map = (volatile uint16_t *)0x0600c800;
             for (uint16_t i = 512; i < 2048; ++i) map[i] = 0;
             copy16(0x0600c800, to == LANDING ? onett_hall_map : onett_lit_map, 512);
-            pos->x = ((uint32_t)door[2] << 16) | (pos->x & 0xffff);
-            pos->y = ((uint32_t)door[3] << 16) | (pos->y & 0xffff);
+            pos->x = ((uint32_t)door->x << 16) | (pos->x & 0xffff);
+            pos->y = ((uint32_t)door->y << 16) | (pos->y & 0xffff);
             house_camera(pos, to);
         }
         if (t >= start && t <= start+28 && !((t-start) & 1)) {
@@ -447,12 +447,14 @@ static void bedroom_control(eb_event_queue_t *queue)
         hold = room == BED_NIGHT && hold_scroll(x, y, &pos, 0);
         if (moved == EB_DOOR_RECORD(room == LANDING ? 0x4da : 0x615) &&
             eb_door_step(queue, &eb_active_field.events, (uint16_t)moved, 0)) {
-            const uint16_t *door = onett_doors+(room == LANDING ? 5 : 0);
+            eb_door_record_t door;
+            if (!eb_door_find(EB_GAME_EBGSB, (uint16_t)moved, &door) ||
+                door.style != 7 || !eb_door_allowed(&door, 0, 0)) return;
             uint16_t next = room == LANDING ? BED_DAY : LANDING;
-            if (!house_door(&pos, door, (uint16_t)moved, next)) return;
+            if (!house_door(&pos, &door, next)) return;
             room = next;
             hold = 0;
-            facing = door[4];
+            facing = door.facing;
             pose = queued = 2*facing;
             ticks = 0;
             continue;

@@ -119,7 +119,6 @@ def upstairs(emu, path, table, image, state, tile, ink, actors, colors, unique):
             raise ValueError("unexpected door event")
         facing = {3: 6, 2: 2}[dy >> 14]
         destinations.extend((x, y, dx*8+(8 if facing != 2 else 0), (dy & 0x3fff)*8, facing))
-    table("doors", destinations)
     emu.load_state(state)
     night = unpack_from("<128H", emu.wram, 0x300)
     light = []

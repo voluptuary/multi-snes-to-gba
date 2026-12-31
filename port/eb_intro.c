@@ -4,7 +4,59 @@
 // SRC: $C0:404F | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 // SRC: $C0:54C9 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 #ifdef EB_COMPILED_FIELD
+typedef struct {
+    uint16_t offset, column, row;
+} eb_door_key_t;
+
+typedef struct {
+    uint32_t script;
+    uint16_t gate;
+    uint8_t facing, style;
+} eb_door_effect_t;
+
 #include "eb_field.h"
+
+/* $C0:6AF2 masks the high bit before addressing a bank $CF record.
+ * The generated arrays retain unique offsets in ascending order. */
+uint16_t eb_door_find(uint16_t game, uint16_t offset, eb_door_record_t *out)
+{
+    if (!out || game > EB_GAME_EBGSB) return 0;
+    const eb_door_key_t *doors = game == EB_GAME_EBBR ? ebbr_doors : ebgsb_doors;
+    uint16_t lo = 0, hi = game == EB_GAME_EBBR ? sizeof(ebbr_doors)/sizeof(*doors)
+                                              : sizeof(ebgsb_doors)/sizeof(*doors);
+    offset &= 0x7fff;
+    while (lo < hi) {
+        uint16_t mid = lo + (hi-lo)/2;
+        if (doors[mid].offset == offset) {
+            uint16_t column = doors[mid].column, row = doors[mid].row;
+            uint16_t index = (column >> 11) | ((row >> 11) << 5);
+            const eb_door_effect_t *effect = (game == EB_GAME_EBBR ? ebbr_effects : ebgsb_effects) + index;
+            out->script = effect->script;
+            out->offset = offset;
+            out->gate = effect->gate;
+            out->x = (column & 0x7ff) << 3;
+            out->y = (row & 0x7ff) << 3;
+            out->facing = effect->facing;
+            out->style = effect->style;
+            return 1;
+        }
+        if (doors[mid].offset < offset) lo = mid+1;
+        else hi = mid;
+    }
+    return 0;
+}
+
+/* $C0:6C6B..6C92, M16/X16, DBR=$7E, PBR=$C0. After running the script,
+ * BEQ accepts zero. Otherwise $C2:1628 reads a one-based flag and the
+ * unsigned CMP/BEQ requires it clear below $8000 and set above $8000. */
+uint16_t eb_door_allowed(const eb_door_record_t *door, const uint8_t *flags, uint16_t bytes)
+{
+    if (!door) return 0;
+    if (!door->gate) return 1;
+    uint16_t index = (door->gate & 0x7fff)-1;
+    if (!flags || (index >> 3) >= bytes) return 0;
+    return ((flags[index >> 3] >> (index & 7)) & 1u) == (door->gate >> 15);
+}
 
 uint16_t eb_walk_direction(uint16_t keys)
 {
@@ -420,7 +472,8 @@ uint32_t eb_door_step(eb_event_queue_t *queue, eb_opening_events_t *events,
             /* $F6:A880: flag 785 clear on this path. The foreground
              * owns the queue throughout the encounter, not a warp. */
             events->lamp_started = 1;
-            return ebbr_lamp_script;
+            eb_door_record_t door;
+            return eb_door_find(EB_GAME_EBBR, offset, &door) ? door.script : 0;
         }
         if (offset == 0x615 && !events->lights_on)
             eb_queue_event(queue, 10, ebgsb_light_script);
