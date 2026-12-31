@@ -28,7 +28,11 @@ void eb_game_seed(eb_game_seed_t *out, const uint8_t table[80])
 }
 
 // SRC: $C0:8E9A | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
-static uint8_t random_byte(eb_party_t *p)
+#ifdef EB_COMPILED_FIELD
+#include "eb_party_aot.h"
+#else
+/* ROM-free baseline only. The cartridge uses the compiled call graph. */
+static uint16_t eb_random_draw(eb_party_t *p)
 {
     /* XBA/SEP assembles the low bytes for the unsigned 8x8 product.
      * Only product bits 2..3 and 4..11 survive the two ROR pairs. */
@@ -41,16 +45,17 @@ static uint8_t random_byte(eb_party_t *p)
     return (uint8_t)(product >> 4);
 }
 
+// SRC: $C4:5F7B | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
+static uint16_t eb_bounded_roll(eb_party_t *p, uint16_t maximum)
+{
+    return eb_random_draw(p) % (maximum + 1u);
+}
+#endif
+
 void eb_party_draws(eb_party_t *party, uint16_t count)
 {
     while (count--)
-        (void)random_byte(party);
-}
-
-// SRC: $C4:5F7B | ENTRY M=16 X=16 | DBR=$7E PBR=$C4
-static uint16_t roll(eb_party_t *p, uint16_t maximum)
-{
-    return random_byte(p) % (maximum + 1u);
+        (void)eb_random_draw(party);
 }
 
 // SRC: $C1:D08B | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
@@ -64,7 +69,7 @@ static uint16_t gain(eb_party_t *p, uint16_t level, uint8_t current,
         return 0;
     if (early)
         return (uint16_t)deficit / 10u;
-    return (uint16_t)(deficit * (weight + roll(p, 3) - 1)) / 50u;
+    return (uint16_t)(deficit * (weight + eb_bounded_roll(p, 3) - 1)) / 50u;
 }
 
 // SRC: $C1:D109 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
@@ -82,10 +87,10 @@ static void advance_fourth(eb_party_t *p, const uint8_t *growth, uint32_t game)
     }
     /* CLC/SBC #1 selects random increments below a gap of two. */
     uint16_t target = 15*m->stats[5];
-    m->hp = target >= m->hp+2 ? target : m->hp + 1 + roll(p, 2);
+    m->hp = target >= m->hp+2 ? target : m->hp + 1 + eb_bounded_roll(p, 2);
     if (game == EB_GAME_EBGSB) {
         target = 5*m->stats[6];
-        m->pp = target >= m->pp+2 ? target : m->pp + roll(p, 2);
+        m->pp = target >= m->pp+2 ? target : m->pp + eb_bounded_roll(p, 2);
     }
 }
 

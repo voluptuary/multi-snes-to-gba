@@ -28,7 +28,7 @@ class ReportTests(TestCase):
                                walk_paths=paths, event_fields=4, automatic={"test": 2},
                                excluded={}, issues=[], directions=1, surfaces=2, objects=3,
                                misses=4, doors=5, resets=6, queue=7, interactions=8, filters=9,
-                               destinations=10, gate_cases=11)
+                               destinations=10, gate_cases=11, party=2000)
         for name in ("field-check", "live-calls", "recompile"):
             self.write(name, games=games, **links)
         for name in self.links:

@@ -72,7 +72,7 @@ class Cartridge(Thumb):
 
 
 @contextmanager
-def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exits=()):
+def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exits=(), rebuilt=None):
     # Host-only reset shim in the in-memory $00:8141 mirror. D=$1D00
     # leaves room for local DP frames below it, S=$1FFF for return frames.
     if not 0xc00000 <= entry <= 0xffffff or ret not in ("RTS", "RTL"):
@@ -95,7 +95,9 @@ def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exit
     shim = setup+b"\x5c"+pack("<HB", begin, bank)
     loop = (bank-0xc0)*65536+begin
     resume = bank*65536+stop
-    emu = Emulator(str(ROOT / "build/collection" / game / "rebuilt.sfc"), render=False)
+    if rebuilt is None:
+        rebuilt = ROOT / "build/collection" / game / "rebuilt.sfc"
+    emu = Emulator(str(rebuilt), render=False)
     try:
         # For a balanced inner block, return at each exclusive boundary
         # before the next effect (script execution, audio or map load).

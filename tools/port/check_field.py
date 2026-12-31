@@ -262,6 +262,34 @@ def check_queue(game: str, image: bytes, links: tuple[Thumb, ...]) -> int:
     return count
 
 
+def check_party(game, links):
+    """Check the specialized native ABI, including state carried across calls."""
+    edges = (0, 1, 2, 3, 0xff, 0x100, 0x7fff, 0x8000, 0xfffe, 0xffff)
+    guard = b"\xa5\x5a"*4
+    count = 0
+    for address, name in ((0xc08e9a, "eb_random_draw"), (0xc45f7b, "eb_bounded_roll")):
+        with source_calls(game, address, "RTL", set_flags=True) as (ram, invoke):
+            for first, second in product(edges, repeat=2):
+                seed = pack("<HH", first, second)
+                ram[0x24:0x28] = seed
+                for cart in links:
+                    cart.cpu.mem_write(RAM, guard+seed+guard)
+                for i, maximum in enumerate(edges):
+                    flags = (i & 3) | ((i & 12) << 4)
+                    regs = invoke(maximum, first, second, flags)
+                    expected = regs["a"], guard+bytes(ram[0x24:0x28])+guard
+                    for cart in links:
+                        value = cart.call(name, RAM+len(guard), maximum)
+                        actual = value, bytes(cart.cpu.mem_read(RAM, len(expected[1])))
+                        if actual != expected:
+                            raise ProbeError(f"{game} {cart.digest} ${address:06X} seed={seed.hex()} "
+                                             f"step={i} max={maximum}: expected {expected}, got {actual}")
+                    count += 1
+    if count != 2000 or not links:
+        raise ProbeError(f"{game}: incomplete party comparisons")
+    return count
+
+
 def check_links(report) -> None:
     links = (Cartridge(MENU_CART, BUILD / "menu-cart.elf"),
              Cartridge(PROBE_CART, BUILD / "menu-probe.elf"))
@@ -276,14 +304,15 @@ def check_links(report) -> None:
         queue = check_queue(game, image, links)
         interactions = check_doors(game, image, links)
         destinations, gates = check_destinations(game, image, links)
+        party = check_party(game, links)
         filters = check_filter(game, links)
         result.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
                       doors=doors, resets=resets, queue=queue, interactions=interactions, filters=filters,
-                      destinations=destinations, gate_cases=gates)
+                      destinations=destinations, gate_cases=gates, party=party)
         print(f"{game}: both Thumb links match SNES9x on {directions} inputs, {surfaces} cells, "
               f"{hits} objects ({doors} doors), {misses} misses, {queue} queue cases, "
               f"{resets} resets, {interactions} interactions, {filters} queue filters, "
-              f"{destinations} destinations and {gates} post-script gate cases")
+              f"{destinations} destinations, {gates} post-script gate cases and {party} party calls")
 
 
 if __name__ == "__main__":

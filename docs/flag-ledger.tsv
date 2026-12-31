@@ -227,3 +227,27 @@ $C0:6C6B	eb_door_gate_word	16	16	$7E	$C0	verified
 $C0:6CC1	eb_door_style_block	16	16	$7E	$C0	verified
 $C0:6CFC	eb_door_position_block	16	16	$7E	$C0	verified
 $C0:6D7B	eb_door_facing_block	16	16	$7E	$C0	verified
+# Native call-graph compiler, both verified patches. Entry and return
+# M16/X16 in binary mode. $8E9A temporarily uses M8, restores P via PLP.
+# $915B and $9231 are inlined into the bounded roll; division scratch is
+# observable in probes but dead outside the party HAL.
+$C0:8E9A	eb_random_draw	16	16	$7E	$C0	lifted
+$C0:915B	eb_roll_divide	16	16	$7E	$C0	lifted
+$C0:9231	eb_roll_remainder	16	16	$7E	$C0	lifted
+$C4:5F7B	eb_bounded_roll	16	16	$7E	$C4	lifted
+# Other automatic routines, differential Thumb probes only (not linked).
+$C0:83B8	eb_both_leaf_c083b8_probe	16	16	$7E	$C0	verified
+$C0:851C	eb_both_leaf_c0851c_probe	16	16	$7E	$C0	verified
+$C0:8522	eb_both_leaf_c08522_probe	16	16	$7E	$C0	verified
+$C0:856B	eb_both_leaf_c0856b_probe	16	16	$7E	$C0	verified
+$C0:90E6	eb_both_leaf_c090e6_probe	16	16	$7E	$C0	verified
+$C0:914B	eb_both_leaf_c0914b_probe	16	16	$7E	$C0	verified
+$C0:91F4	eb_both_leaf_c091f4_probe	16	16	$7E	$C0	verified
+$C1:1FD4	eb_both_leaf_c11fd4_probe	16	16	$7E	$C1	verified
+$C4:91EE	eb_both_leaf_c491ee_probe	16	16	$7E	$C4	verified
+$C4:D274	eb_both_leaf_c4d274_probe	16	16	$7E	$C4	verified
+$EF:0256	eb_both_leaf_ef0256_probe	16	16	$7E	$EF	verified
+$EF:026E	eb_both_leaf_ef026e_probe	16	16	$7E	$EF	verified
+$C0:05E7	ebbr_leaf_c005e7_probe	16	16	$7E	$C0	verified
+$F8:CAAD	ebbr_leaf_f8caad_probe	16	16	$7E	$F8	verified
+$F3:AE4C	ebgsb_leaf_f3ae4c_probe	16	16	$7E	$F3	verified

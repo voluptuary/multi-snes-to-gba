@@ -1783,3 +1783,70 @@ walk divergence) and 37e55d8 (coverage docs). `make`, 35 targeted tests,
 `python3 -m tools.port.check_field`, `python3 -m tools.port.collection_report`
 and `git diff --check` passed. The inherited full gate log also records
 122 port and three HiROM tests. No physical test.
+
+### Reusable HiROM → native Thumb compiler
+
+`make snes-native` takes an unheadered 3/4 MiB engine-family ROM, or
+an Asar entry with a reference ROM or expected SHA-256. Asar resolves
+includes, macros and relocations into an initially empty file. The
+profile-guided frontend traces that image and emits fresh assembly/data;
+the independent rebuild must match every byte before code generation.
+No sibling, patch archive, scene data or per-title allowlist in this
+object path. Reset signature compatibility is not proof of ancestry.
+
+`build/ports/earthbound-us-dc9bb451/<input-sha256>/objects/` contains
+the reconstruction, generated C/headers, relocatable Thumb object,
+test ELF/binary and report. Each unit hash incorporates generated tables
+and all callee hashes. A target with a missing, recursive, width-ambiguous
+or unsupported child cannot be emitted. Dependencies are compiled before
+their callers, not interpreted at runtime. `REQUIRE=` makes the specified
+addresses mandatory. Requiring $C0:8FF7 produced an explicit failure and
+no object/cartridge. It is the largest unresolved target: 418/420 static
+JSL sites across EBBR/EBGSB, including one M8/X16 caller in each patch.
+
+Results (direct targets only, no raw-pattern candidates):
+
+| Input | Compiled | Callers | Distinct compiled / decoded bytes | SNES9x vs Thumb cases |
+| --- | ---: | ---: | ---: | ---: |
+| EBBR | 45/833 | 7 | 1,269 / 144,105 | 61,586 |
+| EBGSB | 41/774 | 7 | 1,194 / 134,729 | 56,707 |
+| Clean US root | 39/751 | 6 | 1,129 / 133,266 | 54,902 |
+
+The clean US root is a compiler portability check, not a collection
+reference. EBBR's emitted assembly + hash regenerated the same native.o
+as its banked Asar project + ROM. No object success certifies a game.
+Reset $00:8141, NMI $00:8147, IRQ $00:814B, 788/733 direct targets
+and 33 issues per patch remain outside automatic game compilation.
+
+### Compiled calls in the actual development cartridge
+
+The shared lowering now handles direct JSR/JSL with matching RTS/RTL,
+private DP frames, scalar effects across calls, bare inherited flags,
+balanced word pushes, entry PHP/PLP, selected M8 operations preserving B,
+ROL/ROR, bounded LDY/DEY loops and a settled straight-line 8x8 multiply.
+Width and stack shapes must agree on incoming edges. Live probes watch
+shared epilogues together: $C0:914B can enter $C0:915B without another
+stacked return. The latter's standalone counts exclude that fallthrough.
+
+Both game links now specialize $C4:5F7B → $C0:8E9A and $C0:9231 →
+$C0:915B to native party state. The ROM-free baseline alone retains
+the hand calculation. The generated random draw and roll symbols occupy
+106 and 186 bytes respectively. Each patch matched 2,000 consecutive
+guarded calls per link. The wider collection run also retains the one
+heuristic candidate per title outside the single-input compiler: 46/42
+automatic routines, 61,947/57,068 cases, 2,603/30,355 live probe calls
+and 1,379/1,488 live field calls per link.
+
+`make collection-hardware-test collection-patch-check` passed including
+137 discovered port tests, three HiROM tests, 17,031/18,025 field and
+party cases per link, 3,759 standalone and 1,410 fixture frames. The
+512 KiB and padded 16 MiB HT1 builds and the applied 230,313-byte
+temporary BPS each passed 1,455 mGBA comparisons. No physical run,
+fully automatic whole-game build, gameplay audio or release claim.
+
+`make snes-to-gba ASM=... ROM=... REQUIRE="C08E9A C0915B C09231 C45F7B"`
+passed separately for both Asar entry files. Each produced its own
+byte-identical counterpart to the single-image native.o, then the same
+paired development cartridge as hardware-test/TEBC-HT1.gba. Each staged
+cartridge passed 1,455 frame comparisons before publication. Seven
+targeted compiler tests passed including the mixed-width blocker report.

@@ -6,6 +6,8 @@ from struct import unpack_from
 
 from tools.port.compile_queue import (door_routines, lower_contacts, lower_queue, opening_scripts,
                                       queue_leaves)
+from tools.port.earthbound_profile import analyze
+from tools.port.native_calls import CallGraph
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, lower
 from tools.port.reset_contracts import ROOT, verified_images
 
@@ -111,12 +113,66 @@ def pack_doors(records):
     return index, list(effects)
 
 
-def compile_field(folder: Path = BUILD) -> None:
+def party_header(routines):
+    """Specialize the generated draw/roll call graph to the native party ABI.
+
+    Both RNG words persist. Division scratch is written before read; X/Y,
+    arithmetic flags and scratch results are dead at these two HAL exits.
+    No caller D escapes (the sole private frame saves A and restores D).
+    """
+    expected = {
+        0xc08e9a: (0x24, 0x26),
+        0xc0915b: (0xb0, 0xb2),
+        0xc09231: (0xb0, 0xb2),
+        0xc45f7b: (0x24, 0x26, 0xb0, 0xb2),
+    }
+    parts = []
+    for pc, slots in expected.items():
+        leaf, code, actual = routines[f"leaf_{pc:06x}"]
+        if actual != slots or set(leaf.callees)-expected.keys():
+            raise UnsupportedLeaf(f"${pc:06X}: changed party ABI")
+        parts.append("static inline __attribute__((always_inline)) "+code)
+    parts.append("""
+uint16_t eb_random_draw(eb_party_t *p)
+{
+    uint16_t io[5];
+    io[0] = io[2] = 0;
+    io[3] = p->random;
+    io[4] = p->auxiliary;
+    uint16_t result = leaf_c08e9a(0, 0, 0, io);
+    p->random = io[3];
+    p->auxiliary = io[4];
+    return result;
+}
+
+uint16_t eb_bounded_roll(eb_party_t *p, uint16_t maximum)
+{
+    uint16_t io[7];
+    io[0] = 0x1d00;
+    io[2] = io[5] = io[6] = 0;
+    io[3] = p->random;
+    io[4] = p->auxiliary;
+    uint16_t result = leaf_c45f7b(maximum, 0, 0, io);
+    p->random = io[3];
+    p->auxiliary = io[4];
+    return result;
+}
+""")
+    return "".join(parts)
+
+
+def compile_field(folder: Path = BUILD, *, party=None) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     routines = None
     tables = []
     report = {}
     for game, image in verified_images():
+        calls = CallGraph(image, analyze(image).insns)
+        calls.resolve(0xc45f7b)
+        generated_party = party_header({f"leaf_{pc:06x}": row for pc, row in calls.compiled.items()})
+        if party is not None and party != generated_party:
+            raise UnsupportedLeaf(f"{game}: different compiled party module; split the native binding")
+        party = generated_party
         leaves = field_leaves(image)
         code = "".join(lower(image, leaf) for leaf in leaves)
         queue = queue_leaves()
@@ -140,6 +196,8 @@ def compile_field(folder: Path = BUILD) -> None:
         tables.append(f"const uint16_t {game}_objects[] = {{" + ",".join(map(str, values)) + "};\n")
         report[game] = dict(
             patch_sha256=sha256(image).hexdigest(), sectors=len(sectors),
+            party_sha256=sha256(party.encode()).hexdigest(),
+            party_entries=[f"${pc:06X}" for pc in calls.compiled],
             table_bytes=2*len(values), opening=scripts,
             destinations=len(doors), gated=sum(bool(row[2]) for row in doors),
             door_effects=len(effects), door_bytes=6*len(index)+8*len(effects),
@@ -154,6 +212,8 @@ def compile_field(folder: Path = BUILD) -> None:
     temp = header.with_suffix(".h.tmp")
     temp.write_text(generated)
     temp.replace(header)
+    temp.write_text(party)
+    temp.replace(folder / "eb_party_aot.h")
     (folder / "field-build.json").write_text(json.dumps(report, indent=2)+"\n")
     print("Field compiler: movement, queue and door routines plus both sector indexes generated")
 

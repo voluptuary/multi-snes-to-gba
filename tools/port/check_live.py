@@ -26,11 +26,13 @@ REQUIRED = {
     "ebbr": {0xc06aca: 1, 0xc064e3: 2, 0xc0404f: 287, 0xc054c9: 1088, 0xc14012: 12,
              0xc14049: 11, 0xc0263d: 120, 0xc4fb42: 7, 0xc2effd: 3, 0xc2f04e: 1,
              0xc064d4: 1, 0xc10036: 1, 0xc1007e: 3, 0xc1ac9b: 3, 0xc44e44: 21,
-             0xc49ca8: 17, 0xc4fd45: 1},
+             0xc49ca8: 17, 0xc4fd45: 1, 0xc08e9a: 264, 0xc0914b: 167,
+             0xc0915b: 871, 0xc09231: 663, 0xc45f7b: 158},
     "ebgsb": {0xc06aca: 3, 0xc06b3d: 6, 0xc064e3: 6, 0xc06537: 1, 0xc0654e: 1,
               0xc0404f: 1060, 0xc054c9: 410, 0xc14012: 15, 0xc14049: 15,
               0xc00434: 1920, 0xc4fb42: 4, 0xc00aa1: 6,
-              0xc064d4: 1, 0xc44e44: 18, 0xc49ca8: 3, 0xc4fd45: 1},
+               0xc064d4: 1, 0xc44e44: 18, 0xc49ca8: 3, 0xc4fd45: 1,
+               0xc08e9a: 124, 0xc0914b: 4990, 0xc0915b: 8324, 0xc09231: 4886, 0xc45f7b: 93},
 }
 ANCHORS = {"ebbr": (0xc49e58, 4309), "ebgsb": (0xc1ff2a, 389)}
 NESTED = {0xc06aca: {0xc064e3}, 0xc06b3d: {0xc064e3, 0xc06537, 0xc0654e}}
@@ -164,11 +166,27 @@ def watch_batches(image, automatic):
     capacity = (MAXWATCH-1)//2
     if len(linked) > capacity:
         raise ProbeError("linked calls exceed SNES watch capacity")
-    names = list(pending)
-    first = capacity-len(linked)
-    yield {name: pending[name] for name in names[:first]}
-    for start in range(first, len(names), capacity):
-        yield {name: pending[name] for name in names[start:start+capacity]}
+    # Routines with a common epilogue must be watched together: entering
+    # a suffix by fallthrough does not push a new return address.
+    groups = {}
+    for name, row in pending.items():
+        groups.setdefault(getattr(row[0], "end", name), {})[name] = row
+    batch, used = {}, len(linked)
+    for group in groups.values():
+        if len(group) > capacity:
+            raise ProbeError("shared exits exceed SNES watch capacity")
+        if len(group)+used > capacity:
+            yield batch
+            batch, used = {}, 0
+        batch.update(group)
+        used += len(group)
+    yield batch
+
+
+def descendants(leaf):
+    for child in leaf.callees.values():
+        yield child.start
+        yield from descendants(child)
 
 
 def play(emu, game, image, automatic, machine, carts, report, *, probes_only=False):
@@ -178,13 +196,15 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
     entry = {pc: end for pc, (end, _) in linked.items()}
     returns = {pc: ret for pc, (_, ret) in linked.items()}
     slots = {}
+    nested = NESTED.copy()
     for leaf, _, cells in automatic.values():
         slots[leaf.start] = cells
         entry[leaf.start] = leaf.end-1
         returns[leaf.start] = leaf.ret
+        nested[leaf.start] = set(descendants(leaf))
     ebb = game == "ebbr"
     anchor, anchor_tick = ANCHORS[game]
-    for pc in (anchor, *entry, *entry.values()):
+    for pc in dict.fromkeys((anchor, *entry, *entry.values())):
         emu.watch(pc)
     active = []
     events = None
@@ -213,7 +233,10 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
                     or r["m8"] or r["x8"] or not 0x100 <= r["d"] < 0x1ff0):
                 raise ProbeError(f"{where}: invalid live contract {r}")
             if pc in entry:
-                if active and pc not in NESTED.get(active[-1][0], ()):
+                if (active and active[-1][0] < pc and entry[active[-1][0]] == entry[pc]
+                        and active[-1][1]["s"] == r["s"]):
+                    continue  # Checked as part of the complete outer function.
+                if active and pc not in nested.get(active[-1][0], ()):
                     raise ProbeError(f"{where}: unexpected nested call")
                 name = f"${pc:06X}"
                 site = caller_site(image, ram, pc, r["s"], returns[pc])

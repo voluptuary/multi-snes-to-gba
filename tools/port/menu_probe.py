@@ -140,7 +140,8 @@ def package(elf, engine, logo, output):
     names = {line.split()[-1] for line in symbols if line.strip()}
     if "08000000 T _start" not in symbols or not {
             "main", "eb_open_game", "eb_menu_keys", "eb_save_startup", "eb_load_slot",
-            "eb_party_init", "eb_intro_prepare", "eb_intro_video", "eb_intro_scroll"} <= names:
+            "eb_party_init", "eb_random_draw", "eb_bounded_roll",
+            "eb_intro_prepare", "eb_intro_video", "eb_intro_scroll"} <= names:
         raise ValueError("missing native menu handoff")
     if names & {"opening", "pictures", "probe", "interpret", "mem_read", "apu_run_to", "video_write", "cart_rom", "checkpoints"}:
         raise ValueError("legacy symbols in file menu link")
@@ -244,10 +245,10 @@ def scene_assets(refresh=False):
             print(f"Captured {len(outputs)} scene resources from both verified rebuilds")
 
 
-def link(cart, logo):
+def link(cart, logo, *, party=None):
     from tools.port.compile_field import compile_field
 
-    compile_field()
+    compile_field(party=party)
     name = "menu-cart" if cart else "menu-probe"
     elf, binary = BUILD / (name+".elf"), BUILD / (name+".bin")
     if cart:

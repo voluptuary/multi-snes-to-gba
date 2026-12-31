@@ -67,6 +67,54 @@ the splash archive and `TEBC_PASSWORD`. Startup advances automatically through
 Nintendo, credits and the red splash. Use Up/Down to swap and A/Start to
 open the selected title directly.
 
+### Native compiler: one decompilation at a time
+
+Use the same frontend for each compatible unheadered US EarthBound
+FastROM HiROM (3 or 4 MiB). It accepts an Asar entry file with its
+includes and data, or generates assembly when given just an image.
+
+```sh
+export PATH="$PWD/build/usr/bin:$PATH"
+make snes-native ROM="path/to/patched.sfc"
+make snes-native ASM="path/to/main.asm" ROM="path/to/patched.sfc" REQUIRE="C45F7B C0915B"
+```
+
+With `ASM=`, provide either `ROM=` for byte comparison or `SHA256=` for
+the expected assembled image. Use only trusted local assembly. The compiler
+assembles into an empty file, traces the resulting program from vectors and
+action tables, emits a fresh byte-exact Asar reconstruction and lowers
+supported call graphs to C and ARM7TDMI Thumb. `REQUIRE=` fails the run if
+any named hex address is not lowered. No title selection, sibling image,
+patch archive, artwork or scene playback is needed for `snes-native`.
+The reset signature checks engine layout, not patch provenance.
+
+`build/ports/earthbound-us-dc9bb451/<input-sha256>/objects/` holds
+`source.asm`, `data.bin`, `rebuilt.sfc`, `native.c`, `native.h`, `native.o`,
+the host-callable Thumb ELF/binary and `report.json`. The report separates
+direct targets, generated callees, transitive unit hashes, unresolved code,
+uncompiled vectors and SNES9x comparisons. The object is **not a cartridge**.
+Do not treat a passed object build as proof of executable gameplay.
+
+The current **development cartridge** backend requires both verified
+collection rebuilds (`make collection-source`), the existing native HAL
+and the launcher/graphics prerequisites above:
+
+```sh
+make snes-to-gba ASM="build/collection/ebbr/main.asm" ROM="build/01 EBBR.sfc"
+```
+
+This writes `collection-dev/collection-dev.gba` alongside the `objects/`
+directory for the selected input. The generated random draw and bounded
+roll chain is bound to native party state and checked on the actual link.
+Before publishing, the compiler boots that file in mGBA and replays the
+launcher and opening checks. This is shorter than `collection-check`.
+The two verified revisions must agree on that binding. Other automatic
+functions remain isolated until a gameplay ABI is known. A different patch
+can be compiled with `snes-native` but cannot silently select either game's
+HAL or graphics. This is **not** general whole-game compilation yet: reset,
+interrupts, indirect calls, hardware effects and much of the program still
+need translation. Run the full fidelity gate below for the collection.
+
 ### Automated rebuild and fidelity checks
 
 With the local inputs above, the instrumented SNES9x core, mGBA development
@@ -95,10 +143,11 @@ new captures. For a shorter run after a verified rebuild, use
 
 The shorter `collection-recompile` target works without scene capture or
 launcher art. It traces direct call targets in both verified images, lowers
-eligible 16-bit leaf routines to C, compiles them to ARM7TDMI Thumb and
+eligible routines and direct JSR/JSL subgraphs to C, compiles them to ARM7TDMI Thumb and
 compares A/X/Y, return N/V/Z/C and bound scalar memory against SNES9x.
 For private frames PLD sets N/Z from the restored direct page. Frameless
-REP #$31 routines clear carry and inherit N/V/Z. The host varies all
+REP #$31 routines clear carry and inherit N/V/Z; bare entries also inherit C.
+The host varies all
 16 arithmetic flag combinations across their generated inputs.
 It also tests register-only candidates outside the decoded graph separately
 from direct targets. Raw call patterns do not establish reachability. Those newly

@@ -1,0 +1,120 @@
+"""Resolve bounded direct-call graphs bottom up from the patched HiROM trace."""
+from collections import defaultdict
+from dataclasses import replace
+
+from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, frame_setup, lower
+
+
+def probe_leaf(start: int, end: int, ret: str, *, frameless=False, bare=False) -> Leaf:
+    name = f"leaf_{start:06x}"
+    return Leaf(start, end,
+                f"uint16_t {name}(uint16_t first, uint16_t second, uint16_t third, uint16_t *out)",
+                {"a": "first", "x": "second", "y": "third"},
+                {}, {}, {}, ret, probe=True, frameless=frameless, bare=bare)
+
+
+def bind_probe(image: bytes, leaf: Leaf):
+    """Allocate a stable scalar layout for this routine and all its callees."""
+    cells = {addr for child in leaf.callees.values() for addr in child.reads}
+    for _, op, mode, address in decode(image, leaf):
+        if mode == "abs" and op not in ("JMP", "JSR"):
+            cells.add(address)
+    slots = tuple(sorted(cells))
+    for addr in slots:
+        # The host shim uses $00..07. Reserve the private DP and stack
+        # arena; sub-$100 scratch is below every permitted caller frame.
+        if addr < 8 or 0xff <= addr < 0x2000 or addr == 0xffff or addr-1 in cells:
+            raise UnsupportedLeaf(f"${leaf.start:06X}: overlapping or reserved scalar")
+    depth = frame_setup(image, leaf)[1] + max(
+        (child.frame_bytes for child in leaf.callees.values()), default=0)
+    if depth > 0x100:
+        raise UnsupportedLeaf(f"${leaf.start:06X}: excessive DP depth")
+    reads = {address: f"out[{index}]" for index, address in enumerate(slots, 3)}
+    return replace(leaf, reads=reads, writes={key: dest+" = {value};" for key, dest in reads.items()},
+                   frame_bytes=depth), slots
+
+
+class CallGraph:
+    """Only emit a caller after every target has a checked native definition."""
+
+    def __init__(self, image, insns):
+        self.image, self.insns = image, insns
+        self.contracts = defaultdict(set)
+        for ins in insns.values():
+            if ins.mnem in ("JSR", "JSL") and ins.target is not None:
+                self.contracts[ins.target+0xc00000].add((ins.mnem, ins.m, ins.x))
+        self.compiled = {}
+        self.blocked = {}
+        self.edges = {}
+
+    def scan(self, address):
+        contracts = self.contracts.get(address, ())
+        if len(contracts) != 1 or any(m or x for _, m, x in contracts):
+            raise UnsupportedLeaf("ambiguous or non-16-bit caller")
+        call, _, _ = next(iter(contracts))
+        ret = "RTL" if call == "JSL" else "RTS"
+        start = pc = address-0xc00000
+        sites = self.edges[address] = {}
+        while pc in self.insns and pc-start < 1024:
+            ins = self.insns[pc]
+            if ins.mnem in ("JSR", "JSL"):
+                if ins.target is None or ins.mode not in ("abs", "absl"):
+                    raise UnsupportedLeaf(f"${pc+0xc00000:06X}: indirect call")
+                target = ins.target+0xc00000
+                # A mirrored JSL may have a different program bank.
+                if ins.mnem == "JSL" and ins.operand != target:
+                    raise UnsupportedLeaf(f"${pc+0xc00000:06X}: noncanonical call bank")
+                sites[pc+0xc00000] = target
+            pc += ins.size
+            if ins.mnem in ("RTS", "RTL", "RTI"):
+                break
+        else:
+            raise UnsupportedLeaf("incomplete bounded routine")
+        if ins.mnem != ret:
+            raise UnsupportedLeaf("different return ABI")
+        # A callee can run under a short-call shim in an ancestor's bank.
+        if start & 65535 < 0x8170 and (pc-1) & 65535 >= 0x8141:
+            raise UnsupportedLeaf("routine overlaps host probe")
+        prefix = self.image[start:start+3]
+        candidate = probe_leaf(address, pc+0xc00000, ret, frameless=prefix != b"\xc2\x31\x0b",
+                               bare=not prefix.startswith(b"\xc2\x31"))
+        # Require agreement with the independent disassembler, including
+        # immediate widths. A missed call must never become operand data.
+        decoded = decode(self.image, candidate)
+        for i, (loc, op, mode, _) in enumerate(decoded):
+            ins = self.insns.get(loc-0xc00000)
+            nxt = decoded[i+1][0] if i+1 < len(decoded) else candidate.end-int(not candidate.frameless)
+            if not ins or (op, mode, nxt-loc) != (ins.mnem, ins.mode, ins.size):
+                raise UnsupportedLeaf(f"${loc:06X}: inconsistent decode")
+        return candidate
+
+    def resolve(self, address, path=()):
+        if address in self.compiled:
+            return self.compiled[address]
+        if address in self.blocked:
+            raise UnsupportedLeaf(self.blocked[address])
+        if address in path:
+            raise UnsupportedLeaf("recursive call")
+        try:
+            candidate = self.scan(address)
+            children = {}
+            for site, target in self.edges[address].items():
+                try:
+                    children[target] = self.resolve(target, path+(address,))[0]
+                except UnsupportedLeaf as error:
+                    raise UnsupportedLeaf(f"${site:06X} -> ${target:06X}: unresolved callee") from error
+            leaf, slots = bind_probe(self.image, replace(candidate, callees=children))
+            code = lower(self.image, leaf)
+        except UnsupportedLeaf as error:
+            self.blocked[address] = str(error)
+            raise
+        self.compiled[address] = leaf, code, slots
+        return self.compiled[address]
+
+    def discover(self):
+        for address in sorted(self.contracts):
+            try:
+                self.resolve(address)
+            except UnsupportedLeaf:
+                continue
+        return {f"leaf_{addr:06x}": row for addr, row in self.compiled.items()}

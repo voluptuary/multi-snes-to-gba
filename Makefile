@@ -64,6 +64,15 @@ collection-rom: collection-source
 collection-recompile: collection-source
 	$(PYTHON) -m tools.port.recompile
 
+# Compile one decompilation. Only the development cartridge backend also
+# needs the verified companion image, native HAL and converted assets.
+.PHONY: snes-native snes-to-gba
+snes-to-gba: build/test.so
+snes-native snes-to-gba: $(ASAR)
+	$(PYTHON) -m tools.port.snes_to_gba $(if $(ROM),--rom "$(ROM)") $(if $(ASM),--asm "$(ASM)") \
+		$(if $(SHA256),--sha256 $(SHA256)) $(foreach addr,$(REQUIRE),--require $(addr)) \
+		$(if $(filter snes-to-gba,$@),--collection-dev)
+
 # A failed prerequisite must not leave a previous development pass in place.
 .PHONY: collection-check-start
 collection-check-start:

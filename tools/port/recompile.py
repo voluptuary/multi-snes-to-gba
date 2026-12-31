@@ -1,41 +1,20 @@
-from collections import Counter, defaultdict
-from dataclasses import replace
+from collections import Counter
 from hashlib import sha256
 from itertools import product
 from pathlib import Path
 from struct import pack, unpack
 from subprocess import run
 
-from collection.disasm import trace
 from tools.port.check_destinations import check_destinations
 from tools.port.check_field import (check_direction, check_doors, check_filter, check_objects,
-                                    check_queue, check_reset, check_surface)
+                                    check_party, check_queue, check_reset, check_surface)
 from tools.port.compile_field import BUILD, compile_field
 from tools.port.compile_queue import door_routines, lower_contacts, lower_queue, queue_leaves
+from tools.port.earthbound_profile import analyze
+from tools.port.native_calls import CallGraph, bind_probe, probe_leaf
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, lower
 from tools.port.reset_contracts import ROOT, verified_images
 from tools.port.routine_probe import RAM, ProbeError, Thumb, comparison_report, source_calls
-
-
-def bind_probe(image: bytes, leaf: Leaf):
-    cells = set()
-    for pc, op, mode, address in decode(image, leaf):
-        if mode != "abs" or op == "JMP":
-            continue
-        if address < 0x2000 or address == 0xffff or {address-1, address+1} & cells:
-            raise UnsupportedLeaf(f"${pc:06X}: overlapping or reserved scalar")
-        cells.add(address)
-    slots = tuple(sorted(cells))
-    reads = {address: f"out[{index}]" for index, address in enumerate(slots, 3)}
-    return replace(leaf, reads=reads, writes={key: dest+" = {value};" for key, dest in reads.items()}), slots
-
-
-def probe_leaf(start: int, end: int, ret: str, *, frameless=False) -> Leaf:
-    name = f"leaf_{start:06x}"
-    return Leaf(start, end,
-                f"uint16_t {name}(uint16_t first, uint16_t second, uint16_t third, uint16_t *out)",
-                {"a": "first", "x": "second", "y": "third"},
-                {}, {}, {}, ret, probe=True, frameless=frameless)
 
 
 def isolated_frames(image: bytes, owner):
@@ -70,53 +49,24 @@ def isolated_frames(image: bytes, owner):
         yield leaf, code, ()
 
 
-def discover(image: bytes):
-    graph = trace(image)
-    callers = defaultdict(set)
-    for ins in graph.insns.values():
-        if ins.mnem in ("JSR", "JSL") and ins.target is not None:
-            callers[ins.target].add((ins.mnem, ins.m, ins.x))
-    accepted, blocked = {}, {}
-    for start, contracts in sorted(callers.items()):
-        address = start+0xc00000
-        label = f"${address:06X}"
-        if len(contracts) != 1 or any(m or x for _, m, x in contracts):
-            blocked[label] = "ambiguous or non-16-bit caller"
-            continue
-        call, _, _ = next(iter(contracts))
-        ret = "RTL" if call == "JSL" else "RTS"
-        pc = start
-        while pc in graph.insns and pc-start < 1024:
-            ins = graph.insns[pc]
-            pc += ins.size
-            if ins.mnem in ("JSR", "JSL", "RTS", "RTL", "RTI"):
-                break
-        else:
-            blocked[label] = "incomplete bounded routine"
-            continue
-        if ins.mnem != ret:
-            blocked[label] = "nested call or different return"
-            continue
-        bank = (start & ~65535) if ret == "RTS" else 0
-        if start < bank+0x8170 and pc > bank+0x8141:
-            blocked[label] = "routine overlaps host probe"
-            continue
-        try:
-            frameless = image[start:start+3] != b"\xc2\x31\x0b"
-            candidate = probe_leaf(address, pc+0xc00000, ret, frameless=frameless)
-            leaf, slots = bind_probe(image, candidate)
-            code = lower(image, leaf)
-        except UnsupportedLeaf as error:
-            blocked[label] = str(error)
-            continue
-        accepted[f"leaf_{address:06x}"] = (leaf, code, slots)
+def discover(image: bytes, graph=None, *, include_heuristic=True):
+    if graph is None:
+        graph = analyze(image)
+    calls = CallGraph(image, graph.insns)
+    accepted = calls.discover()
+    blocked = {f"${addr:06X}": why for addr, why in sorted(calls.blocked.items())}
     isolated = {}
-    for leaf, code, slots in isolated_frames(image, graph.owner):
+    for leaf, code, slots in isolated_frames(image, graph.owner) if include_heuristic else ():
         if f"${leaf.start:06X}" not in blocked:
             isolated[f"leaf_{leaf.start:06x}"] = (leaf, code, slots)
     summary = dict(decoded_bytes=len(graph.owner), issues=sorted(graph.issues),
                    frameless=[name for name, (leaf, _, _) in accepted.items() if leaf.frameless],
-                   direct_targets=len(callers), excluded=blocked, isolated_candidates=sorted(isolated),
+                   bare=[name for name, (leaf, _, _) in accepted.items() if leaf.bare],
+                   call_sites={f"${addr:06X}": {f"${pc:06X}": f"${target:06X}"
+                                                for pc, target in sites.items()}
+                               for addr, sites in sorted(calls.edges.items()) if sites},
+                   compiled_callers=[name for name, (leaf, _, _) in accepted.items() if leaf.callees],
+                   direct_targets=len(calls.contracts), excluded=blocked, isolated_candidates=sorted(isolated),
                    reasons=Counter(reason.split(": ")[-1] for reason in blocked.values()))
     return accepted | isolated, summary
 
@@ -128,7 +78,7 @@ def build_thumb(path: Path, code: str) -> Thumb:
     run(["arm-none-eabi-gcc", "-mcpu=arm7tdmi", "-mthumb", "-Os", "-std=c11",
          "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-nostdlib", "-fno-jump-tables",
          "-DEB_COMPILED_FIELD", "-Ibuild/native", "-Wl,-Ttext=0x08000000,-e,eb_walk_direction",
-         "port/eb_intro.c", source, "-lgcc", "-o", elf], cwd=ROOT, check=True)
+         "port/eb_intro.c", "port/eb_party.c", source, "-lgcc", "-o", elf], cwd=ROOT, check=True)
     run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
     return Thumb(elf, binary.read_bytes())
 
@@ -186,10 +136,10 @@ def native_result(machine, name, a, x, y, words, d, flags):
     return result, *unpack(f"<{len(words)+3}H", raw[len(guard):-len(guard)])
 
 
-def compare(game: str, machine: Thumb, candidate, cases) -> int:
+def compare(game: str, machine: Thumb, candidate, cases, *, rebuilt=None) -> int:
     leaf, _, slots = candidate
     name = f"leaf_{leaf.start:06x}"
-    with source_calls(game, leaf.start, leaf.ret, set_flags=leaf.frameless) as (ram, invoke):
+    with source_calls(game, leaf.start, leaf.ret, set_flags=leaf.frameless, rebuilt=rebuilt) as (ram, invoke):
         count = 0
         for a, x, y, inputs in cases:
             for offset, value in zip(slots, inputs):
@@ -246,7 +196,9 @@ def compile_and_compare(report) -> None:
                     "leaf_c064d4", "leaf_c0705f", "leaf_c10036", "leaf_c1007e",
                     "leaf_c1ac9b", "leaf_c2fad2", "leaf_c2fad8", "leaf_c44e44",
                     "leaf_c49ca8", "leaf_c4fd45", "leaf_efe6cf", "leaf_efe746",
-                    "leaf_efe759", "leaf_efea9e"}
+                    "leaf_efe759", "leaf_efea9e", "leaf_c08e9a", "leaf_c090e6", "leaf_c0914b",
+                    "leaf_c0915b", "leaf_c091f4", "leaf_c09231", "leaf_c11fd4", "leaf_c45f7b",
+                    "leaf_c491ee", "leaf_c4d274"}
         if game == "ebbr":
             required.update(("leaf_f8e29c", "leaf_c4b587", "leaf_c4b595"))
         if missing := required-accepted.keys():
@@ -271,11 +223,12 @@ def compile_and_compare(report) -> None:
         interactions = check_doors(game, image, (machine,))
         destinations, gates = check_destinations(game, image, (machine,))
         filters = check_filter(game, (machine,))
+        party = check_party(game, (machine,))
         summary.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
                        doors=doors, resets=resets, queue=queue, interactions=interactions, filters=filters,
-                       destinations=destinations, gate_cases=gates)
-        total = directions+surfaces+hits+misses+resets+queue+interactions+filters+destinations+gates
-        print(f"{game}: {len(cases)} automatically selected leaves, {sum(cases.values())} "
+                       destinations=destinations, gate_cases=gates, party=party)
+        total = directions+surfaces+hits+misses+resets+queue+interactions+filters+destinations+gates+party
+        print(f"{game}: {len(cases)} automatic routines, {sum(cases.values())} "
               f"register/memory cases, {total} field checks, "
               f"{len(summary['excluded'])} direct targets outside automatic selection")
 

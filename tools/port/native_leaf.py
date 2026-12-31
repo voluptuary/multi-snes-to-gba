@@ -1,4 +1,4 @@
-"""Lower bounded M16/X16 HiROM leaf routines to plain C at build time.
+"""Lower bounded HiROM routines with M16/X16 interfaces to C at build time.
 
 The probe ABI exposes register and scalar memory results for comparison.
 Cartridge bindings expose only the gameplay inputs, outputs and private words.
@@ -33,6 +33,9 @@ class Leaf:
     calls: dict[int, CallBinding] = field(default_factory=dict)
     returns_a: bool = True
     frameless: bool = False
+    bare: bool = False  # No REP #$31: inherit C as well as N/V/Z.
+    callees: dict[int, "Leaf"] = field(default_factory=dict)
+    frame_bytes: int = 0  # Maximum simultaneous private DP allocation.
 
 
 def frame_setup(image: bytes, leaf: Leaf) -> tuple[int, int, bool]:
@@ -41,6 +44,10 @@ def frame_setup(image: bytes, leaf: Leaf) -> tuple[int, int, bool]:
     if not 0xc00000 <= pc < end <= 0x1000000 or pc >> 16 != (end-1) >> 16:
         raise UnsupportedLeaf(f"${pc:06X}: invalid HiROM extent")
     body = image[pc-0xc00000:end-0xc00000]
+    if leaf.bare:
+        if not leaf.frameless or len(body) != end-pc or len(body) < 2:
+            raise UnsupportedLeaf(f"${pc:06X}: invalid bare entry")
+        return 0, 0, True
     if leaf.frameless:
         # REP #$31 leaves N/V/Z alone and clears C. No private DP words.
         if len(body) != end-pc or len(body) < 4 or body[:2] != b"\xc2\x31":
@@ -62,13 +69,17 @@ def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
     pc = leaf.start
     body = image[pc-0xc00000:leaf.end-0xc00000]
     result = []
+    m8 = False
     while offset < len(body):
         op, mode = OPCODES[body[offset]]
-        size = 1 + operand_size(mode, False, False)
+        size = 1 + operand_size(mode, m8, False)
         if offset+size > len(body):
             raise UnsupportedLeaf(f"${pc+offset:06X}: truncated {op}")
         value = int.from_bytes(body[offset+1:offset+size], "little", signed=mode == "rel8")
         result.append((pc+offset, op, mode, value))
+        # lower() checks the width on *every* CFG edge before emitting C.
+        if op in ("REP", "SEP") and value & 0x20:
+            m8 = op == "SEP"
         offset += size
     suffix = [leaf.ret] if leaf.frameless else ["PLD", leaf.ret]
     if leaf.ret not in ("RTL", "RTS") or [i[1] for i in result[-len(suffix):]] != suffix:
@@ -76,8 +87,37 @@ def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
     return result if leaf.frameless else result[:-1]
 
 
+def counted_loops(code):
+    """Prove a single-entry LDY #n; ...; DEY; BNE loop, no other Y writes.
+
+    Forward branches inside may skip arithmetic but never the decrement.
+    A back edge must not import the first iteration's tighter value bounds.
+    """
+    starts = {row[0]: i for i, row in enumerate(code)}
+    loops = {}
+    for i, (pc, op, mode, value) in enumerate(code):
+        if op != "BNE" or mode != "rel8" or value >= -2 or code[i-1][1] != "DEY":
+            continue
+        top = pc+2+value
+        j = starts.get(top)
+        if not j or code[j-1][1:3] != ("LDY", "immx") or not 1 <= code[j-1][3] <= 64:
+            continue
+        for k, (src, name, form, arg) in enumerate(code[:i]):
+            if form == "rel8" or (name == "JMP" and form == "abs"):
+                dest = src+2+arg if form == "rel8" else (src & 0xff0000) | arg
+                if (k < j and top <= dest <= pc) or (k >= j and not src < dest < pc):
+                    break
+            if j <= k < i-1 and name in {
+                    "LDY", "TAY", "TXY", "INY", "DEY", "PLY", "JSL", "JSR", "REP", "SEP",
+                    "PHP", "PLP", "PHA", "PLA", "PHX", "PLX", "PHY"}:
+                break
+        else:
+            loops[top] = pc
+    return loops
+
+
 def lower(image: bytes, leaf: Leaf) -> str:
-    """Build a forward CFG. Intersect initialized locals at every join."""
+    """Intersect initialized locals at joins, including proven counted loops."""
     code = decode(image, leaf)
     _, frame_size, saved = frame_setup(image, leaf)
     inputs = leaf.inputs.copy()
@@ -90,7 +130,7 @@ def lower(image: bytes, leaf: Leaf) -> str:
         unused_input = inputs["a"]
         inputs["a"] = f"out[0] - {frame_size}"
     if leaf.frameless:
-        inputs["carry"] = "0"
+        inputs["carry"] = "out[2] & 1" if leaf.bare else "0"
         if leaf.probe:
             inputs.update(overflow="(out[2] >> 6) & 1", negative="(out[2] >> 7) & 1",
                           zero="(out[2] >> 1) & 1")
@@ -103,13 +143,24 @@ def lower(image: bytes, leaf: Leaf) -> str:
     locals_used = set(inputs)
     consumed = set()
     tables = {}
+    loops = counted_loops(code)
+    m8 = False
+    stack = ()
+    shapes = {code[0][0]: (m8, stack)}
+    multiply = None
     for index, (pc, op, mode, value) in enumerate(code):
         def reject(reason):
             raise UnsupportedLeaf(f"${pc:06X}: {op} {mode}: {reason}")
 
         if pc not in incoming:
             reject("unreachable or misaligned entry")
+        if shapes[pc] != (m8, stack):
+            reject("inconsistent width or temporary stack")
         defined = incoming[pc].copy()
+        if pc in loops:
+            defined = {key: 65535 for key in defined}
+        if m8 and op not in ("REP", "XBA", "LDA", "STA", "STZ"):
+            reject("unsupported M8 operation")
         lines = []
 
         def read(name):
@@ -127,6 +178,10 @@ def lower(image: bytes, leaf: Leaf) -> str:
             lines.append(f"{name} = {expr};")
 
         def edge(target, facts=None):
+            if shapes.setdefault(target, (m8, stack)) != (m8, stack):
+                reject("inconsistent width or temporary stack")
+            if loops.get(target) == pc:
+                return
             if target <= pc or target >= leaf.end:
                 reject("backward or escaping edge")
             path = defined if facts is None else facts
@@ -175,7 +230,59 @@ def lower(image: bytes, leaf: Leaf) -> str:
             assign("zero", f"{reg} == 0")
             assign("negative", f"{reg} >> 15")
 
+        def flags():
+            return (f"{read('carry')} | ({read('overflow')} << 6) | "
+                    f"({read('negative')} << 7) | ({read('zero')} << 1)")
+
+        def restore(expr):
+            for name, bit in (("carry", 0), ("overflow", 6), ("negative", 7), ("zero", 1)):
+                assign(name, f"({expr} >> {bit}) & 1", 1)
+
         match op, mode:
+            case "PHP", "imp" if leaf.probe and not index and leaf.bare:
+                # Only save entry status. PLP must restore at M16/X16.
+                stack += ("status",)
+            case "PLP", "imp" if stack == ("status",):
+                stack = ()
+                restore("out[2]")
+            case "REP", "imm8" if (m8 and value == 0x20) or (
+                    leaf.bare and index <= 1 and value in (0x20, 0x30)):
+                m8 = False
+            case "SEP", "imm8" if value == 0x20:
+                m8 = True
+            case ("PHA" | "PHX" | "PHY"), "imp":
+                assign(f"temp_{len(stack)}", read(op[-1].lower()))
+                stack += ("word",)
+            case ("PLA" | "PLX" | "PLY"), "imp" if stack and stack[-1] == "word":
+                stack = stack[:-1]
+                load(op[-1].lower(), read(f"temp_{len(stack)}"))
+            case "STA", "absl" if value == 0x004202 and not m8 and leaf.probe:
+                # One word write starts an unsigned 8x8 multiply. Only fold
+                # straight-line, fully settled result reads, never the bus.
+                if multiply is not None or pc in loops:
+                    reject("overlapping multiplier use")
+                multiply = index
+                assign("product", f"({read('a')} & 255) * (a >> 8)")
+            case "LDA", "absl" if value == 0x004216 and not m8 and multiply is not None:
+                # At least eight CPU cycles before the read, even with
+                # fast ROM. Reject alternate paths and intervening I/O.
+                costs = {("CLC", "imp"): 2, ("ADC", "immm"): 3, ("STA", "abs"): 5}
+                delay = code[multiply+1:index]
+                if (pc in targets or any(p in targets or (n, f) not in costs for p, n, f, _ in delay)
+                        or sum(costs[n, f] for _, n, f, _ in delay) < 8):
+                    reject("unproven multiply latency")
+                multiply = None
+                load("a", read("product"))
+            case "LDA", _ if m8:
+                assign("a", f"({read('a')} & 0xff00u) | (({operand()}) & 255)")
+                assign("zero", "(a & 255) == 0")
+                assign("negative", "(a >> 7) & 1")
+            case ("STA" | "STZ"), _ if m8:
+                if mode != "abs" or value not in leaf.writes or value not in leaf.reads:
+                    reject("unbound byte write")
+                low = f"({read('a')} & 255)" if op == "STA" else "0"
+                expr = f"({leaf.reads[value]} & 0xff00u) | {low}"
+                lines.append(leaf.writes[value].format(value=expr))
             case ("LDA" | "LDX" | "LDY"), _:
                 load(op[-1].lower(), operand())
             case ("STA" | "STX" | "STY"), "dp":
@@ -212,6 +319,23 @@ def lower(image: bytes, leaf: Leaf) -> str:
                     load("a", "a << 1", min(65535, bound("a")*2))
                 else:
                     load("a", "a >> 1", bound("a")//2)
+            case ("ROL" | "ROR"), ("imp" | "abs"):
+                src = read("a") if mode == "imp" else operand()
+                assign("rotated", src)
+                if op == "ROL":
+                    expr, shifted = f"(rotated << 1) | {read('carry')}", "rotated >> 15"
+                else:
+                    expr, shifted = f"(rotated >> 1) | ({read('carry')} << 15)", "rotated & 1"
+                if mode == "imp":
+                    load("a", expr)
+                elif value in leaf.writes:
+                    assign("result", expr)
+                    lines.append(leaf.writes[value].format(value="result"))
+                    assign("negative", "result >> 15")
+                    assign("zero", "result == 0")
+                else:
+                    reject("unbound rotate write")
+                assign("carry", shifted, 1)
             case ("CLC" | "SEC"), "imp":
                 assign("carry", "0" if op == "CLC" else "1")
             case ("ADC" | "SBC"), _:
@@ -246,6 +370,24 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 lines.append(f"goto L{dest:06x};")
                 edge(dest)
                 targets.add(dest)
+            case ("JSL", "absl") | ("JSR", "abs") if leaf.probe:
+                target = value if op == "JSL" else (pc & 0xff0000) | value
+                child = leaf.callees.get(target)
+                if not child or child.ret != ("RTL" if op == "JSL" else "RTS"):
+                    reject("unresolved call ABI")
+                # Scalars are gathered afresh at each call, then scattered
+                # back to the parent. Never alias the caller's private DP.
+                args = [f"out[0] - {frame_size}", "0", flags()]
+                args.extend(leaf.reads[addr] for addr in child.reads)
+                lines.append("{")
+                lines.append("    uint16_t nested[] = {" + ", ".join(args) + "};")
+                assign("a", f"leaf_{target:06x}({read('a')}, {read('x')}, {read('y')}, nested)")
+                assign("x", "nested[0]")
+                assign("y", "nested[1]")
+                restore("nested[2]")
+                for i, addr in enumerate(child.reads, 3):
+                    lines.append(leaf.writes[addr].format(value=f"nested[{i}]"))
+                lines.append("}")
             case "JSL", "absl" if value in leaf.calls and not leaf.probe:
                 # Callee restores caller D and widths, preserves private
                 # words, but promises no register or arithmetic flag result.
@@ -253,14 +395,14 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 lines.append(call.statement.format(*(read(name) for name in call.arguments)))
                 defined = {k: v for k, v in defined.items() if k.startswith("local_")}
             case ("PLD" | "RTS" | "RTL"), "imp" if index == len(code)-1:
+                if stack or multiply is not None:
+                    reject("unbalanced temporary stack or multiplier")
                 if leaf.probe:
                     # PLD sets N/Z from restored D ($0100..$1FEF). A direct
                     # return leaves the last instruction's N/Z untouched.
-                    flags = f"{read('carry')} | ({read('overflow')} << 6)"
-                    if leaf.frameless:
-                        flags += f" | ({read('negative')} << 7) | ({read('zero')} << 1)"
+                    status = flags() if leaf.frameless else f"{read('carry')} | ({read('overflow')} << 6)"
                     lines.extend([f"out[0] = {read('x')};", f"out[1] = {read('y')};",
-                                  f"out[2] = {flags};"])
+                                  f"out[2] = {status};"])
                 lines.append(f"return {read('a')};" if leaf.returns_a else "return;")
             case _:
                 reject("unsupported instruction or flag effect")
