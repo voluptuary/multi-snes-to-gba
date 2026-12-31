@@ -1,8 +1,8 @@
 # Copyrighted ROM images: never commit these.
-*.sfc
-*.smc
-*.SFC
-*.SMC
+*.[sS][fF][cC]
+*.[sS][mM][cC]
+*.[gG][bB][aA]
+*.[zZ][iI][pP]
 # Build output and fetched tools
 /build/
 /hardware-test/*
