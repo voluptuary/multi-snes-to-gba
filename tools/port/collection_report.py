@@ -17,7 +17,8 @@ def require(label, actual, expected):
 def summarize(report, folder, images, links):
     report["scope"] = "development openings and isolated probes"
     report["release_verified"] = False
-    report["inputs"] = inputs = {name: sha256(data).hexdigest() for name, data in images}
+    source_images = dict(images)
+    report["inputs"] = inputs = {name: sha256(data).hexdigest() for name, data in source_images.items()}
     require("source titles", sorted(inputs), ["ebbr", "ebgsb"])
     report["outputs"] = outputs = {name: sha256(path.read_bytes()).hexdigest()
                                    for name, path in links.items()}
@@ -32,6 +33,13 @@ def summarize(report, folder, images, links):
     compiler = passed("recompile.json")
     field = passed("field-check.json")
     live = passed("live-calls.json")
+    saves = passed("save-check.json")
+    replay = saves["replay"]
+    require("save replay cartridge", replay["cartridge"], outputs["standalone"])
+    require("save replay hold/period", (replay["hold"], replay["period"]), (3, 60))
+    actions = [[0, None], [0, 1], [1, None], [1, 2], [2, None], [2, 0]]
+    require("save replay launches", replay["launches"], [dict.fromkeys(inputs, actions)]*2)
+    report["retained_sram_sha256"] = replay["retained"]
     manifest = sha256((folder / "scene-assets.json").read_bytes()).hexdigest()
     plays = {}
     for name, path in links.items():
@@ -41,17 +49,32 @@ def summarize(report, folder, images, links):
         require(f"{name} replay", play["sha256"], outputs[name])
         require(f"{name} field", field[name], outputs[name])
         require(f"{name} live", live[name], outputs[name])
+        require(f"{name} saves", saves[name], outputs[name])
     audio = passed("audio-probe.json")
     require("synthetic audio probe", audio["sha256"],
             sha256((folder / "audio-probe.gba").read_bytes()).hexdigest())
     report["synthetic_audio_sha256"] = audio["sha256"]
     for game, digest in inputs.items():
         compiled, tested, observed = (data["games"][game] for data in (compiler, field, live))
+        boot = saves["games"][game]
+        require(f"{game} save source", boot["patch_sha256"], digest)
+        require(f"{game} save links", boot["links"], dict.fromkeys(outputs.values(), 129))
+        require(f"{game} save copies/fills", (boot["copies"], boot["fills"]), (492, 398))
+        require(f"{game} lost slots", boot["lost_masks"],
+                dict(zip("01234567", (92, 9, 9, 3, 9, 3, 3, 1))))
         for name, row in (("compiler", compiled), ("field", tested), ("live", observed)):
             require(f"{game} {name} source", row["patch_sha256"], digest)
         binary = sha256((folder / f"{game}-routines.bin").read_bytes()).hexdigest()
         require(f"{game} compiled Thumb", compiled["thumb_sha256"], binary)
         require(f"{game} live Thumb", observed["thumb_sha256"], binary)
+        require(f"{game} transfer links", tested.get("transfers"), compiled.get("transfers"))
+        counts = {name: row["cases"] for name, row in compiled.get("transfers", {}).items()}
+        require(f"{game} transfer coverage", counts, {"$C08EED": 64, "$C08F15": 68})
+        for name, row in compiled["transfers"].items():
+            pc = int(name[1:], 16) - 0xc00000
+            size = 15 if name == "$C08EED" else 13
+            require(f"{game} {name} transfer source", row["source_sha256"],
+                    sha256(source_images[game][pc:pc+size]).hexdigest())
         for category in ("directions", "surfaces", "objects", "misses", "doors", "resets",
                          "queue", "interactions", "filters", "destinations", "gate_cases", "party"):
             require(f"{game} {category}", tested[category], compiled[category])
@@ -74,7 +97,10 @@ def summarize(report, folder, images, links):
         summary = report["games"][game] = dict(
             automatic_routines=len(compiled["automatic"]),
             automatic_cases=sum(compiled["automatic"].values()),
-            excluded_direct_targets=len(compiled["excluded"]),
+            transfer_cases=counts,
+            save_startups=boot["links"][outputs["standalone"]],
+            save_actions=sum(len(step[game]) for step in replay["launches"]),
+            excluded_direct_targets=len(compiled["excluded"].keys()-counts.keys()),
             disassembly_issues=len(compiled["issues"]),
             destinations=tested["destinations"], gate_cases=tested["gate_cases"], party=tested["party"],
             growth_per_link=growth,

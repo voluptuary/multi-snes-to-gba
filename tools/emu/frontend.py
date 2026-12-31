@@ -588,6 +588,12 @@ class Emulator:
 
     def close(self):
         if Emulator._alive:
+            self._h_on.value = self._h_nwatch.value = 0
+            self._h_hit.value = self._h_broke.value = 0
+            self._h_cov.value = self._h_log.value = None
+            if self._apu_log is not None:
+                C.c_void_p.in_dll(self.lib, "s9xh_apu_log").value = None
+                self._h_apu_n.value = 0
             self.lib.retro_unload_game()
             self.lib.retro_deinit()
             Emulator._alive = False

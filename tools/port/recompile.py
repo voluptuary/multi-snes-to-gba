@@ -6,6 +6,7 @@ from struct import pack, unpack
 from subprocess import run
 
 from tools.port.check_destinations import check_destinations
+from tools.port.check_transfers import check_transfers
 from tools.port.check_field import (check_direction, check_doors, check_filter, check_objects,
                                     check_party, check_queue, check_reset, check_surface)
 from tools.port.compile_field import BUILD, compile_field
@@ -13,6 +14,7 @@ from tools.port.compile_queue import door_routines, lower_contacts, lower_queue,
 from tools.port.earthbound_profile import analyze
 from tools.port.native_calls import CallGraph, bind_probe, probe_leaf
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, lower
+from tools.port.native_transfer import discover_transfers, save_bindings
 from tools.port.reset_contracts import ROOT, verified_images
 from tools.port.routine_probe import PROBE_D, RAM, ProbeError, Thumb, comparison_report, source_calls
 
@@ -81,7 +83,8 @@ def build_thumb(path: Path, code: str) -> Thumb:
     run(["arm-none-eabi-gcc", "-mcpu=arm7tdmi", "-mthumb", "-Os", "-std=c11",
          "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-nostdlib", "-fno-jump-tables",
          "-DEB_COMPILED_FIELD", "-Ibuild/native", "-Wl,-Ttext=0x08000000,-e,eb_walk_direction",
-         "port/eb_intro.c", "port/eb_party.c", source, "-lgcc", "-o", elf], cwd=ROOT, check=True)
+         "port/eb_intro.c", "port/eb_party.c", "port/eb_save.c", source, "-lgcc", "-o", elf],
+        cwd=ROOT, check=True)
     run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
     return Thumb(elf, binary.read_bytes())
 
@@ -198,7 +201,10 @@ def audit_binding(image, leaves, translate):
 def compile_and_compare(report) -> None:
     compile_field()
     for game, image in verified_images():
-        accepted, summary = discover(image)
+        graph = analyze(image)
+        accepted, summary = discover(image, graph)
+        transfers = discover_transfers(image, graph)
+        save_bindings(transfers)
         summary["patch_sha256"] = sha256(image).hexdigest()
         report["games"][game] = summary
         summary["queue_binding_bits"] = audit_binding(image, queue_leaves(), lower_queue)
@@ -223,6 +229,7 @@ def compile_and_compare(report) -> None:
         machine = build_thumb(BUILD / f"{game}-routines",
                               "".join(code for _, code, _ in accepted.values()))
         summary["thumb_sha256"] = machine.digest
+        summary["transfers"] = check_transfers(game, image, transfers, (machine,))
         summary["scalar_words"] = {name: [f"$7E:{w:04X}" for w in slots]
                                    for name, (_, _, slots) in accepted.items() if slots}
         summary["results_order"] = ["A", "X", "Y", "P & $C3", "scalar words in address order",
@@ -246,7 +253,8 @@ def compile_and_compare(report) -> None:
         total = directions+surfaces+hits+misses+resets+queue+interactions+filters+destinations+gates+party
         print(f"{game}: {len(cases)} automatic routines, {sum(cases.values())} "
               f"register/memory cases, {total} field checks, "
-              f"{len(summary['excluded'])} direct targets outside automatic selection")
+              f"{len(transfers)} native transfers, "
+              f"{len(summary['excluded'])-len(transfers)} direct targets outside automatic selection")
 
 
 if __name__ == "__main__":

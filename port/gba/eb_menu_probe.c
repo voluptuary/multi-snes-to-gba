@@ -1,6 +1,7 @@
 /* Native file menu shared by the development cartridge and mGBA harness. */
 #include "../eb_file_menu.h"
 #include "eb_menu_art.h"
+#include "eb_save_mirror.h"
 #ifdef EB_MENU_CART
 #include "eb_menu_prefix.h"
 #endif
@@ -446,8 +447,10 @@ void eb_open_game(uint32_t game)
 #endif
     eb_slot_image_t *scratch = (eb_slot_image_t *)0x02030000;
     eb_file_menu_t menu;
-    if (eb_save_startup(cart, game, prefix, scratch) == EB_REPAIR_ERROR ||
-        eb_menu_open(&menu, cart, game, prefix) != EB_MENU_STAY)
+    if (eb_save_startup(cart, game, prefix, scratch) == EB_REPAIR_ERROR)
+        return;
+    eb_save_mirror(cart + game * EB_SAVE_BYTES);
+    if (eb_menu_open(&menu, cart, game, prefix) != EB_MENU_STAY)
         return;
     eb_menu_name_data(&menu, eb_names[game], eb_widths[game]);
     setup_video(game);

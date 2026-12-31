@@ -49,7 +49,7 @@ class Thumb:
         self.cpu.mem_write(ROM, payload)
         self.cpu.mem_map(RAM, 0x4000)
 
-    def call(self, name: str, *args: int) -> int:
+    def call(self, name: str, *args: int, instruction_limit=10000) -> int:
         regs = (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3)
         if len(args) > len(regs):
             raise ProbeError(f"{name}: stack parameters unsupported")
@@ -57,7 +57,7 @@ class Thumb:
             self.cpu.reg_write(reg, value)
         self.cpu.reg_write(UC_ARM_REG_SP, RAM+0x4000)
         self.cpu.reg_write(UC_ARM_REG_LR, RETURN | 1)
-        self.cpu.emu_start(self.symbols[name] | 1, RETURN, count=10000)
+        self.cpu.emu_start(self.symbols[name] | 1, RETURN, count=instruction_limit)
         if self.cpu.reg_read(UC_ARM_REG_PC) != RETURN:
             raise ProbeError(f"{name}: Thumb return timeout")
         return self.cpu.reg_read(UC_ARM_REG_R0)
@@ -73,10 +73,12 @@ class Cartridge(Thumb):
 
 
 @contextmanager
-def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exits=(), rebuilt=None):
+def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exits=(), rebuilt=None,
+                 entry_m8=False):
     # Host-only reset shim in the in-memory $00:8141 mirror. D=$1D00
     # leaves room for local DP frames below it, S=$1FFF for return frames.
-    if not 0xc00000 <= entry <= 0xffffff or ret not in ("RTS", "RTL"):
+    if (not 0xc00000 <= entry <= 0xffffff or ret not in ("RTS", "RTL")
+            or (entry_m8 and not set_flags)):
         raise ProbeError(f"${entry:06X}: unsupported source ABI")
     setup = bytes.fromhex("18 fb 78 d8 a9 7e 48 ab c2 30 a2 ff 1f 9a a9") + pack("<H", PROBE_D) + b"\x5b"
     load = bytes.fromhex("c2 30 ad 00 00 ae 02 00 ac 04 00")
@@ -111,17 +113,18 @@ def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exit
         emu.watch(entry)
         emu.watch(resume)
 
-        def invoke(a: int, x: int = 0, y: int = 0, flags: int = 0):
+        def invoke(a: int, x: int = 0, y: int = 0, flags: int = 0, *, return_frames=3):
             emu.wram[:6] = pack("<3H", a, x, y)
             if set_flags:
-                emu.wram[6] = (flags & 0xc3) | 4  # IRQ masked, native M16/X16, binary
+                emu.wram[6] = (flags & 0xc3) | 4 | (0x20 if entry_m8 else 0)
             for expected in (entry, resume):
-                hit = emu.run(3)
+                hit = emu.run(return_frames if expected == resume else 3)
                 r = emu.regs()
                 if (not hit or hit.pc != expected or r["pbpc"] != expected or r["e"]
                         or r["db"] != 0x7e or r["d"] != PROBE_D or r["x8"] or r["p"] & 8):
                     raise ProbeError(f"{game} ${expected:06X}: wrong source contract {r}")
-                if expected == entry and (r["m8"] or (r["a"], r["x"], r["y"]) != (a, x, y)
+                if expected == entry and (bool(r["m8"]) != entry_m8
+                                          or (r["a"], r["x"], r["y"]) != (a, x, y)
                                           or (set_flags and r["p"] & 0xc3 != flags & 0xc3)
                                           or r["s"] != 0x1fff-(2 if ret == "RTS" else 3)):
                     raise ProbeError(f"{game} ${entry:06X}: wrong entry {r}")

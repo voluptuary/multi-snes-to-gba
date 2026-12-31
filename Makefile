@@ -83,6 +83,7 @@ collection-check: collection-check-start collection-recompile collection-audio-c
 	$(MAKE) -C port menu-check reset-thumb-check
 	$(PYTHON) -m tools.port.menu_probe --both $(if $(filter 1,$(REFRESH)),--refresh)
 	$(PYTHON) -m tools.port.check_field
+	$(PYTHON) -m tools.port.check_save_replay
 	$(PYTHON) -m tools.port.check_live
 	$(PYTHON) -m tools.port.check_walk_video
 	$(PYTHON) -m tools.port.check_menu_probe

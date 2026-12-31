@@ -1954,3 +1954,40 @@ documented the growth ABI. The combined checkout passed 206 port tests,
 The archived ROMs were removed from the current tree in `80c9156`.
 No history rewrite, independent third-party patcher test, physical
 hardware verification or release certification.
+
+### Native descending transfers and save replay
+
+The transfer compiler recognizes two direct JSL loop shapes independently
+of their location. $C0:8EED copies through D+$12 and D+$0E (42 sites per
+patch), $C0:8F15 fills through D+$0E (10 sites). The private save HAL
+provides native pointers. The caller still has to prove bounds. All
+224 single-bit mutations were rejected for the save binding. Per patch
+64 copy and 68 fill cases checked registers, guarded memory, overlapping
+buffers and descending byte-store order in the isolated and linked code.
+The 8 KiB fill requires a bounded five-frame host execution budget to
+reach the exact return watch. No display checkpoint changed.
+
+Both banked Asar projects passed `snes-native` and `snes-to-gba` requiring
+C08EED C08F15 C08FF7 C09032 C1D08B C45F7B. EBBR lowered 59/926 targets
+and ran 77,740 SNES comparisons. EBGSB lowered 53/858 with 68,529.
+US portability check: 51/835 and 66,724. Each paired run matched its
+single-image native.o and the same standalone cartridge, with 1,455
+mGBA frame comparisons. Neither transfer makes all its callers native.
+
+Fresh SNES startup to $EF:0BF9 vs both linked `eb_save_startup` functions
+passed 129 cases per title. Each exercised 492 source copies and 398
+fills. The standalone erase/copy replay found a missed write at $C0:A11C
+on both patches. The two mirrored SNES bytes at $30:7FF0 and $31:7FF0
+are the same location, so both writes now target +$1FF0 of the selected
+partition. The equivalent menu action replay passed all 24 operations
+across two processes. Only SRAM was carried over. This is synthetic
+occupied-file coverage, not gameplay saving or a physical power cycle.
+
+The first fixture restart saw an old link with the updated checker.
+Rebuilding both links and running the fixture passed 1,410 frames.
+The combined startup and button replay exposed persistent SNES9x watches
+after closing a core. Clearing shared hooks on close fixed the early
+stop and the combined save check passed. The aggregate gate is pending
+the next clean run. Host make, contracts and reset verification passed.
+Reviewed `8b64c7b` rotate tests, `c317154` ABI documentation and
+`523a301` source and patch instructions.

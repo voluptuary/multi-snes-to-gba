@@ -10,8 +10,10 @@ from tempfile import TemporaryDirectory
 from zlib import crc32
 
 from tools.disasm.hirom import HiROMEmitter
+from tools.port.check_transfers import check_transfers
 from tools.port.contracts import ROOT
 from tools.port.earthbound_profile import PROFILE, analyze
+from tools.port.native_transfer import discover_transfers
 from tools.port.recompile import compare, discover, probe_cases
 from tools.port.routine_probe import Cartridge, ProbeError, Thumb
 
@@ -49,10 +51,12 @@ def assemble(assembly, reference, expected):
     return image
 
 
-def plan(image, graph, required):
+def plan(image, graph, required, *, transfers=None):
     # No speculative scans of unclassified data in a game build.
     routines, summary = discover(image, graph, include_heuristic=False)
-    if not routines or len(routines)+len(summary["excluded"]) != summary["direct_targets"]:
+    if transfers is None:
+        transfers = discover_transfers(image, graph)
+    if (not routines and not transfers) or len(routines)+len(summary["excluded"]) != summary["direct_targets"]:
         raise ProbeError("incomplete or empty direct target inventory")
     summary["routines"] = table = {}
     covered = set()
@@ -71,6 +75,17 @@ def plan(image, graph, required):
                            max_dp_bytes=leaf.frame_bytes, words=[f"$7E:{a:04X}" for a in slots],
                            source_sha256=sha256(image[leaf.start-0xc00000:leaf.end-0xc00000]).hexdigest(),
                            unit_sha256=unit.hexdigest(), callees=[f"${p:06X}" for p in leaf.callees])
+    summary["transfers"] = bindings = {}
+    for pc, row in transfers.items():
+        key = f"${pc:06X}"
+        reason = summary["excluded"].pop(key)
+        summary["reasons"].subtract([reason.split(": ")[-1]])
+        covered.update(range(pc-0xc00000, row.end-0xc00000))
+        bindings[key] = dict(symbol=row.name, end_exclusive=f"${row.end:06X}",
+                             kind="copy" if row.copy else "fill", m=8 if row.m8 else 16,
+                             x=16, destination_dp=row.destination, source_dp=row.source,
+                             unit_sha256=sha256(row.emit().encode()).hexdigest())
+    summary["reasons"] = +summary["reasons"]
     summary["compiled_bytes"] = len(covered)
     # Rank missing targets by decoded call sites, not by the number of
     # callers that happened to reach them before another lowering error.
@@ -87,10 +102,12 @@ def plan(image, graph, required):
     summary["direct_sites"] = sum(sum(row.values()) for row in calls.values())
     for row in table.values():
         row["sites"] = sum(calls[row["entry"]].values())
-    summary["sites_with_native_target"] = sum(row["sites"] for row in table.values())
+    for key, binding in bindings.items():
+        binding["sites"] = sum(calls[key].values())
+    summary["sites_with_native_target"] = sum(row["sites"] for row in (*table.values(), *bindings.values()))
     summary["missing_required"] = {
         f"${p:06X}": summary["excluded"].get(f"${p:06X}", "not a discovered direct target")
-        for p in required if f"leaf_{p:06x}" not in routines}
+        for p in required if f"leaf_{p:06x}" not in routines and p not in transfers}
     # A callable subgraph is not a native reset/NMI/IRQ implementation.
     summary["uncompiled_vectors"] = {
         name: f"${int.from_bytes(image[pos:pos+2], 'little'):06X}"
@@ -99,22 +116,24 @@ def plan(image, graph, required):
     return routines, summary
 
 
-def compile_objects(folder, routines):
+def compile_objects(folder, routines, transfers):
     (folder / "native.h").write_text("#include <stdint.h>\n" + "".join(
-        leaf.signature+";\n" for leaf, _, _ in routines.values()))
+        leaf.signature+";\n" for leaf, _, _ in routines.values()) +
+        "".join(row.signature+";\n" for row in transfers.values()))
     (folder / "native.c").write_text('#include "native.h"\n' + "".join(
-        code for _, code, _ in routines.values()))
+        code for _, code, _ in routines.values()) + "".join(row.emit() for row in transfers.values()))
     gcc = ["arm-none-eabi-gcc", "-mcpu=arm7tdmi", "-mthumb", "-Os", "-std=c11", "-ffreestanding",
            "-Wall", "-Wextra", "-Werror", "-fno-jump-tables", "-nostdlib"]
     run([*gcc, "-c", "native.c", "-o", "native.o"], cwd=folder, check=True)
     # A host-callable ELF, never padded or presented as a cartridge.
-    run([*gcc, "-Wl,-Ttext=0x08000000,-e,"+next(iter(routines)), "native.o", "-lgcc",
+    entry = next(iter(routines)) if routines else next(iter(transfers.values())).name
+    run([*gcc, "-Wl,-Ttext=0x08000000,-e,"+entry, "native.o", "-lgcc",
          "-o", "native.elf"], cwd=folder, check=True)
     run(["arm-none-eabi-objcopy", "-O", "binary", "native.elf", "native.bin"], cwd=folder, check=True)
     return Thumb(folder / "native.elf", (folder / "native.bin").read_bytes())
 
 
-def collection_link(image, routines, folder, report):
+def collection_link(image, routines, transfers, folder, report):
     """Explicit existing two-game development HAL. Never label another hack as either title."""
     from tools.port.compile_field import BUILD, party_header
     from tools.port.check_field import check_party
@@ -140,6 +159,7 @@ def collection_link(image, routines, folder, report):
     report["output_sha256"] = machine.digest
     report["party_sha256"] = sha256(module.encode()).hexdigest()
     report["linked_party_cases"] = check_party(selected[0], image, (machine,))
+    report["linked_transfers"] = check_transfers(selected[0], image, transfers, (machine,))
     # Use a disposable save directory, and publish only the image actually
     # booted and checked. Never carry a tester's SRAM into a compiler run.
     with TemporaryDirectory(dir=folder) as tmp:
@@ -181,20 +201,22 @@ def build(reference=None, *, assembly=None, expected=None, required=(), collecti
                 graph = analyze(image)
                 source = HiROMEmitter(image, graph).rebuild(stage, ASAR)
                 report["rebuild_sha256"] = sha256(source.read_bytes()).hexdigest()
-                routines, summary = plan(image, graph, required)
+                transfers = discover_transfers(image, graph)
+                routines, summary = plan(image, graph, required, transfers=transfers)
                 report.update(summary)
                 if summary["missing_required"]:
                     raise ProbeError(f"unsupported required routines: {summary['missing_required']}")
-                machine = compile_objects(stage, routines)
+                machine = compile_objects(stage, routines, transfers)
                 report["thumb_sha256"] = machine.digest
                 report["object_sha256"] = sha256((stage / "native.o").read_bytes()).hexdigest()
                 report["differential_cases"] = cases = {}
+                report["transfer_checks"] = check_transfers(digest, image, transfers, (machine,), rebuilt=source)
                 for name, candidate in routines.items():
                     leaf, _, slots = candidate
                     cases[name] = compare(digest, machine, candidate, probe_cases(image, leaf, slots),
                                           rebuilt=source)
                 if collection:
-                    collection_link(image, routines, stage, report)
+                    collection_link(image, routines, transfers, stage, report)
                 for file in sorted(stage.iterdir()):
                     if file.name != result.name:
                         file.replace(folder / file.name)
@@ -205,8 +227,9 @@ def build(reference=None, *, assembly=None, expected=None, required=(), collecti
             raise
         finally:
             manifest.write_text(json.dumps(report, indent=2)+"\n")
-    print(f"{result}: {len(routines)}/{summary['direct_targets']} direct targets, "
-          f"{len(summary['compiled_callers'])} callers, {sum(cases.values())} SNES comparisons. "
+    transfer_cases = sum(row["cases"] for row in report["transfer_checks"].values())
+    print(f"{result}: {len(routines)+len(transfers)}/{summary['direct_targets']} direct targets, "
+          f"{len(summary['compiled_callers'])} callers, {sum(cases.values())+transfer_cases} SNES comparisons. "
           f"{len(summary['excluded'])} blocked; not a full game.")
     return result
 

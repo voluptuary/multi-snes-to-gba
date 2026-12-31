@@ -10,6 +10,7 @@ from tools.port.compile_queue import (door_routines, lower_contacts, lower_queue
 from tools.port.earthbound_profile import analyze
 from tools.port.native_calls import CallGraph
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, lower
+from tools.port.native_transfer import discover_transfers, save_bindings, save_mirror
 from tools.port.reset_contracts import ROOT, verified_images
 
 
@@ -194,10 +195,21 @@ uint16_t eb_stat_growth(eb_party_t *p, uint16_t level, uint16_t rate_current,
 def compile_field(folder: Path = BUILD, *, party=None) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     routines = None
+    transfers = None
+    mirror = None
     tables = []
     report = {}
     for game, image in verified_images():
-        calls = CallGraph(image, analyze(image).insns)
+        graph = analyze(image)
+        generated_transfers = save_bindings(discover_transfers(image, graph))
+        if transfers is not None and transfers != generated_transfers:
+            raise UnsupportedLeaf(f"{game}: different compiled save transfers")
+        transfers = generated_transfers
+        generated_mirror = save_mirror(image)
+        if mirror is not None and mirror != generated_mirror:
+            raise UnsupportedLeaf(f"{game}: different SRAM mirror binding")
+        mirror = generated_mirror
+        calls = CallGraph(image, graph.insns)
         calls.resolve(0xc1d08b)
         generated_party = party_header(image, {f"leaf_{pc:06x}": row for pc, row in calls.compiled.items()})
         if party is not None and party != generated_party:
@@ -226,6 +238,7 @@ def compile_field(folder: Path = BUILD, *, party=None) -> None:
         tables.append(f"const uint16_t {game}_objects[] = {{" + ",".join(map(str, values)) + "};\n")
         report[game] = dict(
             patch_sha256=sha256(image).hexdigest(), sectors=len(sectors),
+            transfer_sha256=sha256(transfers.encode()).hexdigest(),
             party_sha256=sha256(party.encode()).hexdigest(),
             party_entries=[f"${pc:06X}" for pc in calls.compiled],
             table_bytes=2*len(values), opening=scripts,
@@ -244,6 +257,10 @@ def compile_field(folder: Path = BUILD, *, party=None) -> None:
     temp.replace(header)
     temp.write_text(party)
     temp.replace(folder / "eb_party_aot.h")
+    temp.write_text(transfers)
+    temp.replace(folder / "eb_transfer_aot.h")
+    temp.write_text(mirror)
+    temp.replace(folder / "eb_save_mirror.h")
     (folder / "field-build.json").write_text(json.dumps(report, indent=2)+"\n")
     print("Field compiler: movement, queue and door routines plus both sector indexes generated")
 

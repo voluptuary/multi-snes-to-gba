@@ -123,6 +123,12 @@ See the [operator guide](docs/native-compiler.md) for report diagnostics.
 corrected continuation. `sites_with_native_target` counts decoded direct
 call sites whose **target** compiled, not compiled callers or live calls.
 
+The `transfers` section lists loops with native pointer arguments.
+`transfer_checks` records separate SNES comparisons for those loops.
+The copy and fill routines at `C08EED` and `C08F15` can be required
+like scalar routines. Their native callers supply valid spans. A compiled
+transfer alone does not establish that every caller's pointers are bound.
+
 The current **development cartridge** backend requires both verified
 collection rebuilds (`make collection-source`), the existing native HAL
 and the launcher/graphics prerequisites above:
@@ -228,6 +234,24 @@ binds the development results to the current patches, cartridge links,
 isolated Thumb binaries, scene manifest and separate audio probe. A
 new full run clears the old summary before building. Missing coverage,
 stale hashes or mismatched route sets fail the check.
+
+`python3 -m tools.port.check_save_replay` runs the save checks after
+both cartridges have been linked. Each title gets 129 fresh SNES boots
+covering both blank fills and every combination of bad headers or bad
+payloads across the six physical records. The checker calls the linked
+Thumb startup function and compares the loss mask and every byte of
+the two partitions and surrounding SRAM. The original's mirrored
+`$30:7FF0` and `$31:7FF0` writes at `$C0:A11C` map to the same byte
+at offset `$1FF0` in the selected 8 KiB partition. This mapping leaves
+the other title untouched on the GBA's flat SRAM bus.
+
+The standalone mGBA replay starts with six occupied synthetic slots.
+It erases and copies each slot using the same logical menu actions
+as the source, with three held frames and 57 released frames per key.
+The comparison covers all 32 KiB after every operation, including the
+selector's two preference records. A fresh process repeats the sequence
+using only the retained SRAM bytes. See `build/native/save-check.json`.
+Gameplay saving and physical power cycles remain unverified.
 
 All four queue slots are exercised using each patch's own door scripts as
 data. A separate test carries the same native queue through the Lamp

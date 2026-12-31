@@ -137,6 +137,9 @@ def run(checks, images, retained=None):
         playback.title()
         press(1 if retained is not None else 8)
         advance(0, 30)
+        fixture[start+0x1ff0] = 0x31
+        if read(SAVE, 32768) != fixture:
+            raise ValueError(f"choice {game}: unexpected SRAM after the mirror check")
         label(28, 41, "Start New Game")
         if retained is not None:
             label(28, 11, "Start New Game")

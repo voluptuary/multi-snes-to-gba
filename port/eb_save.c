@@ -1,5 +1,23 @@
 #include "eb_save.h"
 
+#ifdef EB_COMPILED_FIELD
+#include "eb_transfer_aot.h"
+#else
+static void eb_save_copy_bytes(volatile uint8_t *dst, const volatile uint8_t *src, uint16_t count)
+{
+    while (count != 0) {
+        --count;
+        dst[count] = src[count];
+    }
+}
+
+static void eb_save_fill_bytes(volatile uint8_t *dst, uint16_t value, uint16_t count)
+{
+    while (count != 0)
+        dst[--count] = (uint8_t)value;
+}
+#endif
+
 static uint16_t record_bytes(uint32_t game)
 {
     return game == EB_GAME_EBBR ? 0x0550 : 0x0500;
@@ -42,9 +60,8 @@ uint32_t eb_slot_payload_mask(const eb_slot_image_t *image, uint32_t game)
 // SRC: $EF:05A9 | ENTRY M=16 X=16 | DBR=$7E PBR=$EF
 static void blank_record(uint8_t *record, uint16_t size, const uint8_t *prefix)
 {
-    /* Zero fill followed by the verified 20-byte copy, fused in RAM. */
-    for (uint16_t i = 0; i < size; ++i)
-        record[i] = i < EB_PREFIX_BYTES ? prefix[i] : 0;
+    eb_save_fill_bytes(record, 0, size);
+    eb_save_copy_bytes(record, prefix, EB_PREFIX_BYTES);
 }
 
 static uint32_t prefix_valid(const uint8_t *prefix)
@@ -90,8 +107,7 @@ uint32_t eb_slot_repair(eb_slot_image_t *image, uint32_t game, const uint8_t *pr
     const uint16_t to = from ^ 1;
     // SRC: $C0:8EED | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
     /* DEY/BPL copies through byte zero. Final N=1, Z=0; C/V unchanged. */
-    for (uint16_t i = size; i != 0; --i)
-        image->records[to][i-1] = image->records[from][i-1];
+    eb_save_copy_bytes(image->records[to], image->records[from], size);
     return changed | (1u << to);
 }
 
@@ -119,8 +135,7 @@ volatile uint8_t *eb_save_begin(volatile uint8_t *base, uint32_t game)
         // SRC: $C0:8F15 | ENTRY M=8 X=16 | DBR=$7E PBR=$C0
         /* X=$2000, A low=0. DEY sets N on underflow, Z on index 0
          * (still written). C/V unchanged; REP #$30 returns 16/16. */
-        for (uint16_t end = EB_SAVE_BYTES; end != 0;)
-            save[--end] = 0;
+        eb_save_fill_bytes(save, 0, EB_SAVE_BYTES);
     }
     return save;
 }
@@ -165,12 +180,9 @@ uint32_t eb_load_slot(const volatile uint8_t *base, uint32_t game,
                             (uint32_t)slot * 2u * stride + 0x20u;
     const volatile uint8_t *src = base + offset;
     const uint16_t third = game == EB_GAME_EBBR ? 0x09d : 0x04d;
-    for (uint16_t i = 0; i < EB_LOAD_FIRST; ++i)
-        out->first[i] = src[i];
-    for (uint16_t i = 0; i < EB_LOAD_SECOND; ++i)
-        out->second[i] = src[EB_LOAD_FIRST + i];
-    for (uint16_t i = 0; i < third; ++i)
-        out->third[i] = src[EB_LOAD_FIRST + EB_LOAD_SECOND + i];
+    eb_save_copy_bytes(out->first, src, EB_LOAD_FIRST);
+    eb_save_copy_bytes(out->second, src + EB_LOAD_FIRST, EB_LOAD_SECOND);
+    eb_save_copy_bytes(out->third, src + EB_LOAD_FIRST + EB_LOAD_SECOND, third);
     /* $C0:8EED returns with M=X=16 and DBR/PBR unchanged; the final
      * LDA/STA pair mirrors $7E:99C9..99CC to $7E:00A7..00AA. The
      * source leaves A as the high word and does not return a status;
@@ -220,8 +232,7 @@ uint32_t eb_slot_copy(volatile uint8_t *base, uint32_t game,
     for (uint16_t c = 0; c < 2; ++c) {
         const uint16_t src = (2 * source + c) * size;
         const uint16_t dst = (2 * destination + c) * size;
-        for (uint16_t i = size; i != 0; --i)
-            save[dst+i-1] = save[src+i-1];
+        eb_save_copy_bytes(save + dst, save + src, size);
     }
     return 1;
 }
@@ -238,10 +249,8 @@ uint32_t eb_slot_erase(volatile uint8_t *base, uint32_t game,
     volatile uint8_t *pair = base + game * EB_SAVE_BYTES + 2 * slot * size;
     for (uint16_t c = 0; c < 2; ++c) {
         volatile uint8_t *record = pair + c * size;
-        for (uint16_t i = size; i != 0; --i)
-            record[i-1] = 0;
-        for (uint16_t i = EB_PREFIX_BYTES; i != 0; --i)
-            record[i-1] = prefix[i-1];
+        eb_save_fill_bytes(record, 0, size);
+        eb_save_copy_bytes(record, prefix, EB_PREFIX_BYTES);
     }
     return 1;
 }
