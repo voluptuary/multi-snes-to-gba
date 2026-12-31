@@ -12,7 +12,8 @@ from unicorn.arm_const import (UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0,
                                UC_ARM_REG_SP)
 
 RAM = 0x02000000
-MODE = RAM + 0x1000
+STATE = RAM + 0x1000
+MODE = STATE + 2
 REQUEST = RAM + 0x1020
 OAM_GUARD = RAM + 0x1040
 OAM = OAM_GUARD + 2
@@ -55,18 +56,29 @@ class SpriteCartridge:
 
 
 def check(cart):
-    for symbol in ("eb_sprite_mode_decode", "eb_sprite_oam_record"):
+    for symbol in ("eb_sprite_mode_decode", "eb_sprite_native_configure",
+                   "eb_sprite_oam_record"):
         if symbol not in cart.symbols:
             raise ProbeError(f"{cart.digest}: missing linked adapter symbol {symbol}")
-    if cart.call("eb_sprite_mode_decode", 0x62, MODE) != 1:
-        raise ProbeError(f"{cart.digest}: source mode $62 rejected")
-    mode = cart.cpu.mem_read(MODE, 8)
+    if cart.call("eb_sprite_native_configure", STATE, 0x61) != 1:
+        raise ProbeError(f"{cart.digest}: reachable source mode $61 rejected")
+    state = cart.cpu.mem_read(STATE, 10)
+    mode = state[2:]
     # Independently assert the native shape/size pair, name select and source
     # VRAM base derived from the patched source byte.
-    if unpack_from("<xH", mode, 5)[0] != 0x6000 or mode[:5] != bytes((0, 0, 0, 3, 0)):
+    if (state[0] != 0x61 or unpack_from("<xH", mode, 5)[0] != 0x6000
+            or mode[:5] != bytes((0, 0, 0, 2, 0))):
         raise ProbeError(f"{cart.digest}: wrong decoded OBJ mode {mode.hex()}")
 
     # request ABI: x, y, attr2, size; OAM record is four little-endian words.
+    cart.cpu.mem_write(REQUEST, pack("<HHHBx", 17, 29, 0xA955, 1))
+    if cart.call("eb_sprite_oam_record", MODE, REQUEST, OAM) != 1:
+        raise ProbeError(f"{cart.digest}: reachable large OAM record rejected")
+    large = unpack("<4H", cart.cpu.mem_read(OAM, 8))
+    if large != (29, 0x8011, 0xA955, 0):
+        raise ProbeError(f"{cart.digest}: wrong large OAM record {large}")
+    if cart.call("eb_sprite_native_configure", STATE, 0x62) != 1:
+        raise ProbeError(f"{cart.digest}: static source mode $62 rejected")
     cart.cpu.mem_write(REQUEST, pack("<HHHBx", 17, 29, 0xA955, 0))
     cart.cpu.mem_write(OAM_GUARD, pack("<6H", 0xa55a, 0, 0, 0, 0, 0x5aa5))
     if cart.call("eb_sprite_oam_record", MODE, REQUEST, OAM) != 1:

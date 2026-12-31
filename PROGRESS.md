@@ -2045,14 +2045,15 @@ EBBR frame 61/VCount 238; EBGSB frame 60/VCount 235 (NTSC VBlank). The
 runtime caller is not identified, so no ledger entry or live-caller claim was
 added.
 
-Added a fail-closed native GBA OBJ metadata/OAM adapter for proven selectors 1
-and 2, host boundary/guard tests and execution checks against both actual
+Added `eb_sprite_native_configure` as a fail-closed native semantic binding
+for selectors 1 and 2, plus a native GBA OBJ metadata/OAM adapter, host
+boundary/guard tests and execution checks against both actual
 linked menu/probe Thumb images. A deliberately corrupted large-size descriptor
 fails the independent expected-record check. The linked image hashes were
-`649dc0e0316b950764351583a1944415ad79f5dbc4833a9b72ab7424ad291e43`
+`150e2d02482a5d12205c7a6ecdf5e0f29d5aa8b5aaf1eab4fadaf5154900feca`
 (file menu) and
-`3a8b50b12470206e9db9918d29c3ceb41ca8ec6782e416ada16bf6b094bb4e09`
-(standalone probe). Full `make collection-check` passed, including the 251
+`5e1a983cc68dcfcd0e22a14cd1a30e9a27502d5cdd2b5595db7f899a05230fd8`
+(standalone probe). Full `make collection-check` passed, including the 252
 Python tests (one skipped), source watches, linked adapter checks, both
 cartridge replays and existing fidelity checks.
 

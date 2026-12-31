@@ -22,6 +22,9 @@ class SpriteRequest(ctypes.Structure):
     _fields_ = [("x", ctypes.c_uint16), ("y", ctypes.c_uint16),
                 ("attr2", ctypes.c_uint16), ("size", ctypes.c_uint8)]
 
+class SpriteState(ctypes.Structure):
+    _fields_ = [("source_obsel", ctypes.c_uint8), ("mode", SpriteMode)]
+
 
 class SpriteHalTests(unittest.TestCase):
     @classmethod
@@ -35,6 +38,9 @@ class SpriteHalTests(unittest.TestCase):
         cls.lib.eb_sprite_mode_decode.argtypes = [ctypes.c_uint8,
                                                    ctypes.POINTER(SpriteMode)]
         cls.lib.eb_sprite_mode_decode.restype = ctypes.c_uint32
+        cls.lib.eb_sprite_native_configure.argtypes = [ctypes.POINTER(SpriteState),
+                                                        ctypes.c_uint8]
+        cls.lib.eb_sprite_native_configure.restype = ctypes.c_uint32
         cls.lib.eb_sprite_oam_record.argtypes = [ctypes.POINTER(SpriteMode),
                                                   ctypes.POINTER(SpriteRequest),
                                                   ctypes.POINTER(ctypes.c_uint16)]
@@ -52,6 +58,18 @@ class SpriteHalTests(unittest.TestCase):
         self.assertEqual((mode.name_select, mode.source_base_word), (0, 0x6000))
         self.assertEqual(self.lib.eb_sprite_mode_decode(0x61, ctypes.byref(mode)), 1)
         self.assertEqual((mode.small_size, mode.large_size), (0, 2))
+
+    def test_native_binding_preserves_ordered_state_and_rejects_atomically(self):
+        state = SpriteState(0x55, SpriteMode(7, 7, 7, 7, 7, 0x7777))
+        self.assertEqual(self.lib.eb_sprite_native_configure(ctypes.byref(state), 0x61), 1)
+        self.assertEqual(state.source_obsel, 0x61)
+        self.assertEqual((state.mode.small_shape, state.mode.small_size,
+                          state.mode.large_shape, state.mode.large_size,
+                          state.mode.name_select, state.mode.source_base_word),
+                         (0, 0, 0, 2, 0, 0x6000))
+        before = bytes(state)
+        self.assertEqual(self.lib.eb_sprite_native_configure(ctypes.byref(state), 0x63), 0)
+        self.assertEqual(bytes(state), before)
 
     def test_both_verified_patches_have_identical_source_contract(self):
         for game, image in verified_images():

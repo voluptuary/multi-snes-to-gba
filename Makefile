@@ -37,7 +37,8 @@ baseline:
 	$(CC) -std=c11 -Wall -Wextra -Werror -shared -fPIC -Wl,-z,defs \
 		-Wl,--require-defined=eb_reset_prepare,--require-defined=eb_save_startup \
 		-Wl,--require-defined=eb_menu_open,--require-defined=eb_menu_keys \
-		-Wl,--require-defined=eb_sprite_mode_decode,--require-defined=eb_sprite_oam_record \
+		-Wl,--require-defined=eb_sprite_mode_decode,--require-defined=eb_sprite_native_configure \
+		-Wl,--require-defined=eb_sprite_oam_record \
 		port/eb_reset_state.c port/eb_save.c port/eb_file_menu.c port/eb_party.c port/eb_intro.c port/eb_sprite.c \
 		-o build/eb-hal-baseline.so
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iport tools/port/hal_smoke.c \

@@ -31,8 +31,10 @@ are established. It does not emulate or write any SNES PPU register.
 `port/eb_sprite.c` is compiled into both the file-menu cartridge and the
 standalone menu probe. `tools/port/check_sprite_link.py` executes those actual
 linked Thumb functions, checks the `$62` decode and guarded OAM record, then
-corrupts the decoded large-size field and confirms that the expected large
-record no longer matches. The host test covers accepted and rejected inputs.
+checks `$61`/`$62` native-state configuration and both large/small OAM
+attributes, then corrupts the decoded large-size field and confirms that the
+expected large record no longer matches. The host test covers accepted and
+rejected inputs.
 These checks verify the adapter implementation and link presence only. The
 existing collection opening renderer uses BG tilemaps for the displayed
 characters, not this adapter's OAM path; it does not invoke `$C0:8D92`, and no
@@ -43,15 +45,16 @@ effect.
 
 * Identify and trace the caller that supplies runtime `$61`; trace all reachable
   caller value classes and verify whether the static `$62` callers execute.
-* A compiler binding for the ordered byte-store effect. The typed adapter
-  surface is `eb_sprite_mode_decode(uint8_t, eb_sprite_mode_t *)`, followed
-  (at actual object publication, not the register write) by
+* A compiler call binding to
+  `eb_sprite_native_configure(eb_sprite_state_t *, uint8_t)`. It accepts only
+  size selectors 1/2, rejects unsupported values without changing state, and
+  writes `source_obsel` before the decoded mode. Later, at actual object
+  publication (not at the register write), call
   `eb_sprite_oam_record(const eb_sprite_mode_t *,
-  const eb_sprite_request_t *, uint16_t[4])`. The binding must first project
-  the low byte to game state corresponding to `$7E:000E`, then update the
-  per-title mode descriptor; do not simulate `$2101` or make a PPU register
-  object. Coordinate that binding and its call order with Assignment A before
-  editing the shared call compiler.
+  const eb_sprite_request_t *, uint16_t[4])`. The game-specific object and
+  converted-tile resolver must provide that state and request. Do not simulate
+  `$2101` or make a PPU register object. Coordinate the binding's state
+  lifetime and call order with Assignment A before editing the shared compiler.
 * Per-title converted sprite tile/base resolution and a reachable route that
   publishes the GBA OAM record. Add a source-vs-linked display test at named
   checkpoints, including a deliberately wrong mode/tile mapping negative

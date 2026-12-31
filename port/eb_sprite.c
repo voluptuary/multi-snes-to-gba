@@ -25,6 +25,23 @@ uint32_t eb_sprite_mode_decode(uint8_t select, eb_sprite_mode_t *out)
     return 1;
 }
 
+uint32_t eb_sprite_native_configure(eb_sprite_state_t *state, uint8_t select)
+{
+    if (!state) return 0;
+    eb_sprite_mode_t mode;
+    if (!eb_sprite_mode_decode(select, &mode)) return 0;
+
+    /* Match the recovered state sequence: low byte first, then mode effect. */
+    state->source_obsel = select;
+    state->mode.small_shape = mode.small_shape;
+    state->mode.small_size = mode.small_size;
+    state->mode.large_shape = mode.large_shape;
+    state->mode.large_size = mode.large_size;
+    state->mode.name_select = mode.name_select;
+    state->mode.source_base_word = mode.source_base_word;
+    return 1;
+}
+
 uint32_t eb_sprite_oam_record(const eb_sprite_mode_t *mode,
                               const eb_sprite_request_t *request,
                               uint16_t out[4])

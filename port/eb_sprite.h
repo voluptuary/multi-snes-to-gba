@@ -17,6 +17,11 @@ typedef struct {
 } eb_sprite_mode_t;
 
 typedef struct {
+    uint8_t source_obsel;
+    eb_sprite_mode_t mode;
+} eb_sprite_state_t;
+
+typedef struct {
     uint16_t x;
     uint16_t y;
     uint16_t attr2;
@@ -27,6 +32,11 @@ typedef struct {
  * Returns zero for unimplemented source size encodings, without modifying out.
  */
 uint32_t eb_sprite_mode_decode(uint8_t select, eb_sprite_mode_t *out);
+
+/* Native semantic binding for the ordered source byte/OBSEL effect. Rejects
+ * unsupported size pairs without changing state; never models an SNES bus.
+ */
+uint32_t eb_sprite_native_configure(eb_sprite_state_t *state, uint8_t select);
 
 /* Build one GBA OAM record. `size` selects the source small/large class and
  * `tile` is already resolved by the converted-asset table. The target object
