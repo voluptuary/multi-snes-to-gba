@@ -2,8 +2,10 @@
 
 Purpose: orient agents to the project, document core engineering limits, and
 keep shared-checkout work safe. User instructions take precedence over this
-file. Start with [README.md](README.md) for the project overview and
-[PROGRESS.md](PROGRESS.md) for evidence.
+file. Read [STATE.md](STATE.md) and your assignment first. Check
+[HANDOFF.md](HANDOFF.md) for manual work and [engineering tasks](docs/codex-blockers.md)
+for A/B. Open docs/archive/ only for specific past evidence. The current
+batch guide is [routine-batch.md](docs/routine-batch.md).
 
 ## Port goal
 

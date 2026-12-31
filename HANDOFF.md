@@ -11,4 +11,5 @@ No worker assignment is pending. Resume notes and verified results belong in
 
 When an assignment is active, replace this note with its target, exact files,
 verified source contracts, acceptance criteria, and commands. Clear it to
-IDLE when the assignment is complete.
+IDLE when the assignment is complete. Engineering A and B remain open in
+[the assignment guide](docs/codex-blockers.md). See [STATE.md](STATE.md) for the current step.

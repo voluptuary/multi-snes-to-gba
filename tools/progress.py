@@ -21,7 +21,7 @@ def main():
         "",
         "## Flag & Bank Ledger",
         "",
-        notes.rstrip(),
+        notes.strip("\n"),
         "",
     ]
     temporary = REPORT.with_suffix(".md.tmp")

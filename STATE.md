@@ -13,3 +13,4 @@ git diff --check
 
 Phase 1 complete. Polish requires EB_POLISH=1. Next: balance account reservations and update caps.
 Phase 2 complete. Both accounts balanced, independent caps and resets, 289 tests passed. Next: archive history.
+Phase 3 complete. Archives in docs/archive. Manual handoff IDLE. Open engineering A: C01A86 bounded fill. B: C08D92 converted tiles and reachable publication. See docs/codex-blockers.md. Next: blocker cards.
