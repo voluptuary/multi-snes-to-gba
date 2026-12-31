@@ -1,4 +1,4 @@
-# Super Mario All-Stars + Super Mario World disassembly
+# Inherited Mario disassembly/recompilation framework and EarthBound port.
 #
 #   make            build both regions, or compile the baseline if no ROMs are present
 #   make usa / eur  build one region

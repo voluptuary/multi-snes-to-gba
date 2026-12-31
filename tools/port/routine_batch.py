@@ -379,6 +379,7 @@ def blocker_ranking(db):
 
 def report(db, note):
     lines = ["# Native routine batch", "", note, "",
+             "Purpose: current isolated routine inventory and batch state.",
              "Isolated Thumb vs SNES9x; not cartridge or full-game verification.",
              "Compiler coverage below is independent of agent results.", ""]
     if db is not None:
@@ -426,10 +427,11 @@ def report(db, note):
         lines += ["", "## Why entries are not yet testable", "",
                   "First blocker follows unresolved callee chains. Routines unlocked counts "
                   "all title-specific entries that resolve to that blocker, including "
-                  "transitive callers; blocked entries are included.", "",
+                  "transitive callers; blocked entries are included. Showing the top 12; "
+                  "inspect build/routine-batch/routines.tsv for per-entry reasons.", "",
                   "|Rank|First blocker|Routines unlocked|" + "|".join(titles) + "|",
                   "|---:|---|---:|" + "|".join("---:" for _ in titles) + "|"]
-        for index, group in enumerate(ranking, 1):
+        for index, group in enumerate(ranking[:12], 1):
             counts = "|".join(str(group["titles"].get(game, 0)) for game in titles)
             lines.append(f"|{index}|{group['blocker']}|{group['routines']}|{counts}|")
     tmp = STATUS.with_suffix(".md.tmp")

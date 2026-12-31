@@ -1,0 +1,40 @@
+# Routine batch operations
+
+Purpose: run the local routine inventory and isolated compiler checks. The
+current summary is generated in [STATUS.md](../STATUS.md). Per-entry state is
+in `build/routine-batch/routines.tsv`, and the durable scheduler is
+`build/routine-batch/inventory.sqlite`.
+
+## Inventory and workers
+
+From the repository root, use the local toolchain when present.
+
+```sh
+export PATH="$PWD/build/usr/bin:$PATH"
+python3 -m tools.port.routine_batch --inventory
+python3 -m tools.port.routine_batch --run --agents
+python3 -m tools.port.routine_batch --resume --agents
+```
+
+`--inventory` refreshes discovery and controls without model calls.
+`--run` creates a fresh manifest. `--resume` validates inputs and tools
+before continuing the existing manifest. Workers receive a decoded routine
+contract and can return only candidate expressions. The trusted compiler
+builds and compares every proposal against each applicable patched image.
+Keep this process separate from manual work in `HANDOFF.md`.
+
+## Continuous service
+
+The optional `routine_service` watches for eligible work and changed inputs.
+Run one service for the shared checkout. It owns the SQLite manifest and build
+outputs while active. Follow `build/routine-batch/run.log` and `STATUS.md`.
+Do not reset or edit the manifest while a service is running. Stop the service
+with the repository's `eb-routines` tmux session before changing its inputs.
+For service flags, limits, and routing, inspect
+`python3 -m tools.port.routine_service --help` and
+`tools/port/routine_workers.py`. Never place credentials in this document
+or a worker prompt.
+
+Isolated Thumb comparisons establish only routine-level coverage. They do not
+establish linked gameplay or full-game fidelity. `make collection-check`
+remains the cartridge and opening-replay gate.

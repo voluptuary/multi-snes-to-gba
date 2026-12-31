@@ -16,7 +16,7 @@ not model-authored results.
 | B: hardware | Codex ChatGPT | Ordered write-only effects with register, scratch and flag checks; `$C0:8D92` also feeds both linked sprite adapters |
 
 After `make collection-check` has built both current links, use the
-[service command and caps](../DECISIONS.md). With the scheduler stopped,
+[routine batch operations guide](routine-batch.md). With the scheduler stopped,
 `python3 -m tools.port.routine_batch --preflight --engineering` runs the
 controls without any model calls. Use `--refresh` once after an incompatible
 tools change, after backing up the stopped manifest. Read `STATUS.md` and
@@ -75,8 +75,8 @@ subscription limits. No credentials, API keys, purchased credits or pushes.
 ## Establish the baseline
 
 Read `README.md`, `Makefile`, `port/Makefile`, `PROGRESS.md`,
-`docs/flag-ledger.tsv`, `HANDOFF.md` and `QUEUED.md`. Respect existing work
-and assignments. These sessions do not take manual worker queue slots.
+`docs/flag-ledger.tsv`, and `HANDOFF.md`. Respect existing work and the
+single-writer batch manifest. Routine source changes use the manual handoff.
 
 ```sh
 export PATH="$PWD/build/usr/bin:$PATH"
@@ -198,6 +198,6 @@ counts, newly verified and lost entries, and next blocker. On failure include
 the first divergent input, expected and actual result. Coordinate a single
 integration pass for `PROGRESS.md` and `docs/flag-ledger.tsv`; record only
 verified evidence. Rerun both titles on the combined code. The operator can
-then use [the batch instructions](../DECISIONS.md) to reverify current output.
+then use [the batch instructions](routine-batch.md) to reverify current output.
 Follow the [repository backup policy](../AGENTS.md#commits-backups-and-pushes).
 Engineering assignments commit only their scoped work locally.
