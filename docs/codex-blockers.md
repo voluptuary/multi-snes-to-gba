@@ -10,8 +10,9 @@ These prompts do not start sessions or change account routing.
 
 **A — compiler and callers**
 
-> Read AGENTS.md and docs/codex-blockers.md. Implement assignment A for both
-> patches, starting with indexed reads at EBBR $F8:9A7B and EBGSB $C3:E7E3.
+> Read AGENTS.md, HANDOFF.md and docs/codex-blockers.md. Continue assignment A
+> on both patches at $C0:1A86, a dependency of $C0:B67F. Prove the first
+> comparison separately from the back edge with a different accumulator width.
 > Work on the shared compiler, not generated C. Prove the input contract,
 > add positive and rejection tests, verify against each patch, then rerun
 > discovery and test newly eligible callers. Continue with the next shared
@@ -20,9 +21,10 @@ These prompts do not start sessions or change account routing.
 **B — native GBA hardware and verification**
 
 > Read AGENTS.md and docs/codex-blockers.md. Implement assignment B for both
-> patches. Start with the $C0:8D92 sprite configuration path. Trace the
-> source effect, implement the native GBA binding and an independent check,
-> and test the actual linked output. Continue with the next supported
+> patches. Read docs/native-sprite-hardware.md. Identify the runtime $61
+> caller of $C0:8D92 and connect the corrected size/base adapter to converted
+> tiles and reachable publication. Compare the actual linked display to the
+> source at named checkpoints. Continue with the next supported
 > hardware family while the gates pass. Report the exact integration needed
 > from A; never count a mock, empty handler or trace alone as a port.
 
@@ -48,17 +50,18 @@ git diff --cached --stat
 make
 ```
 
-At `42fadb4`, isolated comparisons passed for **148 of 1,929** discovered
-title-specific entries (184,353 cases). The remaining **1,781** consisted
-of 1,650 untested entries and 131 possible hardware dependencies. These
+After integrating assignments A and B, isolated comparisons passed for
+**170 of 1,929** discovered title-specific entries (593,843 cases).
+The remaining **1,759** consisted of 1,628 untested entries and
+131 possible hardware dependencies. These
 counts are not a whole-game percentage. A new batch starts its own counts
 from zero. Use `STATUS.md` and `build/routine-batch/routines.tsv` for its
 current state, not as permanent baselines.
 
 | Patch | Discovered | Probe verified | Untested | Possible hardware |
 |---|---:|---:|---:|---:|
-| EBBR | 998 | 78 | 852 | 68 |
-| EBGSB | 931 | 70 | 798 | 63 |
+| EBBR | 998 | 90 | 840 | 68 |
+| EBGSB | 931 | 80 | 788 | 63 |
 
 Run this from the repository root before and after each change. It reads
 the verified local images without writing the scheduler database. **Pending
@@ -84,6 +87,10 @@ PY
 Own `tools/port/native_leaf.py`, `native_calls.py`, `recompile.py`,
 `snes_to_gba.py` and their focused tests, subject to existing edits.
 Coordinate shared frontend or probe changes before editing them.
+
+The EBBR `$F8:9A55` and `$F8:9A60` specializations and the bounded
+initialization loops through `$C0:927C` are already covered. Preserve those
+tests. The indexed-read work below concerns the remaining generic paths.
 
 1. Reproduce the unbound `LDA absx` at EBBR `$F8:9A7C`. Follow the
    `$C3:E7E3` caller in both patches: EBBR calls the helper at `$C3:E7F2`;

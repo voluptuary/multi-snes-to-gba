@@ -52,13 +52,13 @@
   when DBR is unknown. Indexed and indirect effects need additional analysis.
 - `--run --agents` starts a fresh manifest; `--resume --agents` checks
   inputs and tools before replaying unfinished rows. The first pass uses
-  the existing compiler for all 108 scalar candidates. The second pass asks
-  workers to simplify 43 short straight-line leaves without embedded tables,
+  the current compiler for all eligible scalar and transfer candidates.
+  The second pass asks workers to simplify short straight-line leaves without embedded tables,
   then independently recompiles and compares each proposal. No raw ROM or
   test fixtures in prompts. Do not infer new coverage from simplifications.
-  Only the scalar ABI has routine-level coverage here: M16/X16,
+  Scalar checks cover the observed M8/M16 entry contracts with X16,
   DBR $7E, PBR by entry, A/X/Y, NVZC, scalar and incoming-D words plus
-  frame guards. This cannot certify gameplay or a cartridge. No ROM tables
+  frame guards. Transfers use separate copy/fill checks. This cannot certify gameplay or a cartridge. No ROM tables
   in published C. The local branch is separate from the shared checkout.
 - Continuous service: follow `tail -f build/routine-batch/run.log` or read
   `STATUS.md`. Stop with `tmux send-keys -t eb-routines C-c`. To start or
@@ -102,3 +102,9 @@
   reusable compiler rules and native hardware bindings. Account fallback
   changes who simplifies an eligible routine, not what a batch worker can
   edit. Do not give the unattended workers repository or harness access.
+- The queue checks the first `$C0:8D92` source stores on both images at
+  preflight. `make collection-check` separately exercises the sprite adapter
+  on fresh links. Neither admits this hardware routine into scalar coverage.
+  For probes with at least 64 scalar slots, allow 600 seconds of host time
+  for the full input sweep. This changes neither per-case execution limits
+  nor comparison tolerances.

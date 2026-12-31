@@ -334,7 +334,7 @@ See [AGENTS.md](AGENTS.md) for the full repository policy.
 
 | Path | Purpose |
 |---|---|
-| `collection/` | Optional local legacy prototype, outside the native build |
+| `collection/` | Historical prototype sources, outside the native build |
 | `port/` | Native GBA HAL, save/menu code, development previews, and build targets |
 | `tools/port/` | Port generators, contract checks, and test utilities |
 | `docs/` | Port notes, verified coverage, workflow, and remaining gaps |

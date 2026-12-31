@@ -5,6 +5,9 @@
 *.[zZ][iI][pP]
 # Build output and fetched tools
 /build/
+# Live scheduler view, regenerated during every job. Milestones are in PROGRESS.md.
+/STATUS.md
+/STATUS.md.tmp
 /hardware-test/*
 !/hardware-test/README.md
 /tools/bin/
