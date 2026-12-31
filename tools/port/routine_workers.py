@@ -392,9 +392,15 @@ def stats(db):
                       "", "|Lane|State|Proposals|Cases|", "|---|---|---:|---:|"])
         for row in db.execute("select lane,status,count(*),sum(cases) from engineering group by lane,status"):
             lines.append("|%s|%s|%d|%d|" % row)
-        for row in db.execute("select lane,address,status,model from engineering where status!='pending' "
-                              "order by lane,address"):
-            lines.append("\n%s $%06X %s via %s" % row)
+        for lane, addr, state, model, cases, diagnostic, revision in db.execute(
+                "select lane,address,status,model,cases,diagnostic,revision from engineering "
+                "where status!='pending' or diagnostic!='' or model!='' order by lane,address"):
+            line = f"\n{lane} ${addr:06X} {state} via {model or '-'} ({cases} cases)"
+            if diagnostic:
+                line += ": " + " ".join(diagnostic.split())[:300]
+            elif revision:
+                line += f"; local {revision[:12]}"
+            lines.append(line)
     return lines
 
 
@@ -405,11 +411,15 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
             unit = plans[game][0].get(f"leaf_{addr:06x}")
             if unit and eligible(unit):
                 db.execute("insert or ignore into jobs(game,address) values(?,?)", (game, addr))
+    prefer_engineering = True
     while True:
         wake = []
-        if engineering:
+        if engineering and prefer_engineering:
             ran, until = engineering.turn()
             if ran:
+                # Alternate one engineering step with one simplification job;
+                # neither lane can starve the other while routes are available.
+                prefer_engineering = False
                 continue
             if until:
                 wake.append(until)
@@ -421,9 +431,11 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
             cached = db.execute("select body from simplified where source=?", (key,)).fetchone()
             if cached:
                 model = "local-cache"
+                prefer_engineering = True
                 break
             model, until = choose(db, game, addr, time.time())
             if model:
+                prefer_engineering = True
                 break
             if until:
                 wake.append(until)
@@ -432,6 +444,9 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
                     db.execute("update jobs set status='failed', diagnostic=? where game=? and address=?",
                                (diagnostic or "no authorized worker", game, addr))
         else:
+            if engineering and not prefer_engineering:
+                prefer_engineering = True
+                continue
             if not wake:
                 return
             report(db, "Waiting for worker cooldown. Automatic resume enabled.")

@@ -68,6 +68,13 @@ class Rule:
         return "hardware" if self.effects else "compiler"
 
     @property
+    def index_limit(self):
+        """Largest admitted raw index; verification covers the entire range."""
+        if not self.index:
+            return None
+        return 15 if self.index == "a*2" else 31
+
+    @property
     def signature(self):
         return (f"uint16_t rule_{self.start:06x}(uint16_t first, uint16_t second, "
                 "uint16_t third, uint16_t *out)")
@@ -92,6 +99,9 @@ class Rule:
             "M8 operations preserve high B. Memory slots are little endian; preserve adjacent bytes.",
             f"Inputs: {self.inputs}. Required outputs: {self.outputs}. Return p masked by 0xC3.",
         ]
+        if self.index:
+            lines.append(f"Indexed words use {self.index} with raw input 0..{self.index_limit}; "
+                         "this bounded proof checks that entire range, not arbitrary indices.")
         for j, (address, indexed) in enumerate(self.words):
             lines.append(f"w{j}: WRAM word at ${address:04X}" + (f" + ({self.index})" if indexed else ""))
         for j, (pc, addr) in enumerate(self.effects):
@@ -232,9 +242,9 @@ def verify(folder, game, image, rule, code):
             x, y = rng.randrange(65536), rng.randrange(65536)
             p = (n & 3) | ((n & 12) << 4)
             if rule.index == "x":
-                x = (n // 16) % 32
+                x = (n // 16) % (rule.index_limit + 1)
             elif rule.index:
-                a = (n // 16) % (16 if rule.index == "a*2" else 32)
+                a = (n // 16) % (rule.index_limit + 1)
             offset = {"x": x, "a": a, "a*2": a*2, "": 0}[rule.index]
             locations = [base+idx*offset for base, idx in rule.words]
             if rule.fill:

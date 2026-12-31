@@ -171,14 +171,14 @@ Cold launch/dequeue is title-specific (both projected, neither is a general scri
 
 **Source evidence (not a flag-ledger entry)**
 - `$C0:8D92` body (both verified images): `PHP; SEP #$20; STA $000E; STA.l $002101; PLP; RTL` (stores A.low to DBR-relative `$000E`, then to PPU OBJ-select `$2101`). Static JSLs at `$C0:0046` and `$C0:196E` follow loads of `$0062` (HiROM trace: M16/X16 at both calls, M8/X16 at the two stores, PBR `$C0`; see `docs/native-sprite-hardware.md`).
-- Runtime SNES9x watches (both verified images, from reset) observed the first reachable writes at `$C0:8D95` (`$7E:000E`, value `$61`) then `$C0:8D98` (`$00:2101`, value `$61`) in the same NTSC VBlank frame/VCount (EBBR frame 61/VCount 238; EBGSB frame 60/VCount 235), DBR `$7E`, PBR `$C0`, M8/X16. The runtime `$61` caller is unidentified; the static `$62` callers are not runtime-confirmed. No `docs/flag-ledger.tsv` row exists and no complete entry contract is inferred.
+- Runtime SNES9x watches (both verified images, from reset) observed the first reachable writes at `$C0:8D95` (`$7E:000E`, value `$61`) then `$C0:8D98` (`$00:2101`, value `$61`) in the same NTSC VBlank frame/VCount (EBBR frame 61/VCount 238; EBGSB frame 60/VCount 235), DBR `$7E`, PBR `$C0`, M8/X16. First `$61` callers: `$F3:9941` and `$F3:AC08` respectively, with M16/X16 on entry. Static `$62` sites are not runtime-confirmed.
 
 **Native adapter scope (tested, limited)**
 - Supports only `$61` and `$62`: both use size selector 3 (16×16/32×32) and distinct VRAM word bases `$2000` and `$4000`. Reject other inputs without mutating state/output.
 - `eb_sprite_native_configure` stores `source_obsel` before the decoded mode (ordered native-state effect); it does not model/write SNES `$2101` or a PPU register bus.
 - `eb_sprite_oam_record` builds one GBA OAM record from a decoded mode/request; it is not a converted-sprite resolver and does not publish objects on a gameplay route.
 - Checks (prior local evidence, not rerun here): `python3 -m unittest -v tools.port.test_eb_sprite` (5 tests), `python3 -m tools.port.check_sprite_source` (both verified images), `python3 -m tools.port.check_sprite_link` (both linked menu/probe images, including corrupted-large-size negative control). `make collection-check` passed in the same worktree after linking this adapter.
-- Not verified/implemented: compiler call binding, per-title converted sprite tile/base resolution, reachable gameplay route publication, source-vs-linked display comparison for this effect, runtime caller identity, or full OBJ behavior. Separate from full gameplay coverage.
+- Not verified/implemented: compiler call binding, per-title converted sprite tile/base resolution, reachable gameplay route publication, source-vs-linked display comparison for this effect, all caller classes, or full OBJ behavior. Separate from full gameplay coverage.
 
 **$C0:B039 color math (investigated, unsupported)**
 - Static helper present in both patches: `SEP #$20; STA.l $002130; TXA; STA.l $002131; REP #$20; RTL` (A.low then X.low to SNES color-math registers). Two direct C2 call sites (`$C2:DD28`, `$C2:DD69`) prepare A=`$0000`, X=`$003F`.

@@ -13,7 +13,9 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
     abi = dict(entry=f"${rule.start:06X}", lane=rule.lane, games=games,
                scope="isolated Thumb; not linked gameplay", entry_m=8 if rule.m8 else 16,
                x=16, dbr="$7E", pbr=f"${rule.start >> 16:02X}", ret=rule.ret,
-               words=rule.words, index=rule.index, index_max=31 if rule.index else None,
+               words=rule.words, index=rule.index, index_max=rule.index_limit,
+               index_offset_max=(2 if rule.index == "a*2" else 1)*rule.index_limit
+               if rule.index else None,
                fill=rule.fill, writes=rule.effects, comparisons=evidence)
     stem = f"port/probes/engineering/{rule.lane}_{rule.start:06x}_{'_'.join(games)}"
     git("read-tree", parent, cwd=folder)
@@ -57,6 +59,12 @@ class Engineering:
             if set(self.tasks) != {k for k, in db.execute("select id from engineering")}:
                 raise RuntimeError("engineering inventory changed; refresh required")
         self.last = None
+
+    def settle_verification(self):
+        """Finish journaled answers before a long scalar compiler sweep."""
+        while self.db.execute("select 1 from engineering where status='verifying' limit 1").fetchone():
+            if not self.turn()[0]:
+                raise RuntimeError("engineering verification stalled")
 
     def turn(self):
         """Run one model or verification step, returning the earliest shared wake time."""

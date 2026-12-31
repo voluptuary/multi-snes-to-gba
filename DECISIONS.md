@@ -63,7 +63,7 @@
 - Continuous service: follow `tail -f build/routine-batch/run.log` or read
   `STATUS.md`. Stop with `tmux send-keys -t eb-routines C-c`. To start or
   resume from the repo root, including after a WSL restart:
-  `tmux new-session -d -s eb-routines 'mkdir -p build/routine-batch; exec python3 -u -m tools.port.routine_service >>build/routine-batch/run.log 2>&1'`.
+  `tmux new-session -d -s eb-routines 'mkdir -p build/routine-batch; exec python3 -u -m tools.port.routine_service --engineering >>build/routine-batch/run.log 2>&1'`.
   This is a tmux process, not a Windows startup service. It idles after
   completion and watches for changed compiler commits and patched rebuilds.
   Cache hits still have to pass the title's current compiler and emulator.
@@ -98,10 +98,13 @@
   separates failures and unsupported contracts from tested routines.
   Rerun pointer transfers through their existing guarded ABI rather than
   treating them as scalar functions. Idle mode refreshes expired cooldowns.
-- Use [separate Codex engineering sessions](docs/codex-blockers.md) for
-  reusable compiler rules and native hardware bindings. Account fallback
-  changes who simplifies an eligible routine, not what a batch worker can
-  edit. Do not give the unattended workers repository or harness access.
+- [Continuous engineering lanes](docs/codex-blockers.md) use one manifest,
+  one writer and the same model reservations as simplifications. Available
+  free workers take priority. When they are cooling, disabled or exhausted,
+  compiler work prefers OpenCode ChatGPT with Codex fallback; hardware uses
+  Codex only. Both use Luna low, Terra medium, Astra medium in order.
+  Keep arbitrary repository edits, integration and new verification contracts
+  in separate engineering sessions. No harness or shell access for workers.
 - The queue checks the first `$C0:8D92` source stores on both images at
   preflight. `make collection-check` separately exercises the sprite adapter
   on fresh links. Neither admits this hardware routine into scalar coverage.

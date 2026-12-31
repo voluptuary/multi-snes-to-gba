@@ -514,6 +514,9 @@ def main():
             for _ in range(8):
                 if not engineering.turn()[0]:
                     break
+            # An answer must reach verification before the full compiler
+            # sweep, even when the eighth turn ended just after a response.
+            engineering.settle_verification()
         for game, image in images.items():
             process(db, ref, game, image, plans[game][0], plans[game][2])
         failed = db.execute("select count(*) from routines where status in ('failed','blocked')").fetchone()[0]

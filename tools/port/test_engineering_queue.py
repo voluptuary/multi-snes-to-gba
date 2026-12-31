@@ -1,7 +1,12 @@
 """No account or emulator access. Real source/Thumb controls are part of --preflight."""
+from contextlib import contextmanager
+from hashlib import sha256
 import json
+from pathlib import Path
 import sqlite3
+import subprocess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -17,6 +22,12 @@ class Expressions(TestCase):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 rules.expression(text, rules.REGS)
         self.assertEqual(rules.expression("a & 255", rules.REGS), "(a & 255u)")
+
+    def test_index_limit_matches_sampled_range(self):
+        self.assertIsNone(rules.Rule(1, "RTL", False, ()).index_limit)
+        self.assertEqual(rules.Rule(1, "RTL", False, (), index="a*2").index_limit, 15)
+        self.assertEqual(rules.Rule(1, "RTL", False, (), index="a").index_limit, 31)
+        self.assertEqual(rules.Rule(1, "RTL", False, (), index="x").index_limit, 31)
 
     def test_dynamic_index_and_disjoint_ranges(self):
         def recognize(offset):
@@ -37,6 +48,45 @@ class Expressions(TestCase):
             broken = list(code)
             broken[row] = (*code[row][:3], value)
             self.assertIsNone(rules.recognize(0, tuple(broken), False))
+
+
+class Publishing(TestCase):
+    def test_publish_only_trusted_blobs(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+
+            def git(*args, cwd=None, data=None):
+                return subprocess.check_output(["git", *args], cwd=cwd or folder,
+                                               input=data, text=True).strip()
+
+            git("init", "-q")
+            git("config", "user.email", "test@example.invalid")
+            git("config", "user.name", "Test")
+            (folder / "keep.txt").write_text("keep\n")
+            git("add", "keep.txt")
+            git("commit", "-qm", "base")
+            parent = git("rev-parse", "HEAD")
+            ref = "refs/heads/published"
+            git("update-ref", ref, parent)
+            (folder / "worker.c").write_text("malicious worker file\n")
+            rule = rules.Rule(0xc09907, "RTL", False, (), words=((0x8100, True),), index="a*2")
+            code = "uint16_t rule_c09907(uint16_t first, uint16_t second, uint16_t third, uint16_t *out)\n{\n}\n"
+            revision = queue.publish(git, folder, parent, ref, rule, code, ("ebbr", "ebgsb"),
+                                     {"ebbr": {"cases": 15}})
+            names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", revision],
+                                            cwd=folder, text=True).splitlines()
+            self.assertEqual(set(names), {
+                "keep.txt",
+                "port/probes/engineering/compiler_c09907_ebbr_ebgsb.c",
+                "port/probes/engineering/compiler_c09907_ebbr_ebgsb.json",
+            })
+            self.assertNotIn(b"malicious", subprocess.check_output(["git", "show", revision],
+                                                                    cwd=folder))
+            tree = subprocess.check_output(["git", "show", revision + ":port/probes/engineering/"
+                                            "compiler_c09907_ebbr_ebgsb.json"], cwd=folder, text=True)
+            metadata = json.loads(tree)
+            self.assertEqual((metadata["index"], metadata["index_max"],
+                              metadata["index_offset_max"]), ("a*2", 15, 30))
 
 
 class Scheduler(TestCase):
@@ -87,6 +137,66 @@ class Scheduler(TestCase):
         run.turn()
         self.assertEqual(self.job.call_count, 4)
         proposal.assert_called_once()
+
+    @patch.object(queue, "publish", return_value="local")
+    @patch.object(workers, "proposal", return_value=("answer", None))
+    def test_settle_verifies_answer_without_another_request(self, proposal, publish):
+        proposal.return_value = "answer", self.answer
+        run = self.start()
+        run.turn()
+        self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("verifying",))
+        run.settle_verification()
+        self.assertEqual(self.job.call_count, 2)
+        proposal.assert_called_once()
+        self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("probe passed",))
+        self.assertFalse(self.db.execute("select 1 from engineering where status='verifying'").fetchone())
+
+    @patch.object(workers, "proposal")
+    def test_requesting_job_recovers_without_duplicate_inflight_outcome(self, proposal):
+        proposal.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.start().turn()
+        self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("requesting",))
+        run = self.start()
+        self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("pending",))
+        with patch.object(workers, "discover_routes"):
+            workers.setup(self.db, None)
+        self.assertEqual(self.db.execute("select distinct outcome from calls").fetchall(),
+                         [("interrupted",)])
+
+    def test_dispatch_interleaves_engineering_and_scalar_work(self):
+        self.db.execute("create table routines(game text,address integer,status text,size integer)")
+        self.db.execute("insert into routines values('ebbr',1,'verified',1)")
+        code = "uint16_t leaf_000001(void) { return 0; }"
+        unit = (SimpleNamespace(start=1, callees=()), code, ())
+        plans = {"ebbr": ({"leaf_000001": unit}, [])}
+        self.db.execute("insert into simplified values(?,?)", (sha256(code.encode()).hexdigest(), code))
+        events = []
+        engineering = Mock()
+
+        def turn():
+            events.append("engineering")
+            return (True, 0) if events.count("engineering") == 1 else (False, 0)
+
+        engineering.turn.side_effect = turn
+
+        @contextmanager
+        def worktree(_parent):
+            with TemporaryDirectory() as folder:
+                yield Path(folder)
+
+        def bounded(*_args):
+            events.append("scalar")
+            return "verified", (1, "digest")
+
+        git = Mock(return_value="a" * 40)
+        publish = Mock(return_value="local")
+        with patch.object(workers, "clean", side_effect=lambda _unit, body: body), \
+                patch.object(workers, "discover_routes"):
+            workers.dispatch(self.db, "refs/heads/x", {"ebbr": b"x"}, plans, worktree, bounded,
+                             None, publish, git, Mock(), engineering)
+        self.assertEqual(events, ["engineering", "scalar", "engineering"])
+        self.assertEqual(self.db.execute("select status from jobs").fetchone(), ("verified",))
 
     @patch.object(queue, "publish")
     @patch.object(workers, "proposal")

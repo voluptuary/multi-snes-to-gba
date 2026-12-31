@@ -14,10 +14,10 @@ trace gives M16/X16 at both calls, M8/X16 at the two byte stores, and PBR `$C0`.
 SNES9x write watches from reset found the first reachable calls in both patches:
 `STA $7E:000E` at `$C0:8D95`, then `STA $00:2101` at `$C0:8D98`, both with A.low
 `$61`, DBR `$7E`, PBR `$C0`, M8/X16. EBBR wrote at VCount 238/frame 61; EBGSB
-at VCount 235/frame 60. Both are in NTSC VBlank. The actual caller of those
-runtime `$61` calls has not yet been identified, so the static `$62` sites are
-not being used as evidence for this dynamic input. No ledger row has been
-added.
+at VCount 235/frame 60. Both are in NTSC VBlank. The first runtime `$61`
+entry is M16/X16. The source gate checks the stacked long return and exact
+JSL bytes at `$F3:9941` (EBBR) and `$F3:AC08` (EBGSB). This does not
+demonstrate execution of the static `$62` sites.
 
 SNES9x `ppu.cpp` decodes `$2101` with size in bits 7–5, not bits 2–0.
 Both `$61` and `$62` use selector 3: `gfx.cpp` maps it to 16×16 and
@@ -42,8 +42,8 @@ effect.
 
 ## Still required for full Assignment B
 
-* Identify and trace the caller that supplies runtime `$61`; trace all reachable
-  caller value classes and verify whether the static `$62` callers execute.
+* Trace remaining caller value classes and verify whether the static `$62`
+  callers execute.
 * A compiler call binding to
   `eb_sprite_native_configure(eb_sprite_state_t *, uint8_t)`. It accepts only
   `$61` and `$62`, rejects unsupported values without changing state, and
