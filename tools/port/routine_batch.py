@@ -20,6 +20,7 @@ from tools.disasm.opcodes import TERMINATORS
 from tools.port.earthbound_profile import analyze
 from tools.port import routine_workers as workers
 from tools.port.check_transfers import check_transfer
+from tools.port.check_sprite_source import check as check_sprite_source
 from tools.port.native_transfer import Transfer, discover_transfers, save_bindings
 from tools.port.recompile import compare, discover, probe_cases
 from tools.port.reset_contracts import ROOT, verified_images
@@ -180,6 +181,10 @@ def limit():
 
 
 def preflight(game, image, units):
+    # This is a source-side hardware checkpoint, not a verified scalar leaf.
+    # collection-check separately rebuilds and exercises both cartridge links.
+    sprite = check_sprite_source(game, image)
+    print(game, "$C08D92 source only", sprite, flush=True)
     if bounded(5, limit)[0] != "cooldown" or bounded(.1, time.sleep, 10)[0] != "timeout":
         raise RuntimeError("capacity or hang control failed")
     for name in ("leaf_c0851c", "leaf_c10036", "leaf_c1003c"):
@@ -318,7 +323,10 @@ def process(db, ref, game, image, units, transfers):
         cases, digest = 0, ""
         parent = git("rev-parse", ref)
         with worker_worktree(parent) as folder:
-            state, result = bounded(120, probe, folder, game, image, units, name)
+            # Wide initialization loops compare hundreds of words per case.
+            # Scale only the host watchdog, never the source execution budget.
+            deadline = 600 if len(units[name][2]) >= 64 else 120
+            state, result = bounded(deadline, probe, folder, game, image, units, name)
             if state == "verified":
                 cases, digest = result
                 result = publish(folder, ref, parent, game, units[name], cases, digest)
@@ -342,7 +350,7 @@ def process(db, ref, game, image, units, transfers):
 def watch_key():
     """Wake only on new patched input or committed compiler/discovery changes."""
     paths = ("tools/disasm", "tools/port/earthbound_profile.py", "tools/port/native_leaf.py",
-             "tools/port/native_calls.py", "tools/port/native_transfer.py",
+             "tools/port/native_calls.py", "tools/port/native_transfer.py", "tools/port/check_sprite_source.py",
              "tools/port/recompile.py", "tools/port/snes_to_gba.py")
     digest = sha256(git("ls-tree", "-r", "HEAD", "--", *paths).encode())
     for name in ("01 EBBR.sfc", "02 EBGSB.sfc", "collection/ebbr/rebuilt.sfc",
