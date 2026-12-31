@@ -3,10 +3,11 @@ from array import array
 from hashlib import sha256
 from pathlib import Path
 from struct import pack
+from subprocess import run
+from sys import executable
 from tempfile import TemporaryDirectory
 from zlib import crc32
 
-from collection.prepare import apply
 from tools.port.collection_source import clean_source
 from tools.port.menu_probe import MENU_CART
 
@@ -82,37 +83,62 @@ def encode(source, target):
     return bytes(patch), dict(zip(("source_read", "target_read", "source_copy", "target_copy"), counts))
 
 
-def check():
+def check(*, save_dev=False):
     from tools.port.check_launcher_art import main as replay
     from tools.port.fidelity import Fidelity
     from tools.port.reset_contracts import verified_images
 
+    output = MENU_CART.parent / "collection-dev.bps"
+    if save_dev:
+        output.unlink(missing_ok=True)
     images = dict(verified_images())
     checks = Fidelity(MENU_CART, images.items())
     checks.path = MENU_CART.parent / "patch-check.fidelity.json"
     with checks, TemporaryDirectory(dir=MENU_CART.parent) as tmp:
         source = clean_source()
         target = MENU_CART.read_bytes()
+        if save_dev:
+            import json
+            from tools.port.collection_report import summarize
+            from tools.port.menu_probe import PROBE_CART
+
+            summary = {"games": {}, "status": "passed"}
+            summarize(summary, MENU_CART.parent, images.items(), dict(standalone=MENU_CART, probe=PROBE_CART))
+            if summary != json.loads((MENU_CART.parent / "collection-check.json").read_bytes()):
+                raise ValueError("missing or stale collection fidelity coverage")
         patch, counts = encode(source, target)
         if not counts["source_copy"]+counts["source_read"]:
             raise ValueError("BPS must actually read the US source")
-        # Decode with the existing SNES patch reader, not the encoder.
-        # Only these two files are needed for application; no selector
-        # donor, intermediate SNES hacks, or GBA link is an apply input.
+        original = Path(tmp) / "source.sfc"
+        original.write_bytes(source)
         delta = Path(tmp) / "development.bps"
         delta.write_bytes(patch)
         rebuilt = Path(tmp) / "development.gba"
-        rebuilt.write_bytes(apply(source, delta.read_bytes()))
+        run([executable, "-I", Path(__file__).with_name("bps.py").resolve(),
+             original.name, delta.name, rebuilt.name], cwd=tmp, check=True)
         if rebuilt.read_bytes() != target:
             raise ValueError("patched cartridge differs from standalone native link")
         checks.report["development_bps"] = dict(
             source_crc32=f"{crc32(source):08X}", source_sha256=sha256(source).hexdigest(),
             patch_sha256=sha256(patch).hexdigest(), patch_bytes=len(patch),
             target_bytes=len(target), command_bytes=counts)
-        print(f"US → GBA: {len(patch)} byte temporary BPS, {len(target)} bytes identical; "
+        print(f"US → GBA: {len(patch)} byte BPS, {len(target)} bytes identical; "
               "booting the applied result")
         replay(checks, images, rebuilt)
+        if (not checks.results or rebuilt.read_bytes() != target
+                or sha256(target).hexdigest() != checks.report["sha256"] or MENU_CART.read_bytes() != target):
+            raise ValueError("empty replay or changed development cartridge")
+    if save_dev:
+        with TemporaryDirectory(dir=output.parent) as tmp:
+            staged = Path(tmp) / output.name
+            staged.write_bytes(patch)
+            staged.replace(output)
+        print(f"Private development patch: {output}")
 
 
 if __name__ == "__main__":
-    check()
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--save-dev", action="store_true", help="keep a local patch after the full development gate")
+    check(save_dev=parser.parse_args().save_dev)

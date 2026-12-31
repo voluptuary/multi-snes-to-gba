@@ -1,11 +1,39 @@
 """Synthetic BPS encoder and independent reader interoperability tests."""
+from pathlib import Path
+from subprocess import run
+from sys import executable
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from collection.prepare import apply
+from tools.port.bps import apply
 from tools.port.collection_delta import encode, number
 
 
 class DeltaTests(TestCase):
+    def test_isolated_patch_application_requires_only_source_and_patch(self):
+        reader = Path(__file__).with_name("bps.py").resolve()
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            original = folder / "input.sfc"
+            patch = folder / "change.bps"
+            output = folder / "result.gba"
+            source = bytes(range(128))
+            target = source[16:48] + b"xyz"*100
+            patch.write_bytes(encode(source, target)[0])
+            command = [executable, "-I", reader, original.name, patch.name, output.name]
+            for invalid in (bytes(512)+source, source[::-1]):
+                original.write_bytes(invalid)
+                result = run(command, cwd=tmp, capture_output=True)
+                self.assertIn(b"checksum mismatch", result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(output.exists())
+            original.write_bytes(source)
+            run(command, cwd=tmp, check=True)
+            self.assertEqual(output.read_bytes(), target)
+            output.write_bytes(b"existing")
+            self.assertNotEqual(run(command, cwd=tmp, capture_output=True).returncode, 0)
+            self.assertEqual(output.read_bytes(), b"existing")
+
     def test_biased_integer_boundaries(self):
         for value, expected in ((0, "80"), (127, "ff"), (128, "0080"), (255, "7f80"),
                                 (16511, "7fff"), (16512, "000080")):

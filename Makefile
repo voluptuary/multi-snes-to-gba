@@ -55,8 +55,7 @@ build/test.so: port/gba/emulate.c
 	$(CC) -shared -fPIC $(MGBA_FLAGS) $< -lmgba -o $@
 
 collection-source: $(ASAR)
-	$(PYTHON) -m tools.port.collection_source
-	$(PYTHON) -m collection.disasm
+	$(PYTHON) -m tools.port.collection_source --asar "$(ASAR)"
 
 collection-rom: collection-source
 	$(MAKE) -C port menu-cart
@@ -74,12 +73,12 @@ snes-native snes-to-gba: $(ASAR)
 		$(if $(filter snes-to-gba,$@),--collection-dev)
 
 # A failed prerequisite must not leave a previous development pass in place.
-.PHONY: collection-check-start
+.PHONY: collection-check-start collection-dev-patch
 collection-check-start:
-	rm -f build/native/collection-check.json
+	rm -f build/native/collection-check.json build/native/collection-dev.bps
 
 collection-check: collection-check-start collection-recompile collection-audio-check build/test.so baseline
-	$(PYTHON) -m unittest collection.test_hirom
+	$(PYTHON) -m unittest tools.port.check_hirom
 	$(PYTHON) -m unittest discover -s tools/port -t . -p 'test_*.py'
 	$(MAKE) -C port menu-check reset-thumb-check
 	$(PYTHON) -m tools.port.menu_probe --both $(if $(filter 1,$(REFRESH)),--refresh)
@@ -102,6 +101,9 @@ collection-audio-check: build/test.so
 collection-patch-check: collection-rom build/test.so
 	$(PYTHON) -m unittest tools.port.test_collection_delta
 	$(PYTHON) -m tools.port.collection_delta
+
+collection-dev-patch: collection-check
+	$(PYTHON) -m tools.port.collection_delta --save-dev
 
 # Private flashcart test, not the finished cartridge or distribution BPS.
 .PHONY: collection-hardware-test

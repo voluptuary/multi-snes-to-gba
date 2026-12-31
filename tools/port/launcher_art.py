@@ -242,7 +242,7 @@ def label(game):
 def cartridges(rom):
     # Preserve the existing shell silhouettes, map placement, palette-bank
     # dimming and swap animation. Repack the two 14x9 tile rectangles only.
-    from collection.selector import shell
+    from tools.port.cartridge_shell import shell
     tiles = {}
     for game in range(2):
         panel, colors, palette = label(game)

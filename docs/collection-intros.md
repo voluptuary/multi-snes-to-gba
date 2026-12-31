@@ -41,7 +41,7 @@ make -C port launcher-art-check
 `launcher-art-check` requires `build/test.so` (`make build/test.so`) and the local launcher assets.
 `check_menu_probe.py` and `check_launcher_art.py` use mGBA through `build/test.so`; they do not write a ROM or `.sav`.
 
-Development-only BPS round trip (not a release/clean-room patcher test): `make collection-patch-check` requires the actual clean US source (no cache-only proof). It encodes a temporary dev-only BPS from clean US source to the standalone native link, applies it with the existing `collection.prepare.apply` reader (separate from the new encoder), byte-compares applied output to the standalone link, then boots/replays in mGBA. Temporary patch/applied files are removed; the report is `build/native/patch-check.fidelity.json`. No release artifact is generated or published.
+`make collection-patch-check` uses the clean US image and a temporary BPS to reconstruct the native development link with `tools/port/bps.py` in an isolated Python process. It compares the output byte for byte and replays it in mGBA. `make collection-dev-patch` requires the full development gate before retaining a local patch. See `build/native/patch-check.fidelity.json` for evidence. An independent third-party patcher and a final release remain unverified.
 
 Optional preview sheets (local, not committed): add `FIDELITY_PREVIEWS=1`
 to the commands below. By default the temporary source PNGs are cleaned

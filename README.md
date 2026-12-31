@@ -46,9 +46,10 @@ checksum-verified patched SNES images and two byte-exact Asar rebuilds
 `F096A9AD`). Without an explicit source or the default file, development
 builds may reuse those previously prepared local patched outputs when their
 checksums match; with an explicit source they rebuild/write the patched
-outputs. The still-unreleased final release is a separate single BPS against
-the clean US source (not generated from this dev flow). The local `collection/`
-helpers, Asar, Pillow, ARM toolchain and preview inputs are still required.
+outputs. The planned release is a single `The EarthBound Collection.bps`
+against the clean US source. Keep all SNES and GBA ROMs and their archives
+out of Git. The native build uses tracked tools under `tools/` plus Asar,
+Pillow, the ARM toolchain and the preview inputs described below.
 Relevant checks include:
 
 ```sh
@@ -66,6 +67,29 @@ local `build/native/selector-art.bin`. Supply `build/tebc-start.jpg` or
 the splash archive and `TEBC_PASSWORD`. Startup advances automatically through
 Nintendo, credits and the red splash. Use Up/Down to swap and A/Start to
 open the selected title directly.
+
+### Build and apply a private development patch
+
+With the development inputs and test dependencies installed, run
+`make collection-dev-patch`. This runs `collection-check`, verifies the
+current reports and links, then makes a BPS from the clean US image to
+the standalone development cartridge. It applies the patch in a temporary
+directory, checks every byte and replays both openings in mGBA. Only a
+passing run keeps `build/native/collection-dev.bps`. A new full check
+clears that development patch. `make collection-patch-check` alone tests
+the round trip without retaining a new patch.
+
+Applying the resulting BPS needs only the clean North American SNES
+image and the patch as data inputs. Use a BPS patcher or the included
+standalone Python reader with a new output path.
+
+```sh
+python3 -I tools/port/bps.py "build/inputs/EarthBound (USA).sfc" \
+  build/native/collection-dev.bps build/collection-dev.gba
+```
+
+The development patch is local, ignored by Git and limited to the
+implemented gameplay described above. No release patch is available.
 
 ### Native compiler: one decompilation at a time
 
@@ -162,6 +186,12 @@ from direct targets. Raw call patterns do not establish reachability. Those newl
 discovered routines stay in isolated test binaries until their callers and
 side effects are understood. See `build/native/recompile.json` for selected
 addresses, comparison counts, unhandled targets and disassembly issues.
+
+`make collection-source` and the single-image compiler use the same
+HiROM trace and return-width analysis. Each generated
+`build/collection/<game>/main.asm` includes one assembly file per bank.
+`unclassified.bin` holds the remaining bytes and `issues.txt` lists
+unresolved disassembly sites. Each rebuild starts with an empty output.
 
 Both cartridge links use generated normal-walk direction, collision-cell,
 queue reset, event enqueue, queue-head and door-interaction routines. The compiler folds the SNES six-byte
@@ -274,7 +304,7 @@ See [AGENTS.md](AGENTS.md) for the full repository policy.
 
 | Path | Purpose |
 |---|---|
-| `collection/` | EarthBound patch analysis and current collection build flow |
+| `collection/` | Optional local legacy prototype, outside the native build |
 | `port/` | Native GBA HAL, save/menu code, development previews, and build targets |
 | `tools/port/` | Port generators, contract checks, and test utilities |
 | `docs/` | Port notes, verified coverage, workflow, and remaining gaps |

@@ -4,8 +4,13 @@ from pathlib import Path
 from zipfile import ZipFile
 from zlib import crc32
 
-from collection.prepare import apply
+from tools.disasm.hirom import HiROMEmitter
+from tools.port.bps import apply
 from tools.port.contracts import ROOT
+from tools.port.earthbound_profile import analyze
+
+
+PATCHES = (("ebbr", "01 EBBR", 0x51bc901b), ("ebgsb", "02 EBGSB", 0xf096a9ad))
 
 
 def clean_source(*, required=True):
@@ -26,7 +31,7 @@ def prepare():
     patches = Path(environ.get("TEBC_PATCHES", build / "Patches070326.zip"))
     outputs = {}
     with ZipFile(patches) as archive:
-        for name, expected in (("01 EBBR", 0x51bc901b), ("02 EBGSB", 0xf096a9ad)):
+        for _, name, expected in PATCHES:
             patch = archive.read(name+".bps")
             if (patch[:4] != b"BPS1" or crc32(patch[:-4]) != int.from_bytes(patch[-4:], "little")
                     or int.from_bytes(patch[-12:-8], "little") != 0xdc9bb451
@@ -38,9 +43,29 @@ def prepare():
                 raise ValueError(f"{name}: wrong patched image")
             outputs[path] = data
     if source is not None:
+        build.mkdir(exist_ok=True)
         for path, data in outputs.items():
             path.write_bytes(data)
 
 
+def rebuild(asar):
+    for game, name, _ in PATCHES:
+        image = (ROOT / "build" / (name+".sfc")).read_bytes()
+        folder = ROOT / "build/collection" / game
+        folder.mkdir(parents=True, exist_ok=True)
+        graph = analyze(image)
+        (folder / "issues.txt").write_text("\n".join(sorted(graph.issues)))
+        HiROMEmitter(image, graph).rebuild(folder, asar, banked=True)
+        print(f"{game}: {len(graph.insns)} instructions, {len(graph.owner)} decoded bytes, "
+              f"{len(graph.issues)} issues, verified byte-for-byte")
+
+
 if __name__ == "__main__":
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--asar", type=Path, help="also emit and verify both banked Asar projects")
+    args = parser.parse_args()
     prepare()
+    if args.asar:
+        rebuild(args.asar)

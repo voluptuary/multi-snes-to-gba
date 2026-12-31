@@ -119,29 +119,40 @@ class HiROMEmitter(Emitter):
                 return f"{ins.mnem}{suffix} {self.labels.by_pc[ins.target]}"
         return self.fmt_insn(ins) or self.raw(ins.pc, ins.size)
 
-    def rebuild(self, folder: Path, asar: Path):
+    def rebuild(self, folder: Path, asar: Path, *, banked=False):
+        entry = "main.asm" if banked else "source.asm"
+        data = "unclassified.bin" if banked else "data.bin"
         chunks = bytearray()
-        with (folder / "source.asm").open("w") as out:
-            print("hirom", file=out)
-            cursor = 0
-            for pc in sorted(self.t.insns) + [len(self.rom)]:
-                while cursor < pc:
-                    stop = min(pc, (cursor | 65535)+1)
-                    begin = len(chunks)
-                    chunks.extend(self.rom[cursor:stop])
-                    print(f'org ${0xc00000+cursor:06X}\nincbin "data.bin":${begin:X}..${len(chunks):X}', file=out)
-                    cursor = stop
-                if pc == len(self.rom):
-                    break
-                if not pc & 65535:
-                    print(f"org ${0xc00000+pc:06X}", file=out)
-                ins = self.t.insns[pc]
-                print(f"{self.labels.by_pc[pc]}: {self.instruction(ins)}", file=out)
-                cursor = pc+ins.size
-        (folder / "data.bin").write_bytes(chunks)
+        starts = iter(sorted(self.t.insns))
+        pc = next(starts, len(self.rom))
+        with (folder / entry).open("w") as main:
+            print("hirom", file=main)
+            for bank in range(0, len(self.rom), 65536):
+                end = min(bank+65536, len(self.rom))
+                lines = [f"org ${0xc00000+bank:06X}\n"]
+                cursor = bank
+                while cursor < end:
+                    if cursor == pc:
+                        ins = self.t.insns[pc]
+                        lines.append(f"{self.labels.by_pc[pc]}: {self.instruction(ins)}\n")
+                        cursor += ins.size
+                        pc = next(starts, len(self.rom))
+                    else:
+                        stop = min(pc, end)
+                        begin = len(chunks)
+                        chunks.extend(self.rom[cursor:stop])
+                        lines.append(f'incbin "{data}":${begin:X}..${len(chunks):X}\n')
+                        cursor = stop
+                if banked:
+                    name = f"bank{0xc0+(bank >> 16):02X}.asm"
+                    (folder / name).write_text("".join(lines))
+                    print(f'incsrc "{name}"', file=main)
+                else:
+                    main.writelines(lines)
+        (folder / data).write_bytes(chunks)
         output = folder / "rebuilt.sfc"
         output.write_bytes(b"")
-        run([str(asar.resolve()), "--no-title-check", "--fix-checksum=off", "source.asm", output.name],
+        run([str(asar.resolve()), "--no-title-check", "--fix-checksum=off", entry, output.name],
             check=True, cwd=folder)
         rebuilt = output.read_bytes()
         if rebuilt != self.rom:

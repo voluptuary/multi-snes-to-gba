@@ -1920,4 +1920,37 @@ its own single-image native.o and the compact HT1 cartridge byte for
 byte, with 4,730 linked party checks and 1,455 mGBA frames per run.
 26 targeted tests passed, including DeepSeek's M8 scalar and XBA
 fixtures (`86b6a11`). Iceman's operator guide landed in `8c9a8f3`.
-Flint's return-width slot still awaits a result.
+Flint completed the conservative return-width checks in `d88a999`.
+
+### Reproducible native build and development BPS
+
+The native targets previously imported four helpers from untracked
+`collection/`. The tracked HiROM frontend now emits both banked Asar
+projects and single-image sources using the same width analysis. The
+banked projects rebuild byte for byte with 169,729/160,017 decoded bytes
+and 16 issues apiece. Both `snes-native` builds from the regenerated
+`main.asm` files reproduced the paired native.o bytes and passed
+77,608/68,397 SNES9x versus Thumb cases. These compare declared routine
+outputs in host emulators. The linked cartridge contains a 616-byte
+`eb_stat_growth` at $08002A70 in this build. 869/807 direct targets
+remain blocked, and reset, NMI and IRQ remain uncompiled.
+
+`make collection-hardware-test collection-patch-check` passed with
+imports from the legacy package blocked. Both HT1 sizes and the applied
+patch each passed 1,455 mGBA frame comparisons. A fresh export of the
+tracked build files ran `make collection-dev-patch` without prior outputs
+or scene cache. It captured 1,418 resources, passed three HiROM and
+192 port tests, 3,759 standalone frames, 1,410 fixture frames and
+1,455 applied-patch frames. Its summary and BPS matched the cached run
+byte for byte. The 230,877-byte local patch applied to clean US
+EarthBound (CRC32 DC9BB451) produced the exact 524,288-byte development
+link. Both already-patched SNES inputs were rejected. A stale passing
+report blocked export and removed the obsolete development patch.
+
+All three follow-up slots report DONE. DeepSeek tested nested caller
+arguments (`99f99b2`), Flint tested malformed BPS commands, and Iceman
+documented the growth ABI. The combined checkout passed 206 port tests,
+`make`, contracts and diff checks. Only a BPS is intended for release.
+The archived ROMs were removed from the current tree in `80c9156`.
+No history rewrite, independent third-party patcher test, physical
+hardware verification or release certification.
