@@ -300,3 +300,8 @@ $C3:E4D4	eb_both_leaf_c3e4d4_probe	8	16	$7E	$C3	verified
 $C3:E4D4	eb_both_leaf_c3e4d4_probe	16	16	$7E	$C3	verified
 $C4:3CAA	eb_both_leaf_c43caa_probe	8	16	$7E	$C4	verified
 $C4:3CAA	eb_both_leaf_c43caa_probe	16	16	$7E	$C4	verified
+$F8:9A55	ebbr_leaf_f89a55_probe	16	16	$7E	$F8	verified
+$F8:9A60	ebbr_leaf_f89a60_probe	16	16	$7E	$F8	verified
+$C0:6A91	eb_both_leaf_c06a91_probe	16	16	$7E	$C0	verified
+$C2:0293	eb_both_leaf_c20293_probe	8	16	$7E	$C2	verified
+$C2:0293	eb_both_leaf_c20293_probe	16	16	$7E	$C2	verified

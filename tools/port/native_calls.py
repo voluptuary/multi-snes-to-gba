@@ -3,7 +3,7 @@ from collections import defaultdict
 from dataclasses import replace
 
 from tools.disasm.opcodes import BRANCHES
-from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, frame_setup, lower
+from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, frame_setup, lower, scalar_code
 
 
 def probe_leaf(start: int, end: int, ret: str, *, frameless=False, bare=False) -> Leaf:
@@ -20,8 +20,10 @@ def bind_probe(image: bytes, leaf: Leaf):
     cells = set(inherited)
     frame = frame_setup(image, leaf)[1]
     arguments = set()
-    for _, op, mode, address in decode(image, leaf):
-        if mode == "abs" and op not in ("JMP", "JSR"):
+    for _, op, mode, address in scalar_code(image, leaf):
+        if mode == "words":
+            cells.update(address)
+        elif mode == "abs" and op not in ("JMP", "JSR"):
             cells.add(address)
         elif ((frame or leaf.bare) and mode == "dp" and frame <= address < frame+16
               and op in ("LDA", "LDX", "LDY", "ADC", "SBC", "CMP", "CPX", "CPY", "AND", "ORA", "EOR")):
@@ -69,7 +71,7 @@ class CallGraph:
         # X8 is different: the caller has already discarded both high bytes.
         widths = tuple(sorted({8 if m else 16 for _, m, _ in contracts}))
         if (len({op for op, _, _ in contracts}) != 1 or any(x for _, _, x in contracts)
-                or (8 in widths and self.image[start:start+2] not in (b"\xc2\x30", b"\xc2\x31"))):
+                or (8 in widths and self.image[start:start+2] not in (b"\xc2\x30", b"\xc2\x31", b"\xe2\x20"))):
             raise UnsupportedLeaf("ambiguous or non-16-bit caller")
         call, _, _ = next(iter(contracts))
         ret = "RTL" if call == "JSL" else "RTS"
@@ -127,7 +129,14 @@ class CallGraph:
         try:
             candidate = self.scan(address)
             children = {}
+            inlined = {pc for pc, op, _, _ in scalar_code(self.image, candidate)
+                       if op == "SIGNED_BYTE_CALL"}
             for site, target in self.edges[address].items():
+                if site in inlined:
+                    helper = self.scan(target)
+                    if helper.end != target+16 or helper.entry_m != (16,):
+                        raise UnsupportedLeaf(f"${site:06X}: inconsistent indexed helper")
+                    continue
                 try:
                     children[target] = self.resolve(target, path+(address,))[0]
                 except UnsupportedLeaf as error:

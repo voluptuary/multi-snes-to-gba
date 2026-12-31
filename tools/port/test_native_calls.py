@@ -24,6 +24,35 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_word_immediate_after_short_accumulator_call(self):
+        image, _ = program("e2 20 a9 23 22 30 01 c0 09 00 04 6b", "c2 31 6b")
+        graph = trace(image, [(0xc00100, 0)], {}, infer_returns=True)
+        call, summary = self.compile_host(image, graph)
+        self.assertEqual(summary["routines"]["leaf_c00130"]["entry_m"], [8])
+        out = (c_uint16*3)(0x1d00, 0, 0)
+        self.assertEqual(call(0xaabb, 4, 5, out), 0xae23)
+        self.assertEqual(list(out), [4, 5, 0x80])
+        image, graph = program("e2 20 22 30 01 c0 c2 20 6b", "e2 20 6b")
+        with self.assertRaises(UnsupportedLeaf):
+            CallGraph(image, graph.insns).resolve(0xc00110)
+
+    def test_constant_call_does_not_publish_generic_helper(self):
+        image, graph = program("a9 0a 00 22 30 01 c0 6b",
+                               "aa bd e4 88 29 ff 00 89 80 00 f0 03 09 00 ff 6b")
+        units, summary = plan(image, graph, (0xc00110, 0xc00130))
+        self.assertEqual(units["leaf_c00110"][2], (0x88ee,))
+        self.assertEqual(set(summary["missing_required"]), {"$C00130"})
+        self.assertIn("unbound read", summary["excluded"]["$C00130"])
+
+    def test_sep_normalizes_both_accumulator_widths_and_requires_word_return(self):
+        parent = "22 30 01 c0 e2 20 22 30 01 c0 c2 20 6b"
+        image, graph = program(parent, "e2 20 a9 85 c2 20 6b")
+        leaf, code, slots = CallGraph(image, graph.insns).resolve(0xc00130)
+        self.assertEqual(leaf.entry_m, (8, 16))
+        image, graph = program(parent, "e2 20 a9 85 6b")
+        with self.assertRaises(UnsupportedLeaf):
+            CallGraph(image, graph.insns).resolve(0xc00130)
+
     def test_status_restore_preserves_hidden_b_not_index_high_bytes(self):
         # PHP; SEP #$30; EOR #$FF; INC; STA $28; STX $29; STY $2A; PLP; RTL
         call, _ = self.compile_host(*program("08 e2 30 49 ff 1a 8d 28 00 8e 29 00 8c 2a 00 28 6b"))

@@ -2031,3 +2031,53 @@ calls across 37 entries for EBBR and 39,768 across 29 for EBGSB. Pinned
 $80:9951 mirrored JSL, $C0:9D9E indirect jump, live $0A5A pointer and
 $C0:9FBB handler through its tail jump. `make` and 244 port tests passed.
 These are host probes, not full-game or linked-cartridge verification.
+
+## 2026-12-31 — indexed WRAM and bounded word fills
+
+Fresh object builds before and after the compiler changes compared the same
+two patches against SNES9x. EBBR rose from 78 to 82 of 998 entries
+(97,504 to 104,806 cases). EBGSB rose from 70 to 72 of 931
+(86,849 to 92,223). No previously verified address was lost. These counts
+include the two transfer probes per patch. 1,775 entries remain outstanding.
+
+All new probes use DBR $7E, X16 and the canonical source program bank.
+EBBR $F8:9A55 (1,083 cases) and $F8:9A60 (845) enter M16 and pass
+0 and 10 to $F8:9A7B. Bind whole mutable words at $88E4 and $88EE.
+The helper returns X equal to the index, sign-extends the low byte, preserves
+C/V/Y and leaves Z set for bit 7 clear. The callers then compare against
+$88E2 or #$FFFF. Neither specialization proves the generic helper.
+
+On both patches $C0:6A91 (1,764 cases each) uses M16 and constant X
+to read and update $9883 and $987F alongside $5DC4. $C2:0293 (3,610
+each) accepts M8 or M16, executes REP #$31, then tests X starting at zero
+before each iteration. Four increments end at CPX #4 with C/Z set and N
+clear, V preserved, A zero, X=4 and Y=$827A after writing $8272..$8279.
+The rule requires the exact branch edges, unit X increment, two Y increments,
+1..64 words and a complete nonwrapping span outside the stack and DP arena.
+
+Reproduce with PATH prefixed by `$PWD/build/usr/bin` and the verified inputs.
+
+```sh
+python3 -m tools.port.snes_to_gba --rom "build/01 EBBR.sfc" --require F89A55 --require F89A60 --require C06A91 --require C20293
+python3 -m tools.port.snes_to_gba --rom "build/02 EBGSB.sfc" --require C06A91 --require C20293
+```
+
+| Patch | Input SHA-256 | Thumb SHA-256 |
+|---|---|---|
+| EBBR | `e878b83e9b00b51f8da6d038a5cbaf31cb9dccff5e11f0a7014048f4511f582c` | `b404a028573ae31ca1a79fd671ae8caa897e9054c8a904052580fdbd0327c235` |
+| EBGSB | `a563338f727f6b368ef1c71c74ef78d13b344269180bd498858bca88aab4ff1e` | `49366f96bbef039fde1e555463ab7476a2146d9a03b4acceb7abd69028ac880d` |
+
+In an isolated copy of the shared checkout, `make`, `make -C port contracts`,
+`python3 -m unittest discover -s tools/port -t . -p 'test_*.py'` (254 tests),
+`make collection-recompile` and `make collection-check` passed. The first
+combined cartridge run lacked build/tebc-start.jpg. Restoring that local
+input and repeating the full check passed. Both SNES rebuilds were exact.
+
+Live routes matched 10,155 EBBR and 39,768 EBGSB automatic calls.
+Only EBBR $F8:9A55 was observed among the new probes (448 calls).
+The development standalone and probe links matched 3,759 and 1,410
+frames respectively, with 129 save startup cases per title per link.
+Standalone SHA-256 `ccc476ed4bfe5672d0876cb60d85f34987533650bae314317b2502486d805ad4`.
+Probe SHA-256 `3a3874aff7b4a1e2f3bce4a2a88b5a7b7e0229c97b44fa88195fbe1ff6d8f0c6`.
+These links exercise existing cartridge paths. New scalar probes remain
+separate from cartridge gameplay. See HANDOFF.md for unresolved callers.

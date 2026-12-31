@@ -65,6 +65,58 @@ class NativeLeafTests(TestCase):
         self.assertEqual(buffer[0], GUARD_BEFORE)
         self.assertEqual(buffer[-1], GUARD_AFTER)
 
+    def test_signed_index_call(self):
+        for index in (0, 10, 0x771a):
+            body = bytes.fromhex(f"c2 31 a9 {index & 255:02x} {index >> 8:02x} 22 0a 00 c0 6b")
+            image = body + bytes.fromhex("aa bd e4 88 29 ff 00 89 80 00 f0 03 09 00 ff 6b")
+            caller = probe_leaf(0xc00000, 0xc0000a, "RTL", frameless=True)
+            leaf, slots = bind_probe(image, caller)
+            self.assertEqual(slots, (0x88e4+index,))
+            library, call = self.host_probe_leaf(lower(image, leaf))
+            for low, high in product(range(256), (0, 0xff00)):
+                buffer, out = self.guarded_out(0x1500, 0, 0x41, high | low)
+                self.assertEqual(call(7, 8, 9, out), low if low < 128 else low+0xff00)
+                self.assertEqual(out[:4], [index, 9, 0x42 if low < 128 else 0xc0, high | low])
+                self.assert_guards(buffer)
+
+    def test_unproven_index_call(self):
+        helper = bytes.fromhex("aa bd e4 88 29 ff 00 89 80 00 f0 03 09 00 ff 6b")
+        for prefix, target in (("a9 1b 77", helper), ("a9 ff ff", helper),
+                               ("f0 03 a9 01 00", helper), ("ea", helper),
+                               ("a9 01 00", helper[:-2]+b"\x00\x6b")):
+            offset = len(bytes.fromhex(prefix))+7
+            body = bytes.fromhex(f"c2 31 {prefix} 22 {offset:02x} 00 c0 6b")
+            leaf = probe_leaf(0xc00000, 0xc00000+offset, "RTL", frameless=True)
+            with self.assertRaisesRegex(UnsupportedLeaf, "unresolved call ABI"):
+                lower(body+target, bind_probe(body+target, leaf)[0])
+
+    def test_constant_x_word_alias_and_joins(self):
+        code, slots = compile_frameless("c2 31 a2 01 00 9d fd ff ad fe ff 6b", "RTL")
+        self.assertEqual(slots, (0xfffe,))
+        library, call = self.host_probe_leaf(code)
+        buffer, out = self.guarded_out(0x1500, 0, 0, 7)
+        self.assertEqual(call(0xabcd, 0, 0, out), 0xabcd)
+        self.assertEqual(out[3], 0xabcd)
+        self.assert_guards(buffer)
+        for prefix in ("a2 02 00", "a2 03 00", "a2 01 00 e8", "f0 03 a2 01 00",
+                       "a2 01 00 f0 03 a2 00 00"):
+            with self.assertRaisesRegex(UnsupportedLeaf, "unbound read"):
+                compile_frameless(f"c2 31 {prefix} bd fd ff 6b", "RTL")
+
+    def test_pretested_word_fill(self):
+        template = "c2 31 a0 f8 ff a2 00 00 80 09 a9 ab cd 99 00 00 c8 c8 e8 e0 04 00 90 f2 6b"
+        code, slots = compile_frameless(template, "RTL")
+        self.assertEqual(slots, tuple(range(0xfff8, 0x10000, 2)))
+        library, call = self.host_probe_leaf(code)
+        buffer, out = self.guarded_out(0x1500, 0, 0xc0, 1, 2, 3, 4)
+        self.assertEqual(call(7, 8, 9, out), 0xcdab)
+        self.assertEqual(out[:7], [4, 0, 0x43] + [0xcdab]*4)
+        self.assert_guards(buffer)
+        for before, after in (("f8 ff", "f9 ff"), ("04 00", "00 00"), ("e8", "ea"),
+                              ("80 09", "80 08"), ("90 f2", "90 f3"), ("c8 c8", "c8 88")):
+            with self.assertRaises(UnsupportedLeaf):
+                compile_frameless(template.replace(before, after), "RTL")
+
     def test_frameless_store_abi(self):
         code, slots = compile_frameless("c2 31 8d 00 20 6b", "RTL")
         self.assertEqual(slots, (0x2000,))

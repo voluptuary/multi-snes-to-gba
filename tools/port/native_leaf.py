@@ -5,7 +5,7 @@ Cartridge bindings expose only the gameplay inputs, outputs and private words.
 """
 from dataclasses import dataclass, field
 
-from tools.disasm.opcodes import OPCODES, operand_size
+from tools.disasm.opcodes import BRANCHES, OPCODES, operand_size
 
 
 class UnsupportedLeaf(ValueError):
@@ -90,6 +90,8 @@ def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
                 m8 = op == "SEP"
             if value & 0x10:
                 x8 = op == "SEP"
+        elif leaf.probe and op in ("JSR", "JSL") and not x8:
+            m8 = False
         elif op == "PLP":
             # The only admitted status push is at a bare M16/X16 entry.
             # lower() separately checks that this pull matches that push.
@@ -99,6 +101,80 @@ def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
     if leaf.ret not in ("RTL", "RTS") or [i[1] for i in result[-len(suffix):]] != suffix:
         raise UnsupportedLeaf(f"${pc:06X}: wrong return ABI")
     return result if leaf.frameless else result[:-1]
+
+
+def word_fill(code):
+    if len(code) != 11 or code[-1][1] not in ("RTS", "RTL"):
+        return None
+    y, word, base, count = (code[i][3] for i in (0, 3, 4, 8))
+    if [ins[1:] for ins in code[:-1]] != [
+            ("LDY", "immx", y), ("LDX", "immx", 0), ("BRA", "rel8", 9),
+            ("LDA", "immm", word), ("STA", "absy", base),
+            ("INY", "imp", 0), ("INY", "imp", 0), ("INX", "imp", 0),
+            ("CPX", "immx", count), ("BCC", "rel8", -14)]:
+        return None
+    start = y+base
+    if not (1 <= count <= 64 and 0x2000 <= start and start+2*count <= 0x10000):
+        return None
+    return range(start, start+2*count, 2)
+
+
+def scalar_code(image, leaf):
+    """Specialize probe accesses only on paths with a unique constant index."""
+    code = decode(image, leaf)
+    if not leaf.probe or not code:
+        return code
+    span = word_fill(code)
+    if span:
+        count = len(span)
+        return [(code[0][0], "LDY", "immx", (code[0][3]+2*count) & 65535),
+                (code[1][0], "LDX", "immx", count), code[3],
+                (code[4][0], "FILL", "words", span), code[8], code[10]]
+    if not any(mode in ("absx", "absl") for _, _, mode, _ in code):
+        return code
+    edges = {}
+    for pc, op, mode, v in code:
+        if op in BRANCHES or op == "BRA":
+            edges[pc] = pc+2+v
+        elif (op, mode) == ("JMP", "abs"):
+            edges[pc] = (pc & 0xff0000) | v
+    joins = set(edges.values())
+    for i, (pc, op, mode, value) in enumerate(code):
+        if not i or pc in joins:
+            continue
+        _, prev, form, index = code[i-1]
+        if (op, mode, prev, form) == ("JSL", "absl", "LDA", "immm"):
+            # TAX / LDA base,X / AND #$ff / BIT #$80 / BEQ RTL /
+            # ORA #$ff00 / RTL. Only inline this complete, bank-local
+            # pattern. The generic target still has an unconstrained A.
+            offset = value-0xc00000
+            body = image[offset:offset+16]
+            if (offset >= 0 and value & 65535 <= 0xfff0 and
+                    body[:2] == b"\xaa\xbd" and
+                    body[4:] == bytes.fromhex("29 ff 00 89 80 00 f0 03 09 00 ff 6b")):
+                address = int.from_bytes(body[2:4], "little")+index
+                if 0x2000 <= address <= 0xfffe:
+                    code[i] = pc, "SIGNED_BYTE_CALL", "abs", address
+    if any(op in ("SEP", "PLP") for _, op, _, _ in code):
+        return code
+    if any(dest <= pc for pc, dest in edges.items()):
+        return code
+    incoming = {code[0][0]: {None}}
+    for i, (pc, op, mode, value) in enumerate(code):
+        indices = incoming.get(pc, {None})
+        if mode == "absx" and op in ("LDA", "STA") and None not in indices and len(indices) == 1:
+            address = value + next(iter(indices))
+            if 0x2000 <= address <= 0xfffe:
+                code[i] = pc, op, "abs", address
+        if (op, mode) == ("LDX", "immx"):
+            indices = {value}
+        elif op not in BRANCHES | {"BRA", "JMP", "LDA", "STA", "CMP", "CPY", "AND", "ORA", "NOP"}:
+            indices = {None}
+        if pc in edges:
+            incoming.setdefault(edges[pc], set()).update(indices)
+        if op not in ("BRA", "JMP", "RTS", "RTL") and i+1 < len(code):
+            incoming.setdefault(code[i+1][0], set()).update(indices)
+    return code
 
 
 def counted_loops(code):
@@ -132,7 +208,7 @@ def counted_loops(code):
 
 def lower(image: bytes, leaf: Leaf) -> str:
     """Intersect initialized locals at joins, including proven counted loops."""
-    code = decode(image, leaf)
+    code = scalar_code(image, leaf)
     _, frame_size, saved = frame_setup(image, leaf)
     inputs = leaf.inputs.copy()
     reads, writes = leaf.reads.copy(), leaf.writes.copy()
@@ -187,7 +263,8 @@ def lower(image: bytes, leaf: Leaf) -> str:
         if x8 and (not m8 or op not in ("REP", "PLP", "LDA", "STA", "STZ", "TYA", "TXA",
                                         "LDX", "LDY", "STX", "STY", "AND", "ORA", "EOR", "INC", "DEC")):
             reject("unsupported X8 operation")
-        if m8 and not x8 and op not in ("REP", "XBA", "LDA", "STA", "STZ", "TYA", "TXA", "PHA", "PLA",
+        if m8 and not x8 and not (leaf.probe and op in ("JSR", "JSL")) and op not in (
+                             "REP", "XBA", "LDA", "STA", "STZ", "TYA", "TXA", "PHA", "PLA",
                              "PLP", "AND", "ORA", "EOR"):
             reject("unsupported M8 operation")
         lines = []
@@ -318,6 +395,18 @@ def lower(image: bytes, leaf: Leaf) -> str:
             mode = "product"
 
         match op, mode:
+            case "FILL", "words":
+                for address in value:
+                    lines.append(writes[address].format(value=read("a")))
+            case "SIGNED_BYTE_CALL", "abs":
+                # M16/X16 (the width gates above reject short inputs).
+                # BIT immediate sets only Z. On the negative path ORA
+                # sets N and clears Z. C/V and Y survive both paths.
+                assign("x", read("a"))
+                assign("a", f"{operand()} & 255u")
+                assign("negative", "a >> 7")
+                assign("zero", "a < 128u")
+                assign("a", "(a ^ 128u) - 128u")
             case "NOP", "imp":
                 pass
             case "REP", "imm8" if value in (0x10, 0x20, 0x30) and not m8:
@@ -487,6 +576,9 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 child = leaf.callees.get(target)
                 if not child or child.ret != ("RTL" if op == "JSL" else "RTS"):
                     reject("unresolved call ABI")
+                if (8 if m8 else 16) not in child.entry_m:
+                    reject("unproven callee entry width")
+                m8 = False
                 defined.pop("factor", None)
                 # Scalars are gathered afresh at each call, then scattered
                 # back to the parent. Never alias the caller's private DP.
