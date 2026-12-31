@@ -49,7 +49,10 @@ $C1:D8D0	eb_member_stats	16	16	$7E	$C1	verified
 $C1:D9E9	eb_member_experience	16	16	$7E	$C1	verified
 # Fourth member, silent new-game levels only. Both patches: menu-check.
 $C1:D109	eb_silent_level	16	16	$7E	$C1	verified
-$C1:D08B	eb_stat_growth	16	16	$7E	$C1	verified
+# JSR A=level, incoming D+$0E/$0F=rate/current. Private frame 19 bytes,
+# 35 nested. PLD restores D and N/Z. Linked projection returns A and
+# updates both RNG words for levels 1..26. Full flags checked in probes.
+$C1:D08B	eb_stat_growth	16	16	$7E	$C1	lifted
 $C4:5F7B	eb_growth_roll	16	16	$7E	$C4	verified
 $C0:8E9A	eb_random_byte	16	16	$7E	$C0	verified
 $C1:FDF6	eb_new_world	16	16	$7E	$C1	verified

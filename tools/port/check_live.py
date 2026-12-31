@@ -28,13 +28,14 @@ REQUIRED = {
              0xc064d4: 1, 0xc10036: 1, 0xc1007e: 3, 0xc1ac9b: 3, 0xc44e44: 21,
              0xc49ca8: 17, 0xc4fd45: 1, 0xc08e9a: 264, 0xc0914b: 167,
              0xc0915b: 871, 0xc09231: 663, 0xc45f7b: 158, 0xc08ff7: 4383,
-             0xc09032: 1585, 0xf8f0bd: 286, 0xc1dd4d: 3, 0xc1003c: 1, 0xef0262: 1},
+             0xc09032: 1585, 0xf8f0bd: 286, 0xc1dd4d: 3, 0xc1003c: 1, 0xef0262: 1,
+             0xc1d08b: 164},
     "ebgsb": {0xc06aca: 3, 0xc06b3d: 6, 0xc064e3: 6, 0xc06537: 1, 0xc0654e: 1,
               0xc0404f: 1060, 0xc054c9: 410, 0xc14012: 15, 0xc14049: 15,
               0xc00434: 1920, 0xc4fb42: 4, 0xc00aa1: 6,
                0xc064d4: 1, 0xc44e44: 18, 0xc49ca8: 3, 0xc4fd45: 1,
                0xc08e9a: 124, 0xc0914b: 4990, 0xc0915b: 8324, 0xc09231: 4886, 0xc45f7b: 93,
-               0xc08ff7: 1979, 0xc09032: 7192},
+               0xc08ff7: 1979, 0xc09032: 7192, 0xc1d08b: 80},
 }
 ANCHORS = {"ebbr": (0xc49e58, 4309), "ebgsb": (0xc1ff2a, 389)}
 NESTED = {0xc06aca: {0xc064e3}, 0xc06b3d: {0xc064e3, 0xc06537, 0xc0654e}}
@@ -113,6 +114,13 @@ def source_result(pc, r, ram, slots):
             result = unpack_from("<I", ram, r["d"]+6)[0]
         return result, queue_snapshot(ram).hex()
     return r["a"], r["x"], r["y"], r["p"] & 0xc3, *(word(ram, p) for p in slots)
+
+
+def growth_result(cart, image, r, ram):
+    """Project a real caller onto the smaller cartridge ABI, not the probe."""
+    cart.cpu.mem_write(RAM, bytes(ram[0x24:0x28])+image[0x3f2b1:0x3f2b5])
+    result = cart.call("eb_stat_growth", RAM, r["a"], word(ram, r["d"]+14), RAM+4)
+    return result, cart.cpu.mem_read(RAM, 4).hex()
 
 
 class OpeningEvents:
@@ -211,7 +219,7 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
     slots = {}
     nested = NESTED.copy()
     for leaf, _, cells in automatic.values():
-        slots[leaf.start] = cells
+        slots[leaf.start] = leaf, cells
         entry[leaf.start] = set(leaf.exits or (leaf.end-1,))
         returns[leaf.start] = leaf.ret
         nested[leaf.start] = set(descendants(leaf))
@@ -258,12 +266,15 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
                 first.setdefault(name, dict(scene=scene, tick=tick, d=r["d"], s=r["s"]))
                 inputs = dict(caller=site, a=r["a"], x=r["x"], y=r["y"], d=r["d"])
                 if pc in slots:
-                    values = tuple(word(ram, p) for p in slots[pc])
+                    leaf, cells = slots[pc]
+                    values = tuple(word(ram, p) for p in leaf.addresses(cells, r["d"]))
                     inputs["flags"] = r["p"] & 0xc3
                     inputs["words"] = values
                     results = {machine.digest: native_result(machine, f"leaf_{pc:06x}",
-                                                            r["a"], r["x"], r["y"], values,
-                                                            r["d"], r["p"])}
+                                                             r["a"], r["x"], r["y"], values,
+                                                             r["d"], r["p"])}
+                    if pc == 0xc1d08b:
+                        results.update({cart.digest: growth_result(cart, image, r, ram) for cart in carts})
                 else:
                     if pc == 0xc0404f:
                         inputs.update(pad=word(ram, 0x65), pending=word(ram, 0x5d9a))
@@ -288,10 +299,18 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
             start, before, inputs, results, origin = active.pop()
             if pc not in entry[start] or (r["d"], r["s"]) != (before["d"], before["s"]):
                 raise ProbeError(f"{origin}: bad return at {where}")
-            expected = source_result(start, r, ram, slots.get(start, ()))
+            addresses = ()
+            if start in slots:
+                leaf, cells = slots[start]
+                addresses = leaf.addresses(cells, r["d"])
+            expected = source_result(start, r, ram, addresses)
             for digest, actual in results.items():
-                if expected != actual:
-                    raise ProbeError(f"{origin} {inputs} {digest}: expected {expected}, got {actual}")
+                projected = expected
+                if start == 0xc1d08b and digest != machine.digest:
+                    projected = r["a"], bytes(ram[0x24:0x28]).hex()
+                    report.setdefault("linked_growth", Counter())[digest] += 1
+                if projected != actual:
+                    raise ProbeError(f"{origin} {inputs} {digest}: expected {projected}, got {actual}")
             counts[f"${start:06X}"] += 1
             report.setdefault("returns", {}).setdefault(f"${start:06X}", Counter())[f"${pc:06X}"] += 1
             callers.setdefault(f"${start:06X}", Counter())[inputs["caller"]] += 1
@@ -367,6 +386,8 @@ def check_live(report):
                 or REQUIRED[game].keys()-entries):
             raise ProbeError(f"{game}: incomplete or duplicate live watch coverage")
         counts = current["calls"]
+        if current.get("linked_growth") != {cart.digest: REQUIRED[game][0xc1d08b] for cart in carts}:
+            raise ProbeError(f"{game}: incomplete live growth coverage")
         linked = sum(counts[name] for name in current["linked"])
         print(f"{game}: {linked} live field calls per link, {sum(counts.values())-linked} "
               "live automatic probe calls matched")

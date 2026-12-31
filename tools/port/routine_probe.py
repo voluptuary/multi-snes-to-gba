@@ -14,6 +14,7 @@ from tools.port.reset_contracts import ROOT
 
 ROM, RAM = 0x08000000, 0x02000000
 RETURN = RAM + 0x3000
+PROBE_D = 0x1d00
 
 
 class ProbeError(RuntimeError):
@@ -77,7 +78,7 @@ def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exit
     # leaves room for local DP frames below it, S=$1FFF for return frames.
     if not 0xc00000 <= entry <= 0xffffff or ret not in ("RTS", "RTL"):
         raise ProbeError(f"${entry:06X}: unsupported source ABI")
-    setup = bytes.fromhex("18 fb 78 d8 a9 7e 48 ab c2 30 a2 ff 1f 9a a9 00 1d 5b")
+    setup = bytes.fromhex("18 fb 78 d8 a9 7e 48 ab c2 30 a2 ff 1f 9a a9") + pack("<H", PROBE_D) + b"\x5b"
     load = bytes.fromhex("c2 30 ad 00 00 ae 02 00 ac 04 00")
     if set_flags:
         # Push one status byte before loading the three words. PLP restores
@@ -118,7 +119,7 @@ def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exit
                 hit = emu.run(3)
                 r = emu.regs()
                 if (not hit or hit.pc != expected or r["pbpc"] != expected or r["e"]
-                        or r["db"] != 0x7e or r["d"] != 0x1d00 or r["x8"] or r["p"] & 8):
+                        or r["db"] != 0x7e or r["d"] != PROBE_D or r["x8"] or r["p"] & 8):
                     raise ProbeError(f"{game} ${expected:06X}: wrong source contract {r}")
                 if expected == entry and (r["m8"] or (r["a"], r["x"], r["y"]) != (a, x, y)
                                           or (set_flags and r["p"] & 0xc3 != flags & 0xc3)

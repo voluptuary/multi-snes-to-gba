@@ -66,6 +66,7 @@ def plan(image, graph, required):
         table[name] = dict(entry=f"${leaf.start:06X}", end_exclusive=f"${leaf.end:06X}",
                            exits=[f"${pc:06X}" for pc in leaf.exits],
                            word_views=[f"$7E:{a:04X}" for a in sorted(leaf.word_views)],
+                           caller_words=[f"D+${offset:02X}" for offset in leaf.dp_args],
                            return_kind=leaf.ret, m=16, x=16, dbr="$7E", pbr=f"${leaf.start >> 16:02X}",
                            max_dp_bytes=leaf.frame_bytes, words=[f"$7E:{a:04X}" for a in slots],
                            source_sha256=sha256(image[leaf.start-0xc00000:leaf.end-0xc00000]).hexdigest(),
@@ -131,14 +132,14 @@ def collection_link(image, routines, folder, report):
     report["selected_module"] = selected[0]
     logo = launcher_header()
     scene_assets()
-    module = party_header(routines)
+    module = party_header(image, routines)
     link(True, logo, party=module)
     machine = Cartridge(MENU_CART, BUILD / "menu-cart.elf")
-    if not {"eb_random_draw", "eb_bounded_roll"} <= machine.symbols.keys():
+    if not {"eb_random_draw", "eb_bounded_roll", "eb_stat_growth"} <= machine.symbols.keys():
         raise ProbeError("missing generated game bindings")
     report["output_sha256"] = machine.digest
     report["party_sha256"] = sha256(module.encode()).hexdigest()
-    report["linked_party_cases"] = check_party(selected[0], (machine,))
+    report["linked_party_cases"] = check_party(selected[0], image, (machine,))
     # Use a disposable save directory, and publish only the image actually
     # booted and checked. Never carry a tester's SRAM into a compiler run.
     with TemporaryDirectory(dir=folder) as tmp:

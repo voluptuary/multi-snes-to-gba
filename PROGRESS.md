@@ -1879,3 +1879,45 @@ Including heuristic candidates: 57/51 automatic probes, 74,720/65,509
 synthetic cases, 8,862/39,526 live probe calls. These are not new
 cartridge bindings. The 1,379/1,488 field calls and 1,152 movement
 fields per link passed separately.
+
+### Packed direct-page frames and caller arguments
+
+The compiler now accepts nonoverlapping byte and odd word locals. Reads
+of caller words use incoming D, with a separate argument list after
+absolute scalars. Nested calls require initialized caller storage. A
+word read of a byte local is permitted only when the immediately following
+AND #$00FF discards the other byte and provisional N/Z. Synthetic tests
+cover this distinction, overlap, three D values, and call-site rejection.
+
+`make snes-native ROM=... REQUIRE="C08FF7 C09032 C1D08B C45F7B"` passed:
+
+| Input | Direct targets lowered | Native callers | Compiled / decoded bytes | SNES9x vs Thumb |
+| --- | ---: | ---: | ---: | ---: |
+| EBBR | 57/926 | 13 | 1,880 / 169,729 | 77,608 |
+| EBGSB | 51/858 | 12 | 1,736 / 160,017 | 68,397 |
+| US root | 49/835 | 11 | 1,671 / 158,546 | 66,592 |
+
+Each passed 3,249 full ABI comparisons at $C1:D08B. Seven static JSR
+sites per image, 19 private bytes, 35 maximum nested. M16/X16, binary,
+DBR=$7E, PBR=$C1, level in A and rate/current at incoming D+$0E/$0F.
+The Thumb party specialization checks levels 1–26 and bounds the
+$C3:F2B1 weight lookup to four bytes. Accumulator and both RNG words
+escape; scratch and arithmetic flags are compared separately in probes.
+The isolated Thumb link passed 2,730 stateful growth comparisons plus
+2,000 draw/roll comparisons per patch. This is not general leveling,
+reset/interrupt compilation or release certification.
+
+The prior Astra's completed `build/astra-growth-gate.log` records
+`make collection-hardware-test collection-patch-check` passing 172 port
+tests, three HiROM checks, 3,759 standalone and 1,410 fixture frames.
+Both HT1 sizes and the 230,877-byte temporary BPS round trip passed
+1,455 comparisons each. The live report records 164/80 growth calls
+on each of the two links, alongside 1,379/1,488 linked field calls.
+
+Resumed from that gate and ran both Asar projects through
+`make snes-to-gba` with the same four required addresses. Each matched
+its own single-image native.o and the compact HT1 cartridge byte for
+byte, with 4,730 linked party checks and 1,455 mGBA frames per run.
+26 targeted tests passed, including DeepSeek's M8 scalar and XBA
+fixtures (`86b6a11`). Iceman's operator guide landed in `8c9a8f3`.
+Flint's return-width slot still awaits a result.

@@ -6,7 +6,7 @@ from tools.port.check_destinations import check_destinations
 from tools.port.compile_field import BUILD, map_sectors
 from tools.port.menu_probe import MENU_CART, PROBE_CART
 from tools.port.reset_contracts import verified_images
-from tools.port.routine_probe import Cartridge, ProbeError, RAM, Thumb, comparison_report, source_calls
+from tools.port.routine_probe import PROBE_D, Cartridge, ProbeError, RAM, Thumb, comparison_report, source_calls
 
 
 def check_direction(game: str, links: tuple[Thumb, ...]) -> int:
@@ -262,7 +262,49 @@ def check_queue(game: str, image: bytes, links: tuple[Thumb, ...]) -> int:
     return count
 
 
-def check_party(game, links):
+def check_growth(game, image, links):
+    """Check the four-argument specialization against source JSR results.
+
+    Carry the RNG across calls; prime only the caller's two argument bytes.
+    Scratch and flags are covered in the independent full ABI probes.
+    """
+    guard = b"\x5a\xa5"*4
+    weights = image[0x3f2b1:0x3f2b5]
+    rates = image[0x15ea70:0x15ea77]
+    seeds = (0, 0x56781234, 0xffffffff)
+    count = 0
+    with source_calls(game, 0xc1d08b, "RTS") as (ram, invoke):
+        for seed in seeds:
+            ram[0x24:0x28] = pack("<I", seed)
+            initial = guard+pack("<I", seed)+guard+weights+guard
+            party, table = RAM+len(guard), RAM+2*len(guard)+4
+            for cart in links:
+                cart.cpu.mem_write(RAM, initial)
+                for invalid in (0, 27, 65535):
+                    if (cart.call("eb_stat_growth", party, invalid, 0x0201, table) != 65535
+                            or bytes(cart.cpu.mem_read(RAM, len(initial))) != initial):
+                        raise ProbeError(f"{game} {cart.digest}: invalid level {invalid} changed growth")
+            for level, rate in product(range(1, 27), rates):
+                zero = 2 + (level*rate)//10
+                for current in (2, zero-1, zero, zero+1, 255):
+                    packed = rate | (current << 8)
+                    ram[PROBE_D+14:PROBE_D+16] = pack("<H", packed)
+                    source = invoke(level, 0x9876, 0x4321)
+                    expected = source["a"], guard+bytes(ram[0x24:0x28])+guard+weights+guard
+                    for cart in links:
+                        result = cart.call("eb_stat_growth", party, level, packed, table)
+                        actual = result, bytes(cart.cpu.mem_read(RAM, len(initial)))
+                        if source["m8"] or actual != expected:
+                            raise ProbeError(f"{game} {cart.digest} $C1:D08B seed={seed:#x} step={count} "
+                                             f"level={level} rate={rate} current={current}: "
+                                             f"expected {expected}, got {actual}")
+                    count += 1
+    if count != 2730 or not links:
+        raise ProbeError(f"{game}: incomplete stat growth comparisons")
+    return count
+
+
+def check_party(game, image, links):
     """Check the specialized native ABI, including state carried across calls."""
     edges = (0, 1, 2, 3, 0xff, 0x100, 0x7fff, 0x8000, 0xfffe, 0xffff)
     guard = b"\xa5\x5a"*4
@@ -287,7 +329,7 @@ def check_party(game, links):
                     count += 1
     if count != 2000 or not links:
         raise ProbeError(f"{game}: incomplete party comparisons")
-    return count
+    return count+check_growth(game, image, links)
 
 
 def check_links(report) -> None:
@@ -304,7 +346,7 @@ def check_links(report) -> None:
         queue = check_queue(game, image, links)
         interactions = check_doors(game, image, links)
         destinations, gates = check_destinations(game, image, links)
-        party = check_party(game, links)
+        party = check_party(game, image, links)
         filters = check_filter(game, links)
         result.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
                       doors=doors, resets=resets, queue=queue, interactions=interactions, filters=filters,

@@ -38,6 +38,10 @@ class Leaf:
     frame_bytes: int = 0  # Maximum simultaneous private DP allocation.
     exits: tuple[int, ...] = ()  # Reachable return opcodes, not call continuations.
     word_views: frozenset[int] = frozenset()  # Unaligned views of adjacent scalar words.
+    dp_args: tuple[int, ...] = ()  # Read-only words relative to *incoming* D, after scalar slots.
+
+    def addresses(self, slots, direct_page):
+        return slots + tuple(direct_page+offset for offset in self.dp_args)
 
 
 def frame_setup(image: bytes, leaf: Leaf) -> tuple[int, int, bool]:
@@ -160,6 +164,7 @@ def lower(image: bytes, leaf: Leaf) -> str:
     stack = ()
     shapes = {code[0][0]: (m8, stack)}
     multiply = None
+    local_spans = {}
     for index, (pc, op, mode, value) in enumerate(code):
         def reject(reason):
             raise UnsupportedLeaf(f"${pc:06X}: {op} {mode}: {reason}")
@@ -200,15 +205,35 @@ def lower(image: bytes, leaf: Leaf) -> str:
             other = incoming.get(target, path)
             incoming[target] = {k: max(path[k], other[k]) for k in path.keys() & other.keys()}
 
-        def dp():
-            if value & 1 or value+2 > frame_size:
+        def local(pos, width):
+            # Only exact same-span reuse is valid. Packed private frames
+            # can place a word at an odd offset after a single byte.
+            if (pos+width > frame_size or (not leaf.probe and (width != 2 or pos & 1))
+                    or any(local_spans.setdefault(p, (pos, width)) != (pos, width)
+                           for p in range(pos, pos+width))):
                 reject("overlapping or external DP word")
-            return f"local_{value}"
+            return f"local_{pos}" if width == 2 else f"byte_{pos}"
+
+        def dp():
+            return local(value, 1 if m8 else 2)
 
         def operand():
             if mode in ("immm", "immx"):
                 return str(value)
             if mode == "dp":
+                relative = value-frame_size
+                if op == "LDA" and relative >= 0 and (relative & ~1) in leaf.dp_args:
+                    slot = 3+len(leaf.reads)+leaf.dp_args.index(relative & ~1)
+                    if relative & 1:
+                        if not m8:
+                            reject("unaligned DP argument")
+                        return f"(out[{slot}] >> 8)"
+                    return f"out[{slot}]"
+                if (op == "LDA" and not m8 and local_spans.get(value) == (value, 1)
+                        and code[index+1][1:] == ("AND", "immm", 255)):
+                    # No high-byte value or provisional N/Z can escape the
+                    # immediate mask. Do not read an uninitialized neighbor.
+                    return read(local(value, 1))
                 return read(dp())
             if mode == "abs" and value in reads:
                 return reads[value]
@@ -221,6 +246,14 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 if defined.get("x", 65535) >= length:
                     reject("unproven array index")
                 return f"{name}[{read('x')}]"
+            if mode == "abslx" and value in leaf.byte_arrays and leaf.probe:
+                # A specialized native caller supplies the converted table
+                # and must treat the reserved result as an ABI violation.
+                if op != "LDA" or m8 or code[index+1][1:] != ("AND", "immm", 255):
+                    reject("indexed ROM word escapes byte window")
+                name, length = leaf.byte_arrays[value]
+                lines.append(f"if ({read('x')} >= {length}u) return UINT16_MAX;")
+                return f"{name}[x]"
             if mode == "abslx" and value in leaf.reads:
                 if defined.get("x") != 0:
                     reject("unproven constant ROM index")
@@ -317,6 +350,8 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 load("a", read("product"))
             case "LDA", _ if m8:
                 load_low(operand())
+            case ("STA" | "STZ"), "dp" if m8 and leaf.probe:
+                assign(dp(), f"{read('a')} & 255" if op == "STA" else "0", 255)
             case ("STA" | "STZ"), _ if m8:
                 if mode != "abs" or value not in writes or value not in reads:
                     reject("unbound byte write")
@@ -423,6 +458,7 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 # back to the parent. Never alias the caller's private DP.
                 args = [f"out[0] - {frame_size}", "0", flags()]
                 args.extend(leaf.reads[addr] for addr in child.reads)
+                args.extend(read(local(pos, 2)) for pos in child.dp_args)
                 lines.append("{")
                 lines.append("    uint16_t nested[] = {" + ", ".join(args) + "};")
                 assign("a", f"leaf_{target:06x}({read('a')}, {read('x')}, {read('y')}, nested)")

@@ -18,9 +18,15 @@ def bind_probe(image: bytes, leaf: Leaf):
     """Allocate a stable scalar layout for this routine and all its callees."""
     inherited = {addr for child in leaf.callees.values() for addr in child.reads}
     cells = set(inherited)
+    frame = frame_setup(image, leaf)[1]
+    arguments = set()
     for _, op, mode, address in decode(image, leaf):
         if mode == "abs" and op not in ("JMP", "JSR"):
             cells.add(address)
+        elif frame and op == "LDA" and mode == "dp" and frame <= address < frame+16:
+            # Host and live contracts both leave sixteen readable bytes
+            # above incoming D. No stores, indirect pointers or wraparound.
+            arguments.add((address-frame) & ~1)
     # An odd word fully enclosed by two explicit aligned words is a view,
     # not a third independent input. Never change a child's existing ABI
     # or invent bytes outside the caller's declared spans.
@@ -32,13 +38,13 @@ def bind_probe(image: bytes, leaf: Leaf):
         if (addr < 8 or 0xff <= addr < 0x2000 or addr == 0xffff
                 or (addr-1 in cells and addr-1 not in views)):
             raise UnsupportedLeaf(f"${leaf.start:06X}: overlapping or reserved scalar")
-    depth = frame_setup(image, leaf)[1] + max(
+    depth = frame + max(
         (child.frame_bytes for child in leaf.callees.values()), default=0)
     if depth > 0x100:
         raise UnsupportedLeaf(f"${leaf.start:06X}: excessive DP depth")
     reads = {address: f"out[{index}]" for index, address in enumerate(slots, 3)}
     return replace(leaf, reads=reads, writes={key: dest+" = {value};" for key, dest in reads.items()},
-                   frame_bytes=depth, word_views=views), slots
+                   frame_bytes=depth, word_views=views, dp_args=tuple(sorted(arguments))), slots
 
 
 class CallGraph:

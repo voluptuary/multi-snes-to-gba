@@ -14,7 +14,7 @@ from tools.port.earthbound_profile import analyze
 from tools.port.native_calls import CallGraph, bind_probe, probe_leaf
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, lower
 from tools.port.reset_contracts import ROOT, verified_images
-from tools.port.routine_probe import RAM, ProbeError, Thumb, comparison_report, source_calls
+from tools.port.routine_probe import PROBE_D, RAM, ProbeError, Thumb, comparison_report, source_calls
 
 
 def isolated_frames(image: bytes, owner):
@@ -64,6 +64,7 @@ def discover(image: bytes, graph=None, *, include_heuristic=True):
                                          for pc, (before, after) in sorted(graph.width_changes.items())},
                    frameless=[name for name, (leaf, _, _) in accepted.items() if leaf.frameless],
                    bare=[name for name, (leaf, _, _) in accepted.items() if leaf.bare],
+                   caller_dp={name: list(leaf.dp_args) for name, (leaf, _, _) in accepted.items() if leaf.dp_args},
                    call_sites={f"${addr:06X}": {f"${pc:06X}": f"${target:06X}"
                                                 for pc, target in sites.items()}
                                for addr, sites in sorted(calls.edges.items()) if sites},
@@ -111,6 +112,7 @@ def probe_cases(image, leaf, slots):
     once per pair can otherwise pin each X to just one memory state.
     """
     pairs = input_pairs(image, leaf)
+    slots = leaf.addresses(slots, PROBE_D)
     values = set(EDGES)
     code = decode(image, leaf)
     for _, op, mode, value in code:
@@ -146,10 +148,13 @@ def native_result(machine, name, a, x, y, words, d, flags):
 
 def compare(game: str, machine: Thumb, candidate, cases, *, rebuilt=None) -> int:
     leaf, _, slots = candidate
+    slots = leaf.addresses(slots, PROBE_D)
     name = f"leaf_{leaf.start:06x}"
     with source_calls(game, leaf.start, leaf.ret, set_flags=leaf.frameless, rebuilt=rebuilt) as (ram, invoke):
         count = 0
         for a, x, y, inputs in cases:
+            if len(inputs) != len(slots):
+                raise ProbeError(f"{game} {name}: incomplete scalar or caller-D inputs")
             for offset, value in zip(slots, inputs):
                 ram[offset:offset+2] = pack("<H", value)
             flags = ((count & 3) | ((count & 12) << 4)) if leaf.frameless else 0
@@ -208,7 +213,7 @@ def compile_and_compare(report) -> None:
                     "leaf_c0915b", "leaf_c091f4", "leaf_c09231", "leaf_c11fd4", "leaf_c45f7b",
                     "leaf_c491ee", "leaf_c4d274", "leaf_c05de7", "leaf_c08ff7", "leaf_c09032",
                     "leaf_c1003c", "leaf_c19ee6", "leaf_c1dd4d", "leaf_c224e1", "leaf_c23fea",
-                    "leaf_ef0262"}
+                    "leaf_ef0262", "leaf_c1d08b"}
         if game == "ebbr":
             required.update(("leaf_f8e29c", "leaf_c4b587", "leaf_c4b595", "leaf_f8e1ca", "leaf_f8f0bd"))
         if missing := required-accepted.keys():
@@ -220,7 +225,8 @@ def compile_and_compare(report) -> None:
         summary["thumb_sha256"] = machine.digest
         summary["scalar_words"] = {name: [f"$7E:{w:04X}" for w in slots]
                                    for name, (_, _, slots) in accepted.items() if slots}
-        summary["results_order"] = ["A", "X", "Y", "P & $C3", "scalar words in address order"]
+        summary["results_order"] = ["A", "X", "Y", "P & $C3", "scalar words in address order",
+                                    "caller words in incoming D offset order"]
         summary["automatic"] = cases = {}
         for name, candidate in accepted.items():
             leaf, _, slots = candidate
@@ -233,7 +239,7 @@ def compile_and_compare(report) -> None:
         interactions = check_doors(game, image, (machine,))
         destinations, gates = check_destinations(game, image, (machine,))
         filters = check_filter(game, (machine,))
-        party = check_party(game, (machine,))
+        party = check_party(game, image, (machine,))
         summary.update(directions=directions, surfaces=surfaces, objects=hits, misses=misses,
                        doors=doors, resets=resets, queue=queue, interactions=interactions, filters=filters,
                        destinations=destinations, gate_cases=gates, party=party)

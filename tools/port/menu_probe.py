@@ -140,7 +140,7 @@ def package(elf, engine, logo, output):
     names = {line.split()[-1] for line in symbols if line.strip()}
     if "08000000 T _start" not in symbols or not {
             "main", "eb_open_game", "eb_menu_keys", "eb_save_startup", "eb_load_slot",
-            "eb_party_init", "eb_random_draw", "eb_bounded_roll",
+            "eb_party_init", "eb_random_draw", "eb_bounded_roll", "eb_stat_growth",
             "eb_intro_prepare", "eb_intro_video", "eb_intro_scroll"} <= names:
         raise ValueError("missing native menu handoff")
     if names & {"opening", "pictures", "probe", "interpret", "mem_read", "apu_run_to", "video_write", "cart_rom", "checkpoints"}:

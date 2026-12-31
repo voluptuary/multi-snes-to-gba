@@ -94,6 +94,10 @@ the host-callable Thumb ELF/binary and `report.json`. The report separates
 direct targets, generated callees, transitive unit hashes, unresolved code,
 uncompiled vectors and SNES9x comparisons. The object is **not a cartridge**.
 Do not treat a passed object build as proof of executable gameplay.
+See the [operator guide](docs/native-compiler.md) for report diagnostics.
+`return_width_changes` records the old and inferred M/X bits at each
+corrected continuation. `sites_with_native_target` counts decoded direct
+call sites whose **target** compiled, not compiled callers or live calls.
 
 The current **development cartridge** backend requires both verified
 collection rebuilds (`make collection-source`), the existing native HAL
@@ -104,8 +108,9 @@ make snes-to-gba ASM="build/collection/ebbr/main.asm" ROM="build/01 EBBR.sfc"
 ```
 
 This writes `collection-dev/collection-dev.gba` alongside the `objects/`
-directory for the selected input. The generated random draw and bounded
-roll chain is bound to native party state and checked on the actual link.
+directory for the selected input. The generated stat-growth call graph
+includes the random draw, bounded roll, multiply, divide and remainder
+operations. It is bound to native party state and checked on the actual link.
 Before publishing, the compiler boots that file in mGBA and replays the
 launcher and opening checks. This is shorter than `collection-check`.
 The two verified revisions must agree on that binding. Other automatic
@@ -145,10 +150,13 @@ The shorter `collection-recompile` target works without scene capture or
 launcher art. It traces direct call targets in both verified images, lowers
 eligible routines and direct JSR/JSL subgraphs to C, compiles them to ARM7TDMI Thumb and
 compares A/X/Y, return N/V/Z/C and bound scalar memory against SNES9x.
-For private frames PLD sets N/Z from the restored direct page. Frameless
+For private frames PLD sets N/Z from the restored direct page. Packed
+frames can hold disjoint bytes and odd-offset words. Caller arguments
+follow absolute scalar slots, relative to the incoming D, not the
+callee's adjusted D. Unresolved or partially initialized arguments block
+the caller. Frameless
 REP #$31 routines clear carry and inherit N/V/Z; bare entries also inherit C.
-The host varies all
-16 arithmetic flag combinations across their generated inputs.
+The host varies all 16 arithmetic flag combinations across their generated inputs.
 It also tests register-only candidates outside the decoded graph separately
 from direct targets. Raw call patterns do not establish reachability. Those newly
 discovered routines stay in isolated test binaries until their callers and

@@ -3,6 +3,7 @@ from collections import Counter
 from hashlib import sha256
 import json
 
+from tools.port.check_live import REQUIRED
 from tools.port.menu_probe import BUILD, MENU_CART, PROBE_CART
 from tools.port.reset_contracts import verified_images
 from tools.port.routine_probe import ProbeError, comparison_report
@@ -54,6 +55,10 @@ def summarize(report, folder, images, links):
         for category in ("directions", "surfaces", "objects", "misses", "doors", "resets",
                          "queue", "interactions", "filters", "destinations", "gate_cases", "party"):
             require(f"{game} {category}", tested[category], compiled[category])
+        growth = REQUIRED[game][0xc1d08b]
+        require(f"{game} source growth", observed["calls"]["$C1D08B"], growth)
+        require(f"{game} linked growth", observed.get("linked_growth"),
+                {digest: growth for digest in outputs.values()})
         movement = observed["walk_paths"]
         video = plays["standalone"]["walk_video"][game]
         require(f"{game} walk routes", video["routes"], movement["routes"])
@@ -72,6 +77,7 @@ def summarize(report, folder, images, links):
             excluded_direct_targets=len(compiled["excluded"]),
             disassembly_issues=len(compiled["issues"]),
             destinations=tested["destinations"], gate_cases=tested["gate_cases"], party=tested["party"],
+            growth_per_link=growth,
             walk_routes=len(video["routes"]), walk_fields=video["fields"],
             event_fields=observed["event_fields"], comparisons={})
         for name, play in plays.items():

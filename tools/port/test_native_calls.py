@@ -117,6 +117,40 @@ class NativeCalls(TestCase):
             self.assertEqual(list(out[3:]), [0xcd | ((result & 255) << 8), 0xab00 | (result >> 8), 0xa55a])
             self.assertEqual(out[2], 0x41 | (result >> 8 & 128) | (2 if not result else 0))
 
+    def test_packed_frame_reads_caller_bytes_after_scalar_slots(self):
+        # Three-byte private frame: byte at +0, word at +1. Incoming
+        # D+$0e/$0f are now +$11/$12. Store low to a scalar, add the
+        # high byte to a private word without observing a masked byte.
+        body = ("c2 31 0b 48 7b 69 fd ff 5b 68 85 01 e2 20 a5 11 8d 00 20 "
+                "a5 12 85 00 c2 20 a5 00 29 ff 00 18 65 01 2b 6b")
+        call, report = self.compile_host(*program(body))
+        row = report["routines"]["leaf_c00110"]
+        self.assertEqual(row["caller_words"], ["D+$0E"])
+        self.assertEqual(row["words"], ["$7E:2000"])
+        self.assertEqual(row["max_dp_bytes"], 3)
+        for direct in (0x100, 0x1102, 0x1fef):
+            for packed in (0, 0xff, 0x0102, 0x8000, 0xff00, 0xffff):
+                out = (c_uint16*6)(direct, 0, 0xc3, 0xab00, packed, 0xa55a)
+                total = 0xff80 + (packed >> 8)
+                self.assertEqual(call(0xff80, 2, 3, out), total & 65535)
+                self.assertEqual(list(out), [2, 3, total >> 16, 0xab00 | (packed & 255), packed, 0xa55a])
+
+    def test_child_dp_reads_require_an_initialized_word_in_the_parent(self):
+        prefix = "c2 31 0b 48 7b 69 f0 ff 5b 68 "
+        child = prefix + "a5 1e 2b 6b"
+        suffix = "22 30 01 c0 2b 6b"
+        call, report = self.compile_host(*program(prefix+"86 0e "+suffix, child))
+        self.assertEqual(report["routines"]["leaf_c00110"]["caller_words"], [])
+        self.assertEqual(report["routines"]["leaf_c00130"]["caller_words"], ["D+$0E"])
+        out = (c_uint16*4)(0x1300, 0, 0xc3, 0xfedc)
+        self.assertEqual(call(0, 0x9876, 0x2345, out), 0x9876)
+        self.assertEqual(list(out), [0x9876, 0x2345, 1, 0xfedc])
+        for body in (suffix, "d0 02 86 0e "+suffix, "85 1e 2b 6b", "a5 1f 2b 6b",
+                     "a5 20 2b 6b", "85 01 86 02 2b 6b", "e2 20 85 00 c2 20 a5 00 2b 6b"):
+            image, graph = program(prefix+body, child)
+            with self.subTest(body=body), self.assertRaises(UnsupportedLeaf):
+                CallGraph(image, graph.insns).resolve(0xc00110)
+
     def test_recursion_wrong_return_partial_width_and_cross_call_overlap(self):
         for bodies in (("22 10 01 c0 6b",), ("20 30 01 6b", "6b"),
                        ("22 30 01 c0 6b", "e2 20 6b"),

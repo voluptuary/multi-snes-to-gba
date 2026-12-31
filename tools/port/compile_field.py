@@ -1,4 +1,5 @@
 from collections import Counter
+from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -113,24 +114,39 @@ def pack_doors(records):
     return index, list(effects)
 
 
-def party_header(routines):
-    """Specialize the generated draw/roll call graph to the native party ABI.
+def party_header(image, routines):
+    """Specialize the generated stat-growth graph to the native party ABI.
 
-    Both RNG words persist. Division scratch is written before read; X/Y,
-    arithmetic flags and scratch results are dead at these two HAL exits.
-    No caller D escapes (the sole private frame saves A and restores D).
+    Both RNG words persist. Arithmetic scratch, including the multiply
+    counter, is dead outside this native party projection. The source
+    caller packs rate/current at D+$0E. No caller D or CPU flags escape.
     """
     expected = {
         0xc08e9a: (0x24, 0x26),
         0xc0915b: (0xb0, 0xb2),
         0xc09231: (0xb0, 0xb2),
         0xc45f7b: (0x24, 0x26, 0xb0, 0xb2),
+        0xc09032: (0xb0, 0xb2, 0xb4, 0xb6, 0xc4),
+        0xc0914b: (0xb0, 0xb2),
+        0xc091f4: (0xb0, 0xb2, 0xb4),
+        0xc1d08b: (0x24, 0x26, 0xb0, 0xb2, 0xb4, 0xb6, 0xc4),
     }
     parts = []
     for pc, slots in expected.items():
         leaf, code, actual = routines[f"leaf_{pc:06x}"]
-        if actual != slots or set(leaf.callees)-expected.keys():
+        if (actual != slots or set(leaf.callees)-expected.keys()
+                or leaf.dp_args != ((14,) if pc == 0xc1d08b else ())):
             raise UnsupportedLeaf(f"${pc:06X}: changed party ABI")
+        if pc == 0xc1d08b:
+            # The single-image probe accepts arbitrary signed level inputs.
+            # The game only supplies positive levels 1..26 and four weights.
+            # Keep the source index calculation and check its bound before
+            # reading the converted table instead of linking a whole bank.
+            signature = leaf.signature[:-1]+", const uint8_t *weights)"
+            code = lower(image, replace(leaf, signature=signature,
+                                        byte_arrays={0xc3f2b1: ("weights", 4)}))
+            if "weights[x]" not in code or "static const uint8_t rom_" in code:
+                raise UnsupportedLeaf("growth table binding changed")
         parts.append("static inline __attribute__((always_inline)) "+code)
     parts.append("""
 uint16_t eb_random_draw(eb_party_t *p)
@@ -157,6 +173,20 @@ uint16_t eb_bounded_roll(eb_party_t *p, uint16_t maximum)
     p->auxiliary = io[4];
     return result;
 }
+
+uint16_t eb_stat_growth(eb_party_t *p, uint16_t level, uint16_t rate_current,
+                        const uint8_t *weights)
+{
+    if (!level || level > 26)
+        return UINT16_MAX;
+    uint16_t io[11] = {0x1d00, 0, 0, p->random, p->auxiliary, 0, 0, 0, 0, 0, rate_current};
+    uint16_t result = leaf_c1d08b(level, 0, 0, io, weights);
+    if (result != UINT16_MAX) {
+        p->random = io[3];
+        p->auxiliary = io[4];
+    }
+    return result;
+}
 """)
     return "".join(parts)
 
@@ -168,8 +198,8 @@ def compile_field(folder: Path = BUILD, *, party=None) -> None:
     report = {}
     for game, image in verified_images():
         calls = CallGraph(image, analyze(image).insns)
-        calls.resolve(0xc45f7b)
-        generated_party = party_header({f"leaf_{pc:06x}": row for pc, row in calls.compiled.items()})
+        calls.resolve(0xc1d08b)
+        generated_party = party_header(image, {f"leaf_{pc:06x}": row for pc, row in calls.compiled.items()})
         if party is not None and party != generated_party:
             raise UnsupportedLeaf(f"{game}: different compiled party module; split the native binding")
         party = generated_party

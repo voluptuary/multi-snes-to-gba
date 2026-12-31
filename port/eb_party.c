@@ -60,20 +60,26 @@ void eb_party_draws(eb_party_t *party, uint16_t count)
 
 // SRC: $C1:D08B | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 static uint16_t gain(eb_party_t *p, uint16_t level, uint8_t current,
-                     uint8_t rate, uint8_t weight, uint8_t early)
+                     uint8_t rate, const uint8_t *weights, uint8_t early)
 {
-    /* Signed N xor V after CLC/SBC #0 rejects deficits <= 0. This
-     * projection is bounded by the two verified initial growth tables. */
+    /* M16/X16 JSR: A=level, incoming D+$0E/$0F=rate/current. The
+     * early vitality/IQ paths bypass this call in the source too. */
+#ifdef EB_COMPILED_FIELD
+    if (!early)
+        return eb_stat_growth(p, level, (uint16_t)(rate | (current << 8)), weights);
+#endif
     int16_t deficit = (int16_t)(level*rate - 10*(current-2));
     if (deficit <= 0)
         return 0;
-    if (early)
-        return (uint16_t)deficit / 10u;
-    return (uint16_t)(deficit * (weight + eb_bounded_roll(p, 3) - 1)) / 50u;
+#ifndef EB_COMPILED_FIELD
+    if (!early)
+        return (uint16_t)(deficit * (weights[(level+1) & 3] + eb_bounded_roll(p, 3) - 1)) / 50u;
+#endif
+    return (uint16_t)deficit / 10u;
 }
 
 // SRC: $C1:D109 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
-static void advance_fourth(eb_party_t *p, const uint8_t *growth, uint32_t game)
+static uint32_t advance_fourth(eb_party_t *p, const uint8_t *growth, uint32_t game)
 {
     /* X=0: silent, unequipped. The table puts vitality/IQ before luck;
      * preserve that draw order even though the member layout does not. */
@@ -82,8 +88,11 @@ static void advance_fourth(eb_party_t *p, const uint8_t *growth, uint32_t game)
     uint16_t level = m->level++;
     for (uint16_t i = 0; i < 7; ++i) {
         uint8_t *value = &m->stats[order[i]];
-        *value += gain(p, level, *value, growth[i], growth[7+(m->level & 3)],
-                       (i == 4 || i == 5) && level < 10);
+        uint16_t delta = gain(p, level, *value, growth[i], growth+7,
+                              (i == 4 || i == 5) && level < 10);
+        if (delta == UINT16_MAX)
+            return 0;
+        *value += delta;
     }
     /* CLC/SBC #1 selects random increments below a gap of two. */
     uint16_t target = 15*m->stats[5];
@@ -92,6 +101,7 @@ static void advance_fourth(eb_party_t *p, const uint8_t *growth, uint32_t game)
         target = 5*m->stats[6];
         m->pp = target >= m->pp+2 ? target : m->pp + eb_bounded_roll(p, 2);
     }
+    return 1;
 }
 
 // SRC: $C1:D8D0 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
@@ -122,7 +132,8 @@ uint32_t eb_party_init(eb_party_t *p, const eb_game_seed_t *seed,
             m->stats[j] = 2;
     }
     while (p->members[3].level < fourth->level_input)
-        advance_fourth(p, growth, game);
+        if (!advance_fourth(p, growth, game))
+            return 0;
     // SRC: $C1:D9E9 | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
     /* Paired ADC including low-word carry. No threshold crossing here. */
     p->members[3].experience += fourth->experience_input;

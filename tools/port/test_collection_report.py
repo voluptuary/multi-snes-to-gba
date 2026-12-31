@@ -24,11 +24,13 @@ class ReportTests(TestCase):
         games = {}
         for game, digest in patches.items():
             (self.folder / (game+"-routines.bin")).write_bytes(game.encode())
+            growth = 164 if game == "ebbr" else 80
             games[game] = dict(patch_sha256=digest, thumb_sha256=sha256(game.encode()).hexdigest(),
                                walk_paths=paths, event_fields=4, automatic={"test": 2},
                                excluded={}, issues=[], directions=1, surfaces=2, objects=3,
                                misses=4, doors=5, resets=6, queue=7, interactions=8, filters=9,
-                               destinations=10, gate_cases=11, party=2000)
+                               destinations=10, gate_cases=11, party=4730, calls={"$C1D08B": growth},
+                               linked_growth=dict.fromkeys(links.values(), growth))
         for name in ("field-check", "live-calls", "recompile"):
             self.write(name, games=games, **links)
         for name in self.links:
@@ -68,4 +70,12 @@ class ReportTests(TestCase):
             self.check()
         (self.folder / "field-check.json").write_text('{"status":"running"}')
         with self.assertRaisesRegex(ProbeError, "field-check.json"):
+            self.check()
+
+    def test_growth_must_match_both_current_links(self):
+        path = self.folder / "live-calls.json"
+        data = json.loads(path.read_bytes())
+        data["games"]["ebgsb"]["linked_growth"].popitem()
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ProbeError, "ebgsb linked growth"):
             self.check()
