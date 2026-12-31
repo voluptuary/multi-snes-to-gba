@@ -23,6 +23,16 @@ class Expressions(TestCase):
                 rules.expression(text, rules.REGS)
         self.assertEqual(rules.expression("a & 255", rules.REGS), "(a & 255u)")
 
+    def test_negative_control_complements_every_output(self):
+        rule = rules.Rule(123, "RTL", False, (), words=((8192, True),), index="x")
+        answer = dict(a="a", x="x", y="y", p="p", w0="0")
+        negative = rule.negative(json.dumps(answer))
+        self.assertIn("(a ^ 65535u)", negative)
+        self.assertIn("(x ^ 65535u)", negative)
+        self.assertIn("(y ^ 65535u)", negative)
+        self.assertIn("(p ^ 65535u)", negative)
+        self.assertIn("(0u ^ 65535u)", negative)
+
     def test_index_limit_matches_sampled_range(self):
         self.assertIsNone(rules.Rule(1, "RTL", False, ()).index_limit)
         self.assertEqual(rules.Rule(1, "RTL", False, (), index="a*2").index_limit, 15)
@@ -100,7 +110,7 @@ class Scheduler(TestCase):
         self.db.execute("update models set until=9999999999 where model like 'opencode/%'")
         self.rule = rules.Rule(123, "RTL", False, (), words=((8192, True),), index="x")
         self.answer = json.dumps(dict(a="a", x="x", y="y", p="p", w0="0"))
-        self.job = Mock(return_value=("verified", (True, (15, "digest", []))))
+        self.job = Mock(return_value=("verified", (True, (15, "digest", [], "negative control mismatch"))))
         self.report = Mock()
 
     def start(self):
@@ -215,7 +225,7 @@ class Scheduler(TestCase):
     @patch.object(workers, "proposal")
     def test_second_title_mismatch_or_infrastructure_failure_never_publishes(self, proposal, publish):
         proposal.return_value = "answer", self.answer
-        self.job.side_effect = [("verified", (True, (10, "digest", []))),
+        self.job.side_effect = [("verified", (True, (10, "digest", [], "negative mismatch"))),
                                 ("verified", (False, "expected 1, got 0")), ("timeout", "deadline")]
         run = self.start()
         run.turn()
@@ -226,6 +236,43 @@ class Scheduler(TestCase):
         with self.assertRaisesRegex(RuntimeError, "infrastructure"):
             run.turn()
         publish.assert_not_called()
+
+    @patch.object(queue, "publish", return_value="local")
+    @patch.object(workers, "proposal")
+    def test_negative_control_failure_never_publishes(self, proposal, publish):
+        proposal.return_value = "answer", self.answer
+        self.job.return_value = ("verified", (True, (15, "digest", [], "negative control mismatch")))
+        run = self.start()
+        run.turn()
+        # normal case passes through to publish
+        run.turn()
+        publish.assert_called_once()
+
+        # reset for a failing negative-control path: verify_with_controls returns False
+        self.db.execute("delete from engineering")
+        self.db.execute("delete from recipes")
+        publish.reset_mock()
+        self.job.return_value = ("verified", (False, "negative control unexpectedly passed: case=0"))
+        run = self.start()
+        run.turn()
+        run.turn()
+        publish.assert_not_called()
+        status, diagnostic = self.db.execute("select status,diagnostic from engineering").fetchone()
+        self.assertEqual(status, "pending")
+        self.assertIn("negative control", diagnostic)
+
+    @patch.object(queue, "publish", return_value="local")
+    @patch.object(workers, "proposal")
+    def test_verification_uses_existing_comparison_with_answer(self, proposal, publish):
+        proposal.return_value = "answer", self.answer
+        run = self.start()
+        run.turn()
+        run.turn()
+        args = self.job.call_args.args
+        self.assertEqual(args[0], 120)
+        self.assertIs(args[1], rules.verify_with_controls)
+        self.assertEqual(args[-1], self.answer)
+        publish.assert_called_once()
 
     @patch.object(workers, "proposal", return_value=("limit", 300))
     def test_quota_is_not_a_failed_attempt(self, proposal):

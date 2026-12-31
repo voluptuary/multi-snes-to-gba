@@ -115,7 +115,7 @@ class Rule:
             lines.append("Correct this previous diagnostic: " + diagnostic[:500])
         return "\n".join(lines)
 
-    def render(self, answer):
+    def proposal(self, answer):
         if len(answer) > 8192:
             raise ValueError("oversize answer")
         try:
@@ -124,6 +124,10 @@ class Rule:
             raise ValueError("return a single JSON object") from exc
         if not isinstance(proposal, dict) or set(proposal) != set(self.outputs):
             raise ValueError(f"expected exactly {self.outputs}")
+        return proposal
+
+    def render(self, answer):
+        proposal = self.proposal(answer)
         expr = {name: expression(proposal[name], self.inputs) for name in self.outputs}
         lines = [self.signature, "{", "    const uint32_t a=first, x=second, y=third, p=out[2];"]
         for i, name in enumerate(self.inputs[4:], 3):
@@ -138,6 +142,15 @@ class Rule:
             else:
                 lines.append(f"    out[{i}]=(uint16_t)({expr[name]});")
         return "\n".join(lines + [f"    return (uint16_t)({expr['a']});", "}", ""])
+
+    def negative(self, answer):
+        """Render the same contract with every output deliberately complemented."""
+        proposal = self.proposal(answer)
+        for value in proposal.values():
+            if not isinstance(value, str):
+                raise ValueError("expected short expression strings")
+        return self.render(json.dumps({name: f"(({value}) ^ 65535)"
+                                       for name, value in proposal.items()}))
 
 
 def recognize(address, code, m8):
@@ -279,6 +292,18 @@ def verify(folder, game, image, rule, code):
                 elif accepted or state != b"\xa5"*10:
                     raise ProbeError(f"{game} {link.digest}: unsupported OBJ mode {byte} mutated state")
     return True, (cases, machine.digest, [link.digest for link in links])
+
+
+def verify_with_controls(folder, game, image, rule, code, answer):
+    """Require the normal source comparison to pass and a corrupted control to fail."""
+    passed, detail = verify(folder, game, image, rule, code)
+    if not passed:
+        return False, detail
+    negative = verify(folder, game, image, rule, rule.negative(answer))
+    if negative[0]:
+        raise ProbeError(f"{game} rule_{rule.start:06x}: negative control unexpectedly passed: "
+                         f"{negative[1]}")
+    return True, (*detail, negative[1])
 
 
 SEEDS = {0xc01a86: dict(a="a|255", x="896", y="y", p="(p&64)|3", fill="255"),

@@ -144,17 +144,19 @@ class Engineering:
         # The provider is gone. No worker filesystem survives into verification.
         with self.worktree(parent) as folder:
             for game in games:
-                state, result = self.bounded(120, rules.verify, folder, game, self.images[game], rule, code)
+                state, result = self.bounded(120, rules.verify_with_controls, folder, game,
+                                             self.images[game], rule, code, answer)
                 if state != "verified":
                     raise RuntimeError(f"{title} verification infrastructure {state}: {result}")
                 ok, detail = result
                 if not ok:
                     error = detail
                     break
-                count, digest, links = detail
+                count, digest, links, negative = detail
                 if not count:
                     raise RuntimeError(f"{title}: missing reference coverage")
-                evidence[game] = dict(input=self.digests[game], thumb=digest, cases=count, adapter_links=links)
+                evidence[game] = dict(input=self.digests[game], thumb=digest, cases=count,
+                                      adapter_links=links, negative_control=negative)
             if not error:
                 revision = publish(self.git, folder, parent, self.ref, rule, code, games, evidence)
         if error and model == "control":
