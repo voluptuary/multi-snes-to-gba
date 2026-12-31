@@ -98,3 +98,7 @@
   separates failures and unsupported contracts from tested routines.
   Rerun pointer transfers through their existing guarded ABI rather than
   treating them as scalar functions. Idle mode refreshes expired cooldowns.
+- Use [separate Codex engineering sessions](docs/codex-blockers.md) for
+  reusable compiler rules and native hardware bindings. Account fallback
+  changes who simplifies an eligible routine, not what a batch worker can
+  edit. Do not give the unattended workers repository or harness access.

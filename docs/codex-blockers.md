@@ -1,0 +1,159 @@
+# Codex engineering assignments: expand native coverage
+
+Use the two prompts below in **repository engineering sessions**, not in
+`routine_batch` jobs. The unattended workers only simplify C that already
+compiles. They cannot repair discovery, change the compiler, implement a GBA
+hardware binding or validate their own proposals. Keep those restrictions.
+These prompts do not start sessions or change account routing.
+
+## Copy one prompt into each session
+
+**A — compiler and callers**
+
+> Read AGENTS.md and docs/codex-blockers.md. Implement assignment A for both
+> patches, starting with indexed reads at EBBR $F8:9A7B and EBGSB $C3:E7E3.
+> Work on the shared compiler, not generated C. Prove the input contract,
+> add positive and rejection tests, verify against each patch, then rerun
+> discovery and test newly eligible callers. Continue with the next shared
+> compiler blocker while the gates pass. Report measured gains and blockers.
+
+**B — native GBA hardware and verification**
+
+> Read AGENTS.md and docs/codex-blockers.md. Implement assignment B for both
+> patches. Start with the $C0:8D92 sprite configuration path. Trace the
+> source effect, implement the native GBA binding and an independent check,
+> and test the actual linked output. Continue with the next supported
+> hardware family while the gates pass. Report the exact integration needed
+> from A; never count a mock, empty handler or trace alone as a port.
+
+Run sequentially if there is only one checkout. For parallel work use
+separate local branches, worktrees **and independent build directories**,
+each with access to the authorized local inputs and tools. Do not share
+writable emulator state, generated objects or the live batch manifest.
+If only one environment has the inputs, serialize the verification there.
+Do not start a second scheduler. Follow the repository's stop rules and
+subscription limits. No credentials, API keys, purchased credits or pushes.
+
+## Establish the baseline
+
+Read `README.md`, `Makefile`, `port/Makefile`, `PROGRESS.md`,
+`docs/flag-ledger.tsv`, `HANDOFF.md` and `QUEUED.md`. Respect existing work
+and assignments. These sessions do not take manual worker queue slots.
+
+```sh
+export PATH="$PWD/build/usr/bin:$PATH"
+git status --short
+git diff --stat
+git diff --cached --stat
+make
+```
+
+At `42fadb4`, isolated comparisons passed for **148 of 1,929** discovered
+title-specific entries (184,353 cases). The remaining **1,781** consisted
+of 1,650 untested entries and 131 possible hardware dependencies. These
+counts are not a whole-game percentage. A new batch starts its own counts
+from zero. Use `STATUS.md` and `build/routine-batch/routines.tsv` for its
+current state, not as permanent baselines.
+
+| Patch | Discovered | Probe verified | Untested | Possible hardware |
+|---|---:|---:|---:|---:|
+| EBBR | 998 | 78 | 852 | 68 |
+| EBGSB | 931 | 70 | 798 | 63 |
+
+Run this from the repository root before and after each change. It reads
+the verified local images without writing the scheduler database. **Pending
+means eligible, not verified.** Missing images or references block verification.
+
+```sh
+python3 - <<'PY'
+from tools.port.routine_batch import analyze, discover, discover_transfers, inventory, verified_images
+from collections import Counter
+for game, image in verified_images():
+    graph = analyze(image)
+    units, summary = discover(image, graph, include_heuristic=False)
+    rows = list(inventory(image, graph, units, summary, discover_transfers(image, graph)))
+    print(game, len(rows), Counter(r[-2] for r in rows))
+    for addr, size, parents, calls, hw, state, reason in rows:
+        if addr in (0xf89a7b, 0xc3e7e3, 0xc08d92, 0xc0b039):
+            print(f'{addr:06X}', state, hw, reason)
+PY
+```
+
+## A — compiler and callers
+
+Own `tools/port/native_leaf.py`, `native_calls.py`, `recompile.py`,
+`snes_to_gba.py` and their focused tests, subject to existing edits.
+Coordinate shared frontend or probe changes before editing them.
+
+1. Reproduce the unbound `LDA absx` at EBBR `$F8:9A7C`. Follow the
+   `$C3:E7E3` caller in both patches: EBBR calls the helper at `$C3:E7F2`;
+   EBGSB encounters an indexed read at `$C3:E7F4`. Do not transplant
+   addresses, bounds or caller contracts between titles.
+2. Prove M/X, DBR/PBR, index range, access width, aliasing and flag effects
+   from code and callers. Distinguish mutable WRAM from constant ROM.
+   Test boundary indices, high bytes, sign extension, wrap and invalid spans.
+   Reject unproven reads, including a word straddling a proven byte window.
+   If the full range cannot be proven, keep the generic path blocked and
+   test a proven caller specialization separately.
+3. Recompute callers after each leaf. Follow unresolved edges to the first
+   actual blocker, counting distinct affected callers per title. Prioritize
+   shared causes, not the number of times the same diagnostic appears.
+   Next candidates: entry widths at `$C0:8756`, then branch joins and
+   bounded loops. Require consistent state on every edge and termination
+   evidence; never suppress a rejection to increase the count.
+
+## B — native GBA hardware and verification
+
+Own the relevant `port/` HAL, `port/gba/` binding and focused host/link
+tests. Agree on an interface with A before changing shared compiler files.
+
+1. Confirm the candidate byte store at `$C0:8D98` in both images. Establish
+   the actual bank, value, ordering, timing and affected sprite data. A short
+   address resembling a hardware register may instead be WRAM. Record the
+   original trace and entry contract before designing an adapter.
+2. Map the observed effect to native sprite tile selection, size and OAM
+   updates. Test with non-default inputs and guard unrelated objects.
+   Compare the linked GBA output to the patched SNES reference at named
+   display checkpoints. Deliberately break the mapping in a test fixture
+   and show that the check catches it. If an effect cannot be represented,
+   document the constraint and keep it blocked.
+3. Next investigate `$C0:B039` (possible `$2130/$2131` color math), then
+   prioritize DMA and VBlank dependencies by reachable callers. Provide A
+   with the typed binding, effect order, supported inputs, unsupported
+   cases and regression command. No runtime SNES register simulation.
+
+## Verification and handback
+
+In an isolated build environment, run focused tests first, then:
+
+```sh
+make
+make -C port contracts
+python3 -m unittest discover -s tools/port -t . -p 'test_*.py'
+make collection-recompile
+make collection-check
+git diff --check
+```
+
+For each newly supported compiler entry, use the matching patch and
+`--require` as described in [the compiler guide](native-compiler.md).
+For example, once the EBBR helper is supported:
+
+```sh
+python3 -m tools.port.snes_to_gba --rom "build/01 EBBR.sfc" --require F89A7B
+```
+
+Require actual nonzero comparisons for each new entry. Compare the old and
+new verified **address sets**, not only totals. Separate eligibility, isolated
+Thumb probes, live source calls and linked cartridge checks. Do not weaken
+existing negative controls, shift frames or use GBA output as the reference.
+Keep unsupported hardware outside scalar probes until its own check passes.
+
+After green gates, make scoped local commits. Return the commit, title,
+source addresses and contracts, input/output hashes, exact commands, case
+counts, newly verified and lost entries, and next blocker. On failure include
+the first divergent input, expected and actual result. Coordinate a single
+integration pass for `PROGRESS.md` and `docs/flag-ledger.tsv`; record only
+verified evidence. Rerun both titles on the combined code. The operator can
+then use [the batch instructions](../DECISIONS.md) to reverify current output.
+Never commit ROMs, extracted assets, generated cartridges or local manifests.

@@ -23,6 +23,11 @@ gameplay saves and audio are not implemented. Real-hardware timing and
 power-cycle persistence have not been verified. See [PROGRESS.md](PROGRESS.md) and the
 [collection preview guide](docs/collection-intros.md) for evidence and gaps.
 
+To expand the set of routines the compiler can translate, see
+[Codex engineering assignments](docs/codex-blockers.md). It includes
+separate prompts for compiler and GBA hardware work, a read-only inventory
+check, and the tests required to count a routine as verified.
+
 `The EarthBound Collection.gba` is reserved for the finished port. Development
 images and generated game content stay under `build/`, except for the
 ignored [local flashcart test](hardware-test/README.md). Do not commit
