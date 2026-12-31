@@ -1,4 +1,4 @@
-from ctypes import CDLL, c_uint16
+from ctypes import CDLL, POINTER, addressof, c_uint16, cast, sizeof
 from itertools import product
 from pathlib import Path
 from subprocess import run
@@ -6,9 +6,23 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from tools.port.native_leaf import CallBinding, Leaf, UnsupportedLeaf, lower
+from tools.port.recompile import bind_probe, probe_leaf
 
 
 WORDS = (0, 1, 2, 0x7ffe, 0x7fff, 0x8000, 0x8001, 0xfffe, 0xffff)
+FLAG_BITS = tuple(product((0, 1), repeat=4))  # incoming N, V, Z, C
+GUARD_BEFORE, GUARD_AFTER = 0xA55A, 0x5AA5
+
+
+def incoming_flags(n: int, v: int, z: int, c: int) -> int:
+    return (n << 7) | (v << 6) | (z << 1) | c
+
+
+def compile_frameless(image_hex: str, ret: str) -> tuple[str, tuple[int, ...]]:
+    image = bytes.fromhex(image_hex)
+    leaf = probe_leaf(0xC00000, 0xC00000 + len(image), ret, frameless=True)
+    leaf, slots = bind_probe(image, leaf)
+    return lower(image, leaf), slots
 
 
 def compile_body(body: str, *, calls=None) -> str:
@@ -29,6 +43,156 @@ class NativeLeafTests(TestCase):
         library.probe.argtypes = (c_uint16, c_uint16)
         library.probe.restype = c_uint16
         return library
+
+    def host_probe_leaf(self, code, name="leaf_c00000"):
+        so = Path(self.enterContext(TemporaryDirectory())) / "leaf.so"
+        run(["cc", "-std=c11", "-Werror", "-Wall", "-Wextra", "-shared", "-fPIC",
+             "-x", "c", "-", "-o", so], input="#include <stdint.h>\n"+code,
+            text=True, check=True)
+        library = CDLL(str(so))
+        function = getattr(library, name)
+        function.argtypes = (c_uint16, c_uint16, c_uint16, POINTER(c_uint16))
+        function.restype = c_uint16
+        return library, function
+
+    def guarded_out(self, *words):
+        """Place sentinel words on both sides of a bounded out[] array."""
+        buffer = (c_uint16 * (len(words)+2))(GUARD_BEFORE, *words, GUARD_AFTER)
+        out = cast(addressof(buffer)+sizeof(c_uint16), POINTER(c_uint16))
+        return buffer, out
+
+    def assert_guards(self, buffer):
+        self.assertEqual(buffer[0], GUARD_BEFORE)
+        self.assertEqual(buffer[-1], GUARD_AFTER)
+
+    def test_frameless_store_abi(self):
+        code, slots = compile_frameless("c2 31 8d 00 20 6b", "RTL")
+        self.assertEqual(slots, (0x2000,))
+        library, store = self.host_probe_leaf(code)
+        store_guard = 0x3CC3
+        cases = 0
+        for a, x, y in product(WORDS, repeat=3):
+            for n, v, z, c in FLAG_BITS:
+                flags = incoming_flags(n, v, z, c)
+                with self.subTest(a=a, x=x, y=y, flags=flags):
+                    buffer, out = self.guarded_out(0xDEAD, 0xBEEF, flags, store_guard)
+                    self.assertEqual(store(a, x, y, out), a)
+                    self.assert_guards(buffer)
+                    self.assertEqual(buffer[1], x)  # out[0] = X result
+                    self.assertEqual(buffer[2], y)  # out[1] = Y result
+                    self.assertEqual(buffer[3], (n << 7) | (v << 6) | (z << 1))
+                    self.assertEqual(buffer[3] & 0xC3, (n << 7) | (v << 6) | (z << 1))
+                    self.assertEqual(buffer[4], a)  # bound word written from A
+                cases += 1
+        self.assertEqual(cases, len(WORDS)**3 * 16)
+
+    def test_frameless_compare_flags(self):
+        code, slots = compile_frameless("c2 31 ad 00 20 c9 00 80 60", "RTS")
+        self.assertEqual(slots, (0x2000,))
+        library, compare = self.host_probe_leaf(code)
+        cases = 0
+        for word, x, y in product(WORDS, repeat=3):
+            for n, v, z, c in FLAG_BITS:
+                flags = incoming_flags(n, v, z, c)
+                diff = (word-0x8000) & 0xFFFF
+                carry = int(word >= 0x8000)
+                negative = diff >> 15
+                zero = int(word == 0x8000)
+                expected = (n << 7) | (v << 6) | (z << 1) | c
+                with self.subTest(word=word, x=x, y=y, flags=flags):
+                    # Input A differs from the bound word so LDA must replace it.
+                    buffer, out = self.guarded_out(0xDEAD, 0xBEEF, expected, word)
+                    first = (word ^ 0x5A5A) & 0xFFFF
+                    self.assertEqual(compare(first, x, y, out), word)
+                    self.assert_guards(buffer)
+                    self.assertEqual(buffer[1], x)
+                    self.assertEqual(buffer[2], y)
+                    self.assertEqual(buffer[3],
+                                     (v << 6) | carry | (negative << 7) | (zero << 1))
+                    self.assertEqual(buffer[3] & 0xC3,
+                                     (v << 6) | carry | (negative << 7) | (zero << 1))
+                    self.assertEqual(buffer[4], word)
+                cases += 1
+        self.assertEqual(cases, len(WORDS)**3 * 16)
+
+    def test_frameless_inherited_flag_branch_before_load(self):
+        # REP #$31; BVS +3; LDA #$0002; RTL. BVS tests incoming V before any load.
+        code, slots = compile_frameless("c2 31 70 03 a9 02 00 6b", "RTL")
+        self.assertEqual(slots, ())
+        library, branch = self.host_probe_leaf(code)
+        cases = 0
+        for first in WORDS:
+            for n, v, z, c in FLAG_BITS:
+                flags = incoming_flags(n, v, z, c)
+                with self.subTest(first=first, flags=flags):
+                    buffer, out = self.guarded_out(0xDEAD, 0xBEEF, flags)
+                    self.assertEqual(branch(first, 0x7FFE, 0x8001, out), first if v else 2)
+                    self.assert_guards(buffer)
+                    self.assertEqual(buffer[1], 0x7FFE)
+                    self.assertEqual(buffer[2], 0x8001)
+                    expected = ((n << 7) | (v << 6) | (z << 1)) if v else 0
+                    self.assertEqual(buffer[3], expected)
+                cases += 1
+        self.assertEqual(cases, len(WORDS) * 16)
+
+    def test_frameless_rejects_frame_contract_violations(self):
+        for cause, body in (
+            ("direct page load", "c2 31 a5 02 6b"),
+            ("direct page store", "c2 31 85 02 6b"),
+            ("unmatched PLD", "c2 31 2b 6b"),
+            ("SEP width change", "c2 31 e2 20 6b"),
+            ("REP width change", "c2 31 c2 20 6b"),
+        ):
+            with self.subTest(cause=cause), self.assertRaises(UnsupportedLeaf):
+                compile_frameless(body, "RTL")
+
+    def test_frameless_branch_return_conventions(self):
+        for ret, final in (("RTS", "60"), ("RTL", "6b")):
+            code, slots = compile_frameless(f"c2 31 f0 03 a9 02 00 {final}", ret)
+            self.assertEqual(slots, ())
+            library, branch = self.host_probe_leaf(code)
+            cases = 0
+            for first in WORDS:
+                for n, v, z, c in FLAG_BITS:
+                    flags = incoming_flags(n, v, z, c)
+                    with self.subTest(ret=ret, first=first, flags=flags):
+                        buffer, out = self.guarded_out(0xDEAD, 0xBEEF, flags)
+                        self.assertEqual(branch(first, 0x1234, 0x5678, out),
+                                         first if z else 2)
+                        self.assert_guards(buffer)
+                        self.assertEqual(buffer[1], 0x1234)
+                        self.assertEqual(buffer[2], 0x5678)
+                        expected = ((n << 7) | (v << 6) | (z << 1)) if z else (v << 6)
+                        self.assertEqual(buffer[3], expected)
+                    cases += 1
+            self.assertEqual(cases, len(WORDS) * 16)
+        for ret, image_hex in (("RTL", "c2 31 f0 03 a9 02 00 60"),
+                               ("RTS", "c2 31 f0 03 a9 02 00 6b")):
+            with self.subTest(wrong_return=ret), self.assertRaises(UnsupportedLeaf):
+                compile_frameless(image_hex, ret)
+        with self.subTest(cause="branch into immediate operand"), \
+                self.assertRaises(UnsupportedLeaf):
+            compile_frameless("c2 31 f0 01 a9 02 00 60", "RTS")
+
+    def test_frameless_bcs_ignores_incoming_carry(self):
+        # REP #$31 clears carry, so the first instruction BCS must not take
+        # even when the caller supplies C=1 in the incoming flag word.
+        code, slots = compile_frameless("c2 31 b0 03 a9 02 00 6b", "RTL")
+        self.assertEqual(slots, ())
+        library, branch = self.host_probe_leaf(code)
+        cases = 0
+        for first in WORDS:
+            for n, v, z, c in FLAG_BITS:
+                flags = incoming_flags(n, v, z, c)
+                with self.subTest(first=first, flags=flags):
+                    buffer, out = self.guarded_out(0xDEAD, 0xBEEF, flags)
+                    self.assertEqual(branch(first, 0x7FFE, 0x8001, out), 2)
+                    self.assert_guards(buffer)
+                    self.assertEqual(buffer[1], 0x7FFE)
+                    self.assertEqual(buffer[2], 0x8001)
+                    self.assertEqual(buffer[3], v << 6)
+                cases += 1
+        self.assertEqual(cases, len(WORDS) * 16)
 
     def test_signed_arithmetic_branches(self):
         # STX $02; CLC/ADC or SEC/SBC. Branch on V, then N on both
