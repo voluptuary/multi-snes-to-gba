@@ -1,0 +1,65 @@
+# Routine processing decisions
+
+- Each preflight and batch job gets a temporary detached, no-checkout Git
+  worktree with its own `opencode.json`. Deny all tools except reading
+  `context/*` and `routine.c` and editing `routine.c`. Remove the worktree
+  on exit. No shared or global configuration changes. Check effective
+  build-agent permissions via `opencode debug agents --standalone`.
+- `AGENTS.md` permits unattended batch assignments separately from the
+  manual queues. The batch uses its own temporary HOME and clean environment.
+  An isolated Flint CLI smoke request returned HTTP 429 (`provider.free-limit`,
+  `retryAfterMs=4374000`), not a tool denial.
+- Checked `opencode run --help` (`--model provider/model#variant`,
+  `--format json`, `--standalone`; `--auto` is not file isolation).
+  `opencode models` listed `opencode/deepseek-v4.1-flash-free`,
+  `opencode/flint-v1.1-free`, `opencode/iceman-free`, `openai/gpt-6-luna`,
+  `openai/gpt-6.1-terra`, `openai/gpt-6.3-astra`. Listing does not establish
+  DeepSeek revision, reasoning variants, subscription billing or availability.
+  The isolated profile lists all three free workers. Simulated quota and
+  timeout responses switched workers and a third candidate passed the
+  emulator check. Live DeepSeek passed the first job; Flint returned 429.
+- The user confirmed ChatGPT Plus. The OpenCode catalog lists the exact
+  Luna low, Terra medium and Astra medium variants. Following the OpenCode
+  [ChatGPT provider documentation](https://opencode.ai/docs/providers/#chatgpt),
+  only those requests use the CLI's normal data location with an otherwise
+  empty HOME. Check `auth list --format json` for exactly one OpenAI OAuth
+  connection and check model availability before dispatch. Never export
+  login credentials, inherit API keys or use another provider as fallback.
+  Free workers do not share this data location.
+- GPT limits default to **2 calls per rolling 5 hours and 10 per rolling
+  week per model**. Set `EB_LUNA_18000`, `EB_LUNA_604800` or corresponding
+  `EB_TERRA_*` and `EB_ASTRA_*` variables before starting. Zero disables
+  the model. Calls are reserved before launch; interrupted calls count.
+  These are local batch limits, not a measure of remaining Plus allowance.
+  A GPT quota response cools all three routes together. Unrelated free jobs
+  can still proceed. No GPT call is needed when a free worker passes.
+- Dispatcher-only upgrade: checked the previous tool hashes against the
+  active manifest, confirmed only `routine_workers.py` and its offline
+  test changed, rechecked both ROMs, backed up `pre-plus.sqlite` under
+  `build/routine-batch/`, and recorded both metadata sets in
+  `dispatcher_upgrades`. The new local branch starts at the previous
+  verified tip `8567537b`. The compiler and verifier were unchanged.
+- Run from the repository root with `export PATH="$PWD/build/usr/bin:$PATH"`.
+  `python3 -m tools.port.routine_batch --inventory` checks both verified
+  patched rebuilds, compiles three controls per title and writes STATUS.md
+  and build/routine-batch/inventory.sqlite. The negative control flips
+  return bit zero. A local capacity exception and a sleeping child test
+  worker classification and termination, not provider behavior.
+- Count static direct targets and profile roots, not speculative data or
+  unknown indirect destinations. Addresses are canonical HiROM integers.
+  Size is reachable bytes (NULL for incomplete walks), or the compiler's
+  span for scalar routines. Hardware operands are conservative candidates
+  when DBR is unknown. Indexed and indirect effects need additional analysis.
+- `--run --agents` starts a fresh manifest; `--resume --agents` checks
+  inputs and tools before replaying unfinished rows. The first pass uses
+  the existing compiler for all 108 scalar candidates. The second pass asks
+  workers to simplify 43 short straight-line leaves without embedded tables,
+  then independently recompiles and compares each proposal. No raw ROM or
+  test fixtures in prompts. Do not infer new coverage from simplifications.
+  Only the scalar ABI has routine-level coverage here: M16/X16,
+  DBR $7E, PBR by entry, A/X/Y, NVZC, scalar and incoming-D words plus
+  frame guards. This cannot certify gameplay or a cartridge. No ROM tables
+  in published C. The local branch is separate from the shared checkout.
+- Follow `tail -f build/routine-batch/run.log` or read `STATUS.md`.
+  Stop with `tmux send-keys -t eb-routines C-c`. Resume from the repo root:
+  `tmux new-session -d -s eb-routines 'export PATH="$PWD/build/usr/bin:$PATH"; exec python3 -u -m tools.port.routine_batch --resume --agents >>build/routine-batch/run.log 2>&1'`.

@@ -1,0 +1,376 @@
+"""Local, deterministic ARM7TDMI routine queue with optional isolated workers."""
+import argparse
+from collections import defaultdict
+from contextlib import contextmanager
+from fcntl import flock, LOCK_EX, LOCK_NB
+from hashlib import sha256
+import json
+import multiprocessing
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+
+from tools.disasm.opcodes import TERMINATORS
+from tools.port.earthbound_profile import analyze
+from tools.port import routine_workers as workers
+from tools.port.recompile import compare, discover, probe_cases
+from tools.port.reset_contracts import ROOT, verified_images
+from tools.port.routine_probe import ProbeError
+from tools.port.snes_to_gba import compile_objects
+
+
+BASE = 0xc00000
+OUT = ROOT / "build/routine-batch"
+STATUS = ROOT / "STATUS.md"
+
+
+def inventory(image, graph, units, summary):
+    """Walk each known entry without following calls. Sizes count owned CFG bytes."""
+    entries = {int(key[1:], 16)-BASE for key in summary["excluded"]} | {
+        leaf.start-BASE for leaf, _, _ in units.values()}
+    entries.update(int.from_bytes(image[p:p+2], "little") for p in (0xfffc, 0xffea, 0xffee))
+    entries.update(int.from_bytes(image[p:p+2], "little") for p in range(0x9558, 0x95f2, 2))
+    if image[0x8518:0x851c] == bytes.fromhex("6c200060"):
+        entries.add(0x851b)
+    parents = defaultdict(set)
+    rows = {}
+    for start in sorted(entries):
+        todo, seen, calls, hardware = [start], set(), set(), set()
+        size, complete = 0, True
+        while todo:
+            pc = todo.pop()
+            if pc in seen:
+                continue
+            seen.add(pc)
+            ins = graph.insns.get(pc)
+            if not ins:
+                complete = False
+                continue
+            size += ins.size
+            if ins.mnem in ("JSR", "JSL"):
+                if ins.target is not None:
+                    calls.add(BASE+ins.target)
+                    parents[ins.target].add(BASE+start)
+                else:
+                    complete = False
+            elif ins.target is not None:
+                todo.append(ins.target)
+            elif ins.mnem in ("JMP", "JML"):
+                complete = False
+            elif ins.mode in ("abs", "absx", "absy", "absl", "abslx"):
+                reg = ins.operand & 65535
+                # Short operands have unknown DBR except in the scalar probe ABI.
+                if (not (ins.operand & 0x400000) and
+                        (0x2100 <= reg <= 0x2183 or 0x420b <= reg <= 0x420c or
+                         0x4300 <= reg <= 0x437f)):
+                    hardware.add(f"${reg:04X}")
+            if ins.mnem not in TERMINATORS:
+                todo.append(pc+ins.size)
+        addr = BASE+start
+        unit = units.get(f"leaf_{addr:06x}")
+        if unit:
+            leaf = unit[0]
+            # DBR=$7E for admitted scalar routines: short accesses are WRAM.
+            hardware = {f"${ins.operand & 65535:04X}" for pc in seen
+                        if (ins := graph.insns.get(pc)) and ins.mode in ("absl", "abslx")
+                        and not ins.operand & 0x400000 and f"${ins.operand & 65535:04X}" in hardware}
+            size = leaf.end-leaf.start
+            calls = set(leaf.callees)
+        reason = summary["excluded"].get(f"${addr:06X}", "" if unit else "profile root")
+        status = "needs framework" if hardware else "pending" if unit else "untested"
+        rows[start] = (size if complete or unit else None, sorted(calls), sorted(hardware), status, reason)
+    for start, (size, calls, hardware, status, reason) in rows.items():
+        yield (BASE+start, size, json.dumps(sorted(parents[start])), json.dumps(calls),
+               json.dumps(hardware), status, reason)
+
+
+def probe(folder, game, image, units, name, broken=False):
+    # Emit only the selected unit and its transitive dependency closure.
+    selected = {}
+
+    def visit(key):
+        leaf, code, slots = units[key]
+        for target in leaf.callees:
+            visit(f"leaf_{target:06x}")
+        if broken and key == name:
+            if "return a;" not in code:
+                raise ValueError("negative control not applicable")
+            code = code.replace("return a;", "return a ^ 1;")
+        selected[key] = leaf, code, slots
+
+    visit(name)
+    machine = compile_objects(folder, selected, {})
+    leaf, _, slots = selected[name]
+    path = folder / "reference.sfc"
+    path.write_bytes(image)
+    count = compare(game, machine, selected[name], probe_cases(image, leaf, slots), rebuilt=path)
+    if not count:
+        raise ProbeError("no test data")
+    return count, machine.digest
+
+
+def child(pipe, operation, args):
+    os.setsid()
+    try:
+        result = operation(*args)
+    except BlockingIOError as error:
+        pipe.send(("cooldown", str(error)))
+    except Exception as error:
+        pipe.send(("failed", f"{type(error).__name__}: {error}"[:2000]))
+    else:
+        pipe.send(("verified", result))
+
+
+def bounded(seconds, operation, *args):
+    ctx = multiprocessing.get_context("fork")
+    reader, writer = ctx.Pipe(False)
+    proc = ctx.Process(target=child, args=(writer, operation, args))
+    proc.start()
+    writer.close()
+    try:
+        proc.join(seconds)
+        if proc.is_alive():
+            return "timeout", "worker deadline exceeded"
+        if proc.exitcode or not reader.poll():
+            return "failed", f"worker exited {proc.exitcode} without result"
+        return reader.recv()
+    finally:
+        if proc.is_alive():
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                proc.kill()
+            proc.join()
+        reader.close()
+
+
+def limit():
+    raise BlockingIOError("simulated local capacity limit")
+
+
+def preflight(game, image, units):
+    if bounded(5, limit)[0] != "cooldown" or bounded(.1, time.sleep, 10)[0] != "timeout":
+        raise RuntimeError("capacity or hang control failed")
+    for name in ("leaf_c0851c", "leaf_c10036", "leaf_c1003c"):
+        broken = name == "leaf_c1003c"
+        with worker_worktree("HEAD") as folder:
+            state, result = bounded(60, probe, folder, game, image, units, name, broken)
+        if broken:
+            if state != "failed" or not all(s in result for s in (name, "expected (", ", got (")):
+                raise RuntimeError(f"negative control: {state} {result}")
+        elif state != "verified":
+            raise RuntimeError(f"positive control: {state} {result}")
+        print(game, name, state, result, flush=True)
+
+
+def git(*args, cwd=ROOT, data=None):
+    return subprocess.check_output(["git", *args], cwd=cwd, input=data, text=True).strip()
+
+
+@contextmanager
+def worker_worktree(parent):
+    # Keep project config discovery outside the shared checkout. OpenCode
+    # evaluates rules in order; only these three exceptions follow deny-all.
+    config = {
+        "$schema": "https://opencode.ai/config.json",
+        "permissions": [
+            {"action": "*", "resource": "*", "effect": "deny"},
+            {"action": "read", "resource": "context/*", "effect": "allow"},
+            {"action": "read", "resource": "routine.c", "effect": "allow"},
+            {"action": "edit", "resource": "routine.c", "effect": "allow"},
+        ],
+    }
+    with TemporaryDirectory(prefix="eb-worker-") as tmp:
+        folder = Path(tmp) / "job"
+        git("worktree", "add", "-q", "--no-checkout", "--detach", str(folder), parent)
+        try:
+            with (folder / "opencode.json").open("x") as stream:
+                json.dump(config, stream, indent=2)
+                stream.write("\n")
+            (folder / "context").mkdir()
+            yield folder
+        finally:
+            git("worktree", "remove", "--force", str(folder))
+
+
+def publish(folder, ref, parent, game, unit, cases, digest):
+    leaf, code, _ = unit
+    if "rom_" in code or "static const" in code:
+        return "local only: embedded table"
+    header = (f"// SRC: ${leaf.start >> 16:02X}:{leaf.start & 65535:04X} | ENTRY M=16 X=16"
+              f" | DBR=$7E PBR=${leaf.start >> 16:02X} | isolated probe ABI\n#include <stdint.h>\n")
+    header += "".join(child.signature+";\n" for child in leaf.callees.values())
+    path = f"port/probes/{game}/{leaf.start:06x}.c"
+    # No git add or hooks on the working checkout. Only this exact C blob
+    # can enter the tree; the reference, compiler output and DB never do.
+    blob = git("hash-object", "-w", "--stdin", data=header+code, cwd=folder)
+    git("read-tree", parent, cwd=folder)
+    git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", cwd=folder)
+    tree = git("write-tree", cwd=folder)
+    if tree == git("rev-parse", parent+"^{tree}"):
+        return "already published"
+    commit = git("commit-tree", tree, "-p", parent, "-m",
+                 f"{game} ${leaf.start:06X}: {cases} scalar cases; Thumb {digest}", cwd=folder)
+    git("update-ref", ref, commit, parent)
+    return commit
+
+
+def report(db, note):
+    lines = ["# Native routine batch", "", note, "",
+             "Isolated Thumb vs SNES9x; not cartridge or full-game verification.",
+             "Compiler coverage below is independent of agent results.", ""]
+    if db is not None:
+        lines += [f"{key}: `{value}`  " for key, value in db.execute("select * from metadata")]
+        lines += ["", "|Title|State|Routines|Cases|", "|---|---|---:|---:|"]
+        for row in db.execute("select game,status,count(*),sum(cases) from routines group by game,status"):
+            lines.append("|%s|%s|%d|%d|" % row)
+        lines.extend(workers.stats(db))
+        for row in db.execute("select game,address,status,reason from routines where status in "
+                              "('failed','running','cooldown','blocked') or reason like 'local only:%'"):
+            lines.append("\n%s $%06X %s: %s" % row)
+        lines += ["", "## Manual review shortlist", "",
+                  "Suggestions only, not assignments. Confirm entry contracts before lifting.",
+                  "", "|Title|Entry|Bytes|Suggested review|Compiler blocker|", "|---|---|---:|---|---|"]
+        for game, addr, size, reason in db.execute(
+                "select game,address,size,reason from routines where status='untested' "
+                "and callees='[]' and size is not null and reason!='profile root' "
+                "order by size,address,game limit 12"):
+            reviewer = "iceman: annotate widths" if "caller" in reason else "astra: lowering rule"
+            lines.append(f"|{game}|${addr:06X}|{size}|{reviewer}|{reason}|")
+    tmp = STATUS.with_suffix(".md.tmp")
+    tmp.write_text("\n".join(lines)+"\n")
+    tmp.replace(STATUS)
+
+
+def process(db, ref, game, image, units):
+    rows = db.execute("select address,callees,status from routines where game=? order by size,address",
+                      (game,)).fetchall()
+    states = {addr: state for addr, _, state in rows}
+    pending = {addr: json.loads(calls) for addr, calls, state in rows
+               if state in ("pending", "running", "cooldown")}
+    while pending:
+        ready = [addr for addr, deps in pending.items() if all(states[d] == "verified" for d in deps)]
+        if not ready:
+            with db:
+                db.executemany("update routines set status='blocked',reason='unverified dependency' "
+                               "where game=? and address=?", [(game, a) for a in pending])
+            break
+        addr = min(ready, key=lambda a: bool(pending[a]))
+        name = f"leaf_{addr:06x}"
+        with db:
+            db.execute("update routines set status='running' where game=? and address=?", (game, addr))
+        report(db, "Running; interrupt with `tmux send-keys -t eb-routines C-c`.")
+        cases, digest = 0, ""
+        parent = git("rev-parse", ref)
+        with worker_worktree(parent) as folder:
+            state, result = bounded(120, probe, folder, game, image, units, name)
+            if state == "verified":
+                cases, digest = result
+                result = publish(folder, ref, parent, game, units[name], cases, digest)
+        if state == "timeout":
+            retries, = db.execute("select timeouts from routines where game=? and address=?",
+                                  (game, addr)).fetchone()
+            state = "failed" if retries else "cooldown"
+            db.execute("update routines set timeouts=timeouts+1 where game=? and address=?", (game, addr))
+        with db:
+            db.execute("update routines set status=?,reason=?,cases=?,thumb_sha256=? where game=? and address=?",
+                       (state, result, cases, digest, game, addr))
+        print(game, name, state, cases, result, flush=True)
+        if state == "cooldown":
+            report(db, "Local worker cooling down for 30 seconds.")
+            time.sleep(30)
+        else:
+            states[addr] = state
+            del pending[addr]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--agents", action="store_true")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    for option in ("preflight", "inventory", "run", "resume"):
+        mode.add_argument("--"+option, action="store_true")
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    lock = (OUT / "lock").open("a")
+    flock(lock, LOCK_EX | LOCK_NB)
+    db = None
+    try:
+        images = dict(verified_images())
+        plans = {}
+        for game, image in images.items():
+            graph = analyze(image)
+            units, summary = discover(image, graph, include_heuristic=False)
+            if not units or len(units)+len(summary["excluded"]) != summary["direct_targets"]:
+                raise RuntimeError(f"{game} incomplete direct target inventory")
+            plans[game] = units, list(inventory(image, graph, units, summary))
+            preflight(game, image, units)
+        if args.preflight:
+            return
+        fingerprint = sha256()
+        for path in sorted((ROOT / "tools").glob("*/*.py")) + [ROOT / "tools/bin/snes9x_libretro.so"]:
+            fingerprint.update(path.read_bytes())
+        fingerprint.update(subprocess.check_output(["arm-none-eabi-gcc", "--version"]))
+        metadata = {game: sha256(image).hexdigest() for game, image in images.items()}
+        metadata["tools"] = fingerprint.hexdigest()
+        metadata["agents"] = str(args.agents)
+        key = sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()[:16]
+        ref = "refs/heads/verified-routines-"+key
+        metadata["branch"] = ref
+        path = OUT / ("inventory.sqlite" if args.inventory else "manifest.sqlite")
+        if args.resume and not path.exists():
+            raise RuntimeError("no manifest to resume")
+        db = sqlite3.connect(path)
+        db.execute("create table if not exists metadata(key text primary key,value text)")
+        db.execute("""create table if not exists routines(
+            game text,address integer,size integer,callers text,callees text,hardware text,
+            status text,reason text,cases integer default 0,thumb_sha256 text default '',
+            timeouts integer default 0,primary key(game,address))""")
+        if args.resume:
+            if dict(db.execute("select * from metadata")) != metadata:
+                raise RuntimeError("inputs or tools changed; start fresh")
+            git("rev-parse", "--verify", ref)
+        else:
+            if args.inventory:
+                del metadata["branch"]
+            elif not git("branch", "--list", ref.removeprefix("refs/heads/")):
+                git("branch", ref.removeprefix("refs/heads/"), "HEAD")
+            with db:
+                db.execute("delete from metadata")
+                db.execute("delete from routines")
+                db.execute("drop table if exists jobs")
+                if db.execute("select 1 from sqlite_master where name='calls'").fetchone():
+                    # Keep prior timestamps for rolling budgets, not per-job attempts.
+                    db.execute("update calls set game=''")
+                db.executemany("insert into metadata values(?,?)", metadata.items())
+                for game, (_, rows) in plans.items():
+                    db.executemany("insert into routines(game,address,size,callers,callees,hardware,status,reason)"
+                                   " values(?,?,?,?,?,?,?,?)", [(game, *row) for row in rows])
+        if args.inventory:
+            report(db, "Inventory only (`build/routine-batch/inventory.sqlite`). No jobs dispatched. "
+                   "Both titles passed two positive probes and rejected the broken third probe. "
+                   "Local capacity and hang simulations passed. No model jobs started.")
+            return
+        if args.agents:
+            workers.setup(db, worker_worktree)
+        for game, image in images.items():
+            process(db, ref, game, image, plans[game][0])
+        failed = db.execute("select count(*) from routines where status in ('failed','blocked')").fetchone()[0]
+        if args.agents:
+            if failed:
+                raise RuntimeError("compiler checks failed; no agent dispatch")
+            workers.dispatch(db, ref, images, plans, worker_worktree, bounded, probe, publish, git, report)
+            failed += db.execute("select count(*) from jobs where status='failed'").fetchone()[0]
+        report(db, f"Eligible queue finished; {failed} failed or blocked. See `build/routine-batch/manifest.sqlite`.")
+        return bool(failed)
+    except (Exception, KeyboardInterrupt) as error:
+        report(db, f"Stopped: {type(error).__name__}: {error}")
+        raise
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
