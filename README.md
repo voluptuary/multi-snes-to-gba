@@ -69,7 +69,7 @@ from offset zero. It does not patch a Japanese cartridge. The first artwork
 import reads the header logo, Nintendo card and selector graphics from
 `build/inputs/Mother 1+2 (Japan).gba`; subsequent builds use the verified
 local `build/native/selector-art.bin`. Supply `build/tebc-start.jpg` or
-the splash archive and `TEBC_PASSWORD`. Startup advances automatically through
+the splash archive. Startup advances automatically through
 Nintendo, credits and the red splash. Use Up/Down to swap and A/Start to
 open the selected title directly.
 
