@@ -31,6 +31,11 @@ compilation and SNES9x comparison. Only passing C and evidence enter
 Failures supply the first diagnostic to the next attempt. Inspect the
 `engineering` table in the manifest for cases, revision and evidence.
 
+`$C0:841B` has a bounded countdown control. Entry M8/X16, D+$7B bit 14
+set and D+$81 other than 1 select the early RTS. The probe rejects other
+inputs with $FFFF before any writes. Controller reads, pointer advancement
+and caller integration remain open.
+
 `probe passed` is **not** a production compiler rule, hardware binding,
 or cartridge coverage. Indexed summaries assume the metadata's bounded
 index (`index_max` and `index_offset_max`) and pre-bound words. Hardware

@@ -19,6 +19,8 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
                index_offset_max=(2 if rule.index == "a*2" else 1)*rule.index_limit
                if rule.index else None,
                fill=rule.fill, writes=rule.effects, comparisons=evidence)
+    if rule.countdown:
+        abi["preconditions"] = "D+$7B bit 14 set, D+$81 != 1. Other paths return $FFFF unsupported."
     stem = f"port/probes/engineering/{rule.lane}_{rule.start:06x}_{'_'.join(games)}"
     git("read-tree", parent, cwd=folder)
     for ext, content in ((".c", "#include <stdint.h>\n"+code), (".json", json.dumps(abi, indent=2)+"\n")):

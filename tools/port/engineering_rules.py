@@ -62,6 +62,7 @@ class Rule:
     effects: tuple = ()    # ordered (source PC, destination) byte writes
     index: str = ""
     fill: tuple = ()       # first address, byte count, immediate
+    countdown: bool = False
 
     @property
     def lane(self):
@@ -102,6 +103,8 @@ class Rule:
         if self.index:
             lines.append(f"Indexed words use {self.index} with raw input 0..{self.index_limit}; "
                          "this bounded proof checks that entire range, not arbitrary indices.")
+        if self.countdown:
+            lines.append("Only the early RTS with w0 bit 14 set and w1 != 1. D+$7B and D+$81.")
         for j, (address, indexed) in enumerate(self.words):
             lines.append(f"w{j}: WRAM word at ${address:04X}" + (f" + ({self.index})" if indexed else ""))
         for j, (pc, addr) in enumerate(self.effects):
@@ -134,6 +137,8 @@ class Rule:
             lines.append(f"    const uint32_t {name}=out[{i}];")
         for name in self.inputs:
             lines.append(f"    (void){name};")
+        if self.countdown:
+            lines.append("    if (!(w0 & 16384u) || w1 == 1u) return 65535u;")
         for i, name in enumerate(self.outputs[1:]):
             if name == "fill":
                 # out[3] and the last word are adjacent guards.
@@ -157,6 +162,13 @@ def recognize(address, code, m8):
     ret = code[-1][1]
     if ret not in ("RTL", "RTS"):
         return None
+    if (m8 and ret == "RTS" and code[-1][0] == address+58 and
+            tuple((pc-address, op, mode, v) for pc, op, mode, v in code[:7]) == (
+                (0, "REP", "imm8", 48), (2, "LDA", "dp", 123), (4, "BEQ", "rel8", 42),
+                (6, "AND", "immm", 16384), (9, "BEQ", "rel8", 37),
+                (11, "DEC", "dp", 129), (13, "BNE", "rel8", 43))):
+        return Rule(address, ret, m8, code[:7]+code[-1:],
+                    words=((PROBE_D+123, False), (PROBE_D+129, False)), countdown=True)
     # One structurally proven mixed-width back edge. X starts at zero, the
     # first CPX always enters the body, then INX reaches a nonzero bound.
     if len(code) == 11 and not m8:
@@ -247,6 +259,10 @@ def verify(folder, game, image, rule, code):
     events = []
     edges = (0, 1, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x61, 0x62, 0xa55a)
     cases = 128 if rule.fill else 512
+    if rule.countdown:
+        for words in ((0, 2), (0x8000, 0), (0x4000, 1)):
+            if native_result(machine, name, 3, 4, 5, words, PROBE_D, 0xc3) != (65535, PROBE_D, 0xbeef, 0xc3, *words):
+                raise ProbeError(f"{game} {name}: countdown guard failed {words}")
     rng = random.Random(rule.start)
     with source_calls(game, rule.start, rule.ret, set_flags=True, entry_m8=rule.m8,
                       rebuilt=source, writes=events) as (ram, invoke):
@@ -264,6 +280,9 @@ def verify(folder, game, image, rule, code):
                 base, length, _ = rule.fill
                 locations = list(range(base-2, base+length+2, 2))
             inputs = tuple(rng.randrange(65536) for _ in locations)
+            if rule.countdown:
+                timer = edges[n] if n < len(edges) else inputs[1]
+                inputs = (inputs[0] | 0x4000, timer if timer != 1 else 2)
             for addr, value in zip(locations, inputs):
                 ram[addr:addr+2] = value.to_bytes(2, "little")
             after = invoke(a, x, y, p)
@@ -306,7 +325,8 @@ def verify_with_controls(folder, game, image, rule, code, answer):
     return True, (*detail, negative[1])
 
 
-SEEDS = {0xc01a86: dict(a="a|255", x="896", y="y", p="(p&64)|3", fill="255"),
+SEEDS = {0xc0841b: dict(a="16384", x="x", y="y", p="(p&65)|(((w1-1)>>8)&128)", w0="w0", w1="w1-1"),
+         0xc01a86: dict(a="a|255", x="896", y="y", p="(p&64)|3", fill="255"),
          0xc08d92: dict(a="a", x="x", y="y", p="p", w0="(w0&65280)|(a&255)", e0="a&255")}
 
 
@@ -317,7 +337,7 @@ def controls(game, image, rules):
             for broken in (False, True):
                 answer = good.copy()
                 if broken:
-                    answer["fill" if rule.fill else "e0"] = "0"
+                    answer["w1" if rule.countdown else "fill" if rule.fill else "e0"] = "0"
                 passed, detail = verify(Path(tmp), game, image, rule, rule.render(json.dumps(answer)))
                 if passed == broken:
                     raise ProbeError(f"{game} ${addr:06X} engineering control failed: {detail}")

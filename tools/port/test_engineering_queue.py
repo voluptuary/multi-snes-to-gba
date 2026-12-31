@@ -16,6 +16,19 @@ from tools.port import routine_workers as workers
 
 
 class Expressions(TestCase):
+    def test_countdown_requires_exact_direct_page_and_return_edge(self):
+        code = ((0, "REP", "imm8", 48), (2, "LDA", "dp", 123), (4, "BEQ", "rel8", 42),
+                (6, "AND", "immm", 16384), (9, "BEQ", "rel8", 37), (11, "DEC", "dp", 129),
+                (13, "BNE", "rel8", 43), (58, "RTS", "imp", 0))
+        rule = rules.recognize(0, code, True)
+        self.assertTrue(rule.countdown)
+        self.assertEqual(rule.words, ((rules.PROBE_D+123, False), (rules.PROBE_D+129, False)))
+        self.assertIsNone(rules.recognize(0, code, False))
+        for index in range(7):
+            changed = list(code)
+            changed[index] = (*code[index][:3], code[index][3]+1)
+            self.assertIsNone(rules.recognize(0, tuple(changed), True))
+
     def test_reject_code_and_unknown_names(self):
         for text in ("a()", "a.foo", "a[0]", "1 << x", "a >> 32", "a**2", "a//2",
                      "(a := 0)", "not_a", "a; return", "0xfffffffff", "a\n#define A"):
