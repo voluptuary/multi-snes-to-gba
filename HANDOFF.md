@@ -82,8 +82,8 @@ flag ledger, QUEUED.md, README.md and Makefile first. Do not take worker
 tasks or modify routing. Three workers were running concurrently; check
 their current slots and commits, not this snapshot. Preserve inherited
 AGENTS.md, QUEUED.md, port/game.zip and port/games.zip deletions, untracked
-collection/, staged changes and the unrelated downstairs stash. No push,
-ROMs, zips, captures or generated files in commits.
+collection/, staged changes and the unrelated downstairs stash. Follow
+the current backup and push policy in AGENTS.md.
 
 **Priority:** reusable whole-program Asar/patched HiROM → native ARM7TDMI
 compiler, not more hand-built scenes. No emulation or prerecorded playback

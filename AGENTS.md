@@ -53,7 +53,24 @@ save compatibility, both output channels and the timing improvement.
 - For *The EarthBound Collection*, use the two verified SNES patches: *EarthBound Beginnings* and *EarthBound: Giygas Strikes Back*. Preserve each hack's maps, scripts, rules, text, graphics, sound, and other changes.
 - Follow the upstream *Super Mario All-Stars* workflow: identify code and data, document entry points and register widths, verify byte-exact SNES rebuilds, then recover routines and compile them for ARM7TDMI. Record source addresses and test behavior. Byte-exact assembly alone does not establish a working native port.
 - Use the supplied *Mother 1+2* GBA ROM as an approximation of the target startup menus, launcher flow, and packaging, and study its native GBA implementation for guidance. Neither stock Japanese game may stand in for a patched game.
-- Keep ROMs, extracted content, and generated cartridges out of version control.
+
+## Commits, backups and pushes
+
+- Commit locally by default. Only the main engineer may push, and only
+  when the user explicitly requests a push for that operation. A backup,
+  commit, sync request or prior authorization is not standing permission.
+- The only project file types excluded from a requested push are **compiled
+  binaries and ROM images**. This includes object files, executables,
+  libraries, compiled cartridges and original, patched or rebuilt ROMs.
+  Check contents, not just suffixes, including archives and outgoing history.
+  If an archive cannot be inspected, stop and report it before publishing.
+- Source, documentation, tests, scripts, patches, assets, generated source,
+  `collection/` and archives are not excluded by name or location. Review
+  the intended paths explicitly; ignore rules are not a push policy. Never
+  publish credentials or private account data. If an outgoing commit contains
+  excluded content, stop rather than rewriting history or force-pushing.
+- Worker assignments and unattended batches are local-only. They cannot
+  authorize publication or change their own file permissions.
 
 ## Runtime boundary
 
@@ -143,7 +160,7 @@ Do not consume or modify those assignments, or duplicate active work.
 - Require positive and deliberately broken emulator controls, limit and
   timeout tests before launch. Stop dispatch on verification infrastructure
   failure. Missing reference coverage is untested, never verified. Keep
-  status and decisions current. No pushes, ROMs or extracted assets.
+  status and decisions current. Batch workers publish only to local branches.
 
 ## Manual Handoff Workflow
 
@@ -156,7 +173,7 @@ This repository can use a manual, human-driven handoff workflow centered on `ast
   1. Read `AGENTS.md`, `PROGRESS.md`, `docs/flag-ledger.tsv`, and `HANDOFF.md` (to absorb any completed worker results or blockers).
   2. Check `git status --short`, `git diff --stat`, and the current `make` baseline. Preserve inherited uncommitted changes, including deleted archives (`port/game.zip`, `port/games.zip`) and untracked `collection/`.
   3. Work directly on complex engineering that drives the project forward toward a playable native GBA multi-game ROM: HAL architecture, hardware/timing, core routine lifting, build/linker integration, launcher & cartridge wiring, and stubborn multi-file bugs. Avoid spending turns in redundant verification loops on already-working subsystems when higher-impact port milestones are ready.
-  4. Update `PROGRESS.md` (and `docs/flag-ledger.tsv` where applicable) and make scoped commits after green milestones (never `git add -A`, never ROMs/zips/`collection/`, never `git push`).
+  4. Update `PROGRESS.md` (and `docs/flag-ledger.tsv` where applicable) and make scoped commits after green milestones. Never `git add -A`; follow **Commits, backups and pushes** above.
 - **When to delegate via `HANDOFF.md`:**
   - Only delegate self-contained, mechanical, or low-complexity work that would be a poor use of Astra's tokens for a weaker agent to handle (e.g., lifting well-annotated subroutines with verified M/X/DBR/PBR contracts, single-file C ports/lookup tables/asset scripts, disassembly comments, doc/symbol cleanup, or warning fixes).
   - When delegating:
@@ -173,7 +190,7 @@ This repository can use a manual, human-driven handoff workflow centered on `ast
   1. Read `AGENTS.md`, `HANDOFF.md`, `PROGRESS.md`, and `docs/flag-ledger.tsv`.
   2. If `HANDOFF.md` has `Status: IDLE` or targets a different agent, stop immediately and tell the user.
   3. Execute **all** tasks assigned to you in `HANDOFF.md` continuously without stopping until every task is completed and verified (e.g., `make` and specified test commands pass).
-  4. Record your verified progress in `PROGRESS.md` (and `docs/flag-ledger.tsv` if applicable), update `HANDOFF.md` to `**Status:** DONE` with a concise summary of what changed and what passed, and commit only your scoped files if green (never `git add -A`, never ROMs/zips/`collection/`, never `git push`).
+  4. Record your verified progress in `PROGRESS.md` (and `docs/flag-ledger.tsv` if applicable), update `HANDOFF.md` to `**Status:** DONE` with a concise summary of what changed and what passed, and commit only your scoped files if green. Never `git add -A` or push from a worker assignment.
   5. Report **`Work done!`** to the user along with a brief summary of completed work and verification results.
 
 ---

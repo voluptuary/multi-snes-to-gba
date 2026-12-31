@@ -156,4 +156,5 @@ the first divergent input, expected and actual result. Coordinate a single
 integration pass for `PROGRESS.md` and `docs/flag-ledger.tsv`; record only
 verified evidence. Rerun both titles on the combined code. The operator can
 then use [the batch instructions](../DECISIONS.md) to reverify current output.
-Never commit ROMs, extracted assets, generated cartridges or local manifests.
+Follow the [repository backup policy](../AGENTS.md#commits-backups-and-pushes).
+Engineering assignments commit only their scoped work locally.

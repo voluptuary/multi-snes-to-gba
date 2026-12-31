@@ -30,8 +30,8 @@ check, and the tests required to count a routine as verified.
 
 `The EarthBound Collection.gba` is reserved for the finished port. Development
 images and generated game content stay under `build/`, except for the
-ignored [local flashcart test](hardware-test/README.md). Do not commit
-or distribute generated game data.
+ignored [local flashcart test](hardware-test/README.md). See the
+[backup and push policy](AGENTS.md#commits-backups-and-pushes).
 
 ## Development build and checks
 
@@ -321,8 +321,9 @@ compatibility, or real-hardware verification.
   addresses into recovered game logic.
 - Track 65816 accumulator/index widths and bank-register entry contracts for
   lifted routines in [`docs/flag-ledger.tsv`](docs/flag-ledger.tsv).
-- Keep ROMs, extracted assets, generated cartridges, and local archives out of
-  version control.
+- Commit locally by default. Push only on explicit request. Exclude compiled
+  binaries and ROMs, including copies inside archives or outgoing commits.
+  Review other project files by content, not by folder or archive extension.
 - Give each game three independent save slots, preserving both physical
   records per slot and isolating operations between slots and titles. Verify
   all six slots across power cycles before claiming acceptance.
