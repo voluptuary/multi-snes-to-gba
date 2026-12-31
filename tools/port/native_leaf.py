@@ -73,30 +73,47 @@ def frame_setup(image: bytes, leaf: Leaf) -> tuple[int, int, bool]:
 
 def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
     offset, _, _ = frame_setup(image, leaf)
-    pc = leaf.start
-    body = image[pc-0xc00000:leaf.end-0xc00000]
-    result = []
-    m8 = x8 = False
-    while offset < len(body):
-        op, mode = OPCODES[body[offset]]
-        size = 1 + operand_size(mode, m8, x8)
-        if offset+size > len(body):
-            raise UnsupportedLeaf(f"${pc+offset:06X}: truncated {op}")
-        value = int.from_bytes(body[offset+1:offset+size], "little", signed=mode == "rel8")
-        result.append((pc+offset, op, mode, value))
-        # lower() checks the width on *every* CFG edge before emitting C.
-        if op in ("REP", "SEP"):
-            if value & 0x20:
-                m8 = op == "SEP"
-            if value & 0x10:
-                x8 = op == "SEP"
-        elif leaf.probe and op in ("JSR", "JSL") and not x8:
-            m8 = False
-        elif op == "PLP":
-            # The only admitted status push is at a bare M16/X16 entry.
-            # lower() separately checks that this pull matches that push.
-            m8 = x8 = False
-        offset += size
+    begin, end = leaf.start+offset, leaf.end
+    pending = [(begin, False, False)]
+    states = {}
+    decoded = {}
+    while pending:
+        pc, m8, x8 = pending.pop()
+        while begin <= pc < end:
+            state = (m8, x8)
+            if pc in states:
+                if states[pc] != state:
+                    raise UnsupportedLeaf(f"${pc:06X}: inconsistent width at decode join")
+                break
+            states[pc] = state
+            op, mode = OPCODES[image[pc-0xc00000]]
+            size = 1 + operand_size(mode, m8, x8)
+            if pc+size > end:
+                raise UnsupportedLeaf(f"${pc:06X}: truncated {op}")
+            value = int.from_bytes(image[pc-0xc00000+1:pc-0xc00000+size],
+                                   "little", signed=mode == "rel8")
+            decoded[pc] = (pc, op, mode, value)
+            if op in ("REP", "SEP"):
+                if value & 0x20:
+                    m8 = op == "SEP"
+                if value & 0x10:
+                    x8 = op == "SEP"
+            elif leaf.probe and op in ("JSR", "JSL") and not x8:
+                m8 = False
+            elif op == "PLP":
+                m8 = x8 = False
+            if op in BRANCHES | {"BRA"} and mode == "rel8":
+                pending.append((pc+2+value, m8, x8))
+                if op != "BRA":
+                    pc += size
+                    continue
+            elif (op, mode) == ("JMP", "abs"):
+                pending.append(((pc & 0xff0000) | value, m8, x8))
+                break
+            elif op in ("RTS", "RTL", "RTI"):
+                break
+            pc += size
+    result = [decoded[pc] for pc in sorted(decoded)]
     suffix = [leaf.ret] if leaf.frameless else ["PLD", leaf.ret]
     if leaf.ret not in ("RTL", "RTS") or [i[1] for i in result[-len(suffix):]] != suffix:
         raise UnsupportedLeaf(f"${pc:06X}: wrong return ABI")
