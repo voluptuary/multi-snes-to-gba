@@ -32,6 +32,29 @@ No hardware runs or ledger edits from these queue items.
 
 **Status:** PENDING
 
+**Goal:** Exercise multiple caller words and nested packed frames in a
+new `tools/port/test_dp_arguments.py` only, plus this slot. Read
+`tools/port/{native_calls,native_leaf,test_native_calls,test_call_abi}.py`.
+Use synthetic M16/X16 binary DBR=$7E PBR=$C0 routines and strict host cc.
+
+1. In a private-frame child read incoming D+$00 and D+$0E in reverse
+   order with one absolute scalar. Check the reported layout, result,
+   X/Y, PLD flags, unchanged input words and canaries for at least
+   three safe direct pages and boundary data including $0000 and $FFFF.
+2. Call the child by JSL from a parent that initializes both words.
+   Verify the parent exposes only its scalar and keeps both locals
+   across the call. Reject a parent initializing only one word, a
+   branch bypassing one initialization, and a child reading D+$10.
+   Use the existing host fixture pattern, no ROMs or production edits.
+   Run `python3 -m unittest -v tools.port.test_dp_arguments` and shared
+   checks. Report measured cases and any unsupported forms.
+
+**Result:** Pending.
+
+### Archived M8 scalar tests
+
+**Archived status:** DONE (`86b6a11`)
+
 **Goal:** Extend ROM-free compiler coverage for M8 memory and accumulator
 semantics. Edit only new `tools/port/test_byte_scalar.py` and this slot.
 Read `native_leaf.py`, `native_calls.py`, `test_native_leaf.py`. Use the
@@ -50,7 +73,7 @@ strict host cc and ctypes. Use synthetic inputs, no game addresses.
    edits or ledger claims. Run `python3 -m unittest -v tools.port.test_byte_scalar`
    and the shared checks. Record matrix size, guards and limitations.
 
-**Result:** Pending.
+**Result:** `tools/port/test_byte_scalar.py` only (plus this slot). Synthetic bytes at synthetic `$C0:0000` extents with no game addresses, using `probe_leaf(..., frameless=True)`, `bind_probe` and `lower`, strict host `cc -std=c11 -Werror -Wall -Wextra -shared -fPIC` and ctypes; `GUARD_BEFORE=0xA55A`/`GUARD_AFTER=0x5AA5` sentinels bracket every `out[]` buffer. (1) `REP #$31; SEP #$20; LDA $2100; STA $2200; STZ $2300; REP #$20; RTL`: slots `(0x2100, 0x2200, 0x2300)`, 6 A words (3 high bytes x 2 low bytes) x 10 source words (2 high bytes x low bytes 00/01/7F/80/FF) x 2 STA words x 2 STZ words x 2 X/Y pairs x 16 N/V/Z/C = 7,680 cases. Checks return A keeps incoming high byte with low byte from `$2100` (hidden B; incoming A low replaced), `$2200` high byte preserved with low byte from A and `$2300` high byte preserved with low byte 0 (neighbor preservation), `$2100` unchanged, low-byte N/Z from loaded byte, V inherited, C cleared (REP #$31), outgoing X/Y in `out[0]/out[1]`, and both sentinels. (2) `REP #$31; SEP #$20; XBA; LDA #imm; XBA; REP #$20; RTL`: 5 immediates (00/01/7F/80/FF) x 10 input words (>=8; low bytes cover 00/01/7F/80/FF) x 2 X/Y pairs x 16 incoming N/V/Z/C = 1,600 cases. Checks final word `(imm << 8) | input_low` (first XBA moves input low into hidden B, LDA M8 retains it; second XBA swaps it into the low byte, discarding the original high byte), final N from low bit 7, Z on low zero, V inherited, C cleared, X/Y and sentinels. (3) Rejected via `UnsupportedLeaf`: `BEQ +2` skipping `SEP #$20` before `LDA $2100` joins conflicting M8/M16 widths ("inconsistent width or temporary stack"); adjacent absolute slots `$2200/$2201` rejected as "overlapping or reserved scalar". PASS: `python3 -m unittest -v tools.port.test_byte_scalar` (3 tests, 0.602s), `make`, `make -C port contracts`, `git diff --check`. Limitations: synthetic host-only compiler/C coverage; no cartridge, emulator, hardware, gameplay, production or ledger claims. `QUEUED.md` edit left unstaged because the inherited uncommitted rewrite mixes all worker sections and this slot's hunk cannot be isolated against HEAD; the test module is committed separately.
 
 ### Archived cross-call checks
 
@@ -451,6 +474,24 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 
 **Status:** PENDING
 
+**Goal:** Update only `docs/native-compiler.md` and this slot for the
+verified incoming-D and stat-growth milestone. Read the latest PROGRESS
+section and `tools/port/{native_calls,compile_field,check_live,check_field,
+snes_to_gba}.py`. Document the distinction between `words` and
+`caller_words`, incoming versus adjusted D, byte packing, maximum nested
+depth and why partial initialization blocks lowering. Explain the $C1:D08B
+M16/X16 DBR=$7E PBR=$C1 JSR contract, the four-weight specialization,
+the level restriction, early bypass and which outputs are tested on
+each link versus the isolated probe. Verify the example REQUIRE syntax
+with `make -n snes-to-gba ASM=demo.asm ROM=demo.sfc REQUIRE="C1D08B C45F7B"`
+and the shared checks. No emulators, new evidence, ledger or code changes.
+
+**Result:** Pending.
+
+### Archived compiler operator guide
+
+**Archived status:** DONE (`8c9a8f3`)
+
 **Goal:** Write a concise standalone `docs/native-compiler.md` operator
 guide and update only this slot. No edits to existing docs, README, code
 or ledger. Read `tools/port/{snes_to_gba,earthbound_profile,native_calls}.py`,
@@ -465,7 +506,7 @@ counts, invented outputs or whole-game claims. Verify CLI examples with
 `python3 -m tools.port.snes_to_gba --help` and `make -n snes-native ROM=demo.sfc`
 plus shared checks. Do not run emulators or touch shared compiler outputs.
 
-**Result:** Pending.
+**Result:** Added new standalone `docs/native-compiler.md` (docs-only; no existing docs/README/code/ledger edits). Guide documents raw unheadered 3/4 MiB FastROM HiROM + `earthbound-us-dc9bb451` reset-layout input requirements (engine-layout check, not BPS provenance), trusted Asar `--asm` use with `--rom`/`--sha256` rules, Asar cwd/include resolution (`assembly.parent`), empty-output assembly/reference SHA-256 mismatch reporting, emitted rebuild (`source.asm`/`data.bin`) byte-exactness check, `--sha256`/repeatable `--require`, object output paths (`build/ports/earthbound-us-dc9bb451/<input-sha256>/objects/`) and `--collection-dev` verified-revision-only dev link path/guards (disposable save dir, not a generic cartridge backend). Includes diagnosis for assembly byte divergence, missing roots/graph issues, width/return conflicts, dependency blockers, and failed comparisons, plus a decision table for `blocked_calls` (static decoded call-site counts, not live/gameplay frequency), `uncompiled_vectors`, `missing_required`, `unit_sha256`, `release_verified` and related report fields. No hardcoded moving counts, invented outputs, or whole-game/reset/interrupt/audio/save/hardware claims. Verified CLI examples: `python3 -m tools.port.snes_to_gba --help` and `make -n snes-native ROM=demo.sfc` (expands to `python3 -m tools.port.snes_to_gba --rom "demo.sfc"`). PASS: `make`, `make -C port contracts`, `git diff --check`. No emulators run; no shared compiler outputs touched. QUEUED.md left unstaged because inherited uncommitted QUEUED.md changes mix other worker sections and this slot hunk cannot be isolated safely.
 
 ### Archived shared compiler coverage
 
