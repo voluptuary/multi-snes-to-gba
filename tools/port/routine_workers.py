@@ -379,7 +379,7 @@ def stats(db):
     if not db.execute("select 1 from sqlite_master where name='models'").fetchone():
         return []
     lines = ["", "## Agent simplification (separate from compiler probes)", ""]
-    lines.append("Polish " + ("enabled" if os.getenv("EB_POLISH") == "1" else "off"))
+    lines.append("Simplify " + ("enabled" if os.getenv("EB_SIMPLIFY") == "1" else "off"))
     now = time.time()
     for status, count in db.execute("select status,count(*) from jobs group by status"):
         lines.append(f"- {status}: {count}")
@@ -424,9 +424,12 @@ def stats(db):
 
 def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, report, engineering=None,
              refresh=None):
-    polish = os.getenv("EB_POLISH") == "1"
+    # Readability rewrites add no coverage, so they are opt-in (EB_SIMPLIFY=1).
+    simplify = os.getenv("EB_SIMPLIFY") == "1"
     with db:
-        for game, addr in db.execute("select game,address from routines where status='verified'") if polish else ():
+        if not simplify:
+            db.execute("delete from jobs where status='pending'")
+        for game, addr in db.execute("select game,address from routines where status='verified'") if simplify else ():
             unit = plans[game][0].get(f"leaf_{addr:06x}")
             if unit and eligible(unit):
                 db.execute("insert or ignore into jobs(game,address) values(?,?)", (game, addr))
@@ -436,9 +439,6 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
         if engineering and prefer_engineering:
             ran, until = engineering.turn()
             if ran:
-                if refresh and getattr(engineering, "accepted", False) is True:
-                    engineering.accepted = False
-                    refresh(True)
                 # Alternate one engineering step with one simplification job;
                 # neither lane can starve the other while routes are available.
                 prefer_engineering = False
@@ -447,7 +447,7 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
                 wake.append(until)
         jobs = db.execute("select j.game,j.address,j.diagnostic from jobs j join routines r "
                           "using(game,address) where j.status='pending' and r.status='verified' "
-                          "order by size,address,game").fetchall() if polish else []
+                          "order by size,address,game").fetchall() if simplify else []
         for game, addr, diagnostic in jobs:
             unit = plans[game][0][f"leaf_{addr:06x}"]
             key = sha256(unit[1].encode()).hexdigest()

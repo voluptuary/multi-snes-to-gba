@@ -735,9 +735,6 @@ def main():
             # An answer must reach verification before the full compiler
             # sweep, even when the eighth turn ended just after a response.
             engineering.settle_verification()
-            if refresh and getattr(engineering, "accepted", False) is True:
-                engineering.accepted = False
-                refresh(True)
         for game, image in images.items():
             process(db, ref, game, image, plans[game][0], plans[game][2])
         routine_blocked = db.execute("select count(*) from routines where status='blocked'").fetchone()[0]

@@ -204,7 +204,7 @@ class Scheduler(TestCase):
         self.assertEqual(self.db.execute("select distinct outcome from calls").fetchall(),
                          [("interrupted",)])
 
-    @patch.dict("os.environ", {"EB_POLISH": "1"})
+    @patch.dict("os.environ", {"EB_SIMPLIFY": "1"})
     def test_dispatch_interleaves_engineering_and_scalar_work(self):
         self.db.execute("create table routines(game text,address integer,status text,size integer)")
         self.db.execute("insert into routines values('ebbr',1,'verified',1)")
@@ -239,7 +239,7 @@ class Scheduler(TestCase):
         self.assertEqual(events, ["engineering", "scalar", "engineering"])
         self.assertEqual(self.db.execute("select status from jobs").fetchone(), ("verified",))
 
-    def test_dispatch_forces_refresh_after_accepted_fix(self):
+    def test_accepted_proposal_does_not_rebuild_inventory(self):
         self.db.execute("create table routines(game text,address integer,status text,size integer)")
         engineering = Mock(accepted=True)
         turns = [(True, 0), (False, 0)]
@@ -247,8 +247,7 @@ class Scheduler(TestCase):
         refresh = Mock()
         workers.dispatch(self.db, "refs/heads/x", {}, {}, lambda _: None, None,
                          None, None, None, Mock(), engineering, refresh)
-        refresh.assert_called_once_with(True)
-        self.assertFalse(engineering.accepted)
+        refresh.assert_not_called()
 
     @patch.object(queue, "publish")
     @patch.object(workers, "proposal")
