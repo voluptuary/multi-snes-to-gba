@@ -33,6 +33,12 @@ Keep this process separate from manual work in `HANDOFF.md`.
 
 ## Continuous service
 
+`EB_PROBE_WORKERS` sets the local process pool size (default 3, range 1–16).
+Ready probes run in private directories. The coordinator publishes verified
+results and unlocks callers. Probe reports refresh every five seconds during
+active scheduling and at sweep completion. Engineering can overlap one
+OpenCode and one Codex request. Optional polish runs serially between turns.
+
 Both titles and engineering lanes use ready free workers first. Within each
 subscription tier the ready route with fewer weekly reservations wins.
 Per account, rolling five-hour / weekly caps are Luna low 50/500, Terra

@@ -128,6 +128,21 @@ class Scheduler(TestCase):
         self.db.execute("update models set until=0 where model like 'opencode/%'")
         self.assertIn(workers.choose(self.db, "compiler", 123, 100)[0], workers.FREE)
 
+    def test_two_reserved_providers_overlap(self):
+        from threading import Barrier
+        from dataclasses import replace
+        barrier = Barrier(2, timeout=5)
+        candidates = {"ebbr": {a: replace(self.rule, start=a) for a in (123, 124, 125)}}
+        run = queue.Engineering(self.db, "ref", {"ebbr": b"1"}, candidates,
+                                lambda _: TemporaryDirectory(), self.job, Mock(), self.report)
+        def answer(*args):
+            barrier.wait()
+            return "answer", self.answer
+        with patch.object(workers, "proposal", side_effect=answer) as proposal:
+            self.assertEqual(run.turn(), (True, 0))
+        self.assertEqual({c.args[1] for c in proposal.call_args_list}, {workers.GPT[0], workers.CODEX[0]})
+        self.assertEqual(self.db.execute("select count(*) from calls").fetchone(), (2,))
+
     @patch.object(queue, "publish", return_value="local")
     @patch.object(workers, "proposal")
     def test_resume_after_response_no_second_charge(self, proposal, publish):

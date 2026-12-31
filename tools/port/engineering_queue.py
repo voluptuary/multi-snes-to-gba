@@ -1,5 +1,7 @@
 """Two durable engineering lanes under the existing scheduler's single writer lock."""
 from hashlib import sha256
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import json
 import subprocess
 import time
@@ -71,6 +73,7 @@ class Engineering:
         """Run one model or verification step, returning the earliest shared wake time."""
         db = self.db
         wake = []
+        requests = {}
         jobs = db.execute("select id,status,answer,diagnostic,model,reservation from engineering "
                           "where status in ('pending','verifying') "
                           "order by status!='verifying',lane=?,priority,address,id", (self.last or "",)).fetchall()
@@ -82,6 +85,8 @@ class Engineering:
                 return True, 0
             cache = db.execute("select answer from recipes where id=?", (key,)).fetchone()
             if cache or addr in rules.SEEDS:
+                if requests:
+                    break
                 model = "recipe-cache" if cache else "control"
                 answer = cache[0] if cache else json.dumps(rules.SEEDS[addr])
                 with db:
@@ -98,6 +103,10 @@ class Engineering:
                         db.execute("update engineering set status='blocked',diagnostic=? where id=?",
                                    (diagnostic or "no authorized route remaining", key))
                 continue
+            provider = "codex" if model in workers.CODEX else "opencode"
+            if provider in requests or any((other.lane, other.start) == (lane, addr)
+                                           for _, other, *_ in requests.values()):
+                continue
             self.last = lane
             with db:
                 reservation = db.execute("insert into calls values(?,?,?,?,'running')",
@@ -106,33 +115,47 @@ class Engineering:
                            (model, reservation, key))
             title = f"{lane} ${addr:06X}"
             self.report(db, f"Engineering: {model} on {title}")
-            with self.worktree(self.git("rev-parse", self.ref)) as folder:
-                try:
-                    state, value = workers.proposal(folder, model, title, rule.prompt(diagnostic))
-                except (workers.TemporaryFailure, ConnectionError, subprocess.TimeoutExpired):
-                    state, value = "transient", 30
+            requests[provider] = key, rule, diagnostic, model, reservation, title
+            if len(requests) == 2:
+                break
+        if not requests:
+            return False, min(wake, default=0)
+        with ExitStack() as stack:
+            folders = [stack.enter_context(self.worktree(self.git("rev-parse", self.ref)))
+                       for _ in requests]
+            pool = stack.enter_context(ThreadPoolExecutor(max_workers=2))
+            jobs = [(item, pool.submit(workers.proposal, folder, item[3], item[5], item[1].prompt(item[2])))
+                    for item, folder in zip(requests.values(), folders)]
+            for item, future in jobs:
+                self.finish_request(*item, future)
+        return True, 0
+
+    def finish_request(self, key, rule, diagnostic, model, reservation, title, future):
+        db = self.db
+        try:
+            state, value = future.result()
+        except (workers.TemporaryFailure, ConnectionError, subprocess.TimeoutExpired):
+            state, value = "transient", 30
+        if state == "answer":
+            try:
+                rule.render(value)
+            except ValueError as exc:
+                state, value = "failed", str(exc)
+        with db:
             if state == "answer":
-                try:
-                    rule.render(value)
-                except ValueError as exc:
-                    state, value = "failed", str(exc)
-            with db:
-                if state == "answer":
-                    db.execute("update engineering set status='verifying',answer=? where id=?", (value, key))
+                db.execute("update engineering set status='verifying',answer=? where id=?", (value, key))
+            else:
+                db.execute("update calls set outcome=? where rowid=?", (state, reservation))
+                if state in ("transient", "limit", "timeout"):
+                    workers.cooldown(db, model, state, value)
+                elif state == "disabled":
+                    db.execute("update models set disabled=? where model=?", (value, model))
+                elif state in ("failed", "refused"):
+                    diagnostic = str(value)
                 else:
-                    db.execute("update calls set outcome=? where rowid=?", (state, reservation))
-                    if state in ("transient", "limit", "timeout"):
-                        workers.cooldown(db, model, state, value)
-                    elif state == "disabled":
-                        db.execute("update models set disabled=? where model=?", (value, model))
-                    elif state in ("failed", "refused"):
-                        diagnostic = str(value)
-                    else:
-                        raise RuntimeError(f"unexpected engineering outcome {state}")
-                    db.execute("update engineering set status='pending',diagnostic=? where id=?", (diagnostic, key))
-            print(title, model, state, flush=True)
-            return True, 0
-        return False, min(wake, default=0)
+                    raise RuntimeError(f"unexpected engineering outcome {state}")
+                db.execute("update engineering set status='pending',diagnostic=? where id=?", (diagnostic, key))
+        print(title, model, state, flush=True)
 
     def verify(self, key, rule, games, answer, model, reservation):
         code = rule.render(answer)

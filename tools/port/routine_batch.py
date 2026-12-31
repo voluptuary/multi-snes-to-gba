@@ -1,5 +1,6 @@
 """Local, deterministic ARM7TDMI routine queue with optional isolated workers."""
 import argparse
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 import csv
 from collections import Counter, defaultdict
 from contextlib import contextmanager
@@ -461,6 +462,18 @@ def report(db, note):
     tmp.replace(STATUS)
 
 
+def init_probe_pool(game, image, units):
+    global probe_inputs
+    probe_inputs = game, image, units
+
+
+def run_probe(name):
+    game, image, units = probe_inputs
+    deadline = 600 if len(units[name][2]) >= 64 else 120
+    with TemporaryDirectory(prefix="eb-probe-") as tmp:
+        return bounded(deadline, probe, Path(tmp), game, image, units, name)
+
+
 def process(db, ref, game, image, units, transfers):
     units = units | {row.name: (row, row.emit(), ()) for row in transfers.values()}
     rows = db.execute("select address,callees,status from routines where game=? order by size,address",
@@ -468,43 +481,65 @@ def process(db, ref, game, image, units, transfers):
     states = {addr: state for addr, _, state in rows}
     pending = {addr: json.loads(calls) for addr, calls, state in rows
                if state in ("pending", "running", "cooldown")}
-    while pending:
-        ready = [addr for addr, deps in pending.items() if all(states[d] == "verified" for d in deps)]
-        if not ready:
-            with db:
-                db.executemany("update routines set status='blocked',reason='unverified dependency' "
-                               "where game=? and address=?", [(game, a) for a in pending])
-            break
-        addr = min(ready, key=lambda a: bool(pending[a]))
-        name = transfers[addr].name if addr in transfers else f"leaf_{addr:06x}"
-        with db:
-            db.execute("update routines set status='running' where game=? and address=?", (game, addr))
-        report(db, "Running; interrupt with `tmux send-keys -t eb-routines C-c`.")
-        cases, digest = 0, ""
-        parent = git("rev-parse", ref)
-        with worker_worktree(parent) as folder:
-            # Wide initialization loops compare hundreds of words per case.
-            # Scale only the host watchdog, never the source execution budget.
-            deadline = 600 if len(units[name][2]) >= 64 else 120
-            state, result = bounded(deadline, probe, folder, game, image, units, name)
-            if state == "verified":
-                cases, digest = result
-                result = publish(folder, ref, parent, game, units[name], cases, digest)
-        if state == "timeout":
-            retries, = db.execute("select timeouts from routines where game=? and address=?",
-                                  (game, addr)).fetchone()
-            state = "failed" if retries else "cooldown"
-            db.execute("update routines set timeouts=timeouts+1 where game=? and address=?", (game, addr))
-        with db:
-            db.execute("update routines set status=?,reason=?,cases=?,thumb_sha256=? where game=? and address=?",
-                       (state, result, cases, digest, game, addr))
-        print(game, name, state, cases, result, flush=True)
-        if state == "cooldown":
-            report(db, "Local worker cooling down for 30 seconds.")
-            time.sleep(30)
-        else:
-            states[addr] = state
-            del pending[addr]
+    count = int(os.environ.get("EB_PROBE_WORKERS", "3"))
+    if not 1 <= count <= 16:
+        raise ValueError("EB_PROBE_WORKERS must be 1..16")
+    active = {}
+    retry = {}
+    last_report = -float("inf")
+    with ProcessPoolExecutor(count, mp_context=multiprocessing.get_context("fork"),
+                             initializer=init_probe_pool, initargs=(game, image, units)) as pool:
+        while pending:
+            now = time.monotonic()
+            for addr, deps in pending.items():
+                if len(active) >= count:
+                    break
+                if states[addr] == "inflight" or retry.get(addr, 0) > now:
+                    continue
+                if not all(states[d] == "verified" for d in deps):
+                    continue
+                name = transfers[addr].name if addr in transfers else f"leaf_{addr:06x}"
+                with db:
+                    db.execute("update routines set status='running' where game=? and address=?", (game, addr))
+                states[addr] = "inflight"
+                active[pool.submit(run_probe, name)] = addr, name
+            if not active:
+                if retry:
+                    time.sleep(max(0, min(retry.values())-now))
+                    continue
+                with db:
+                    db.executemany("update routines set status='blocked',reason='unverified dependency' "
+                                   "where game=? and address=?", [(game, a) for a in pending])
+                break
+            if now-last_report >= 5:
+                report(db, "Running isolated probes.")
+                last_report = now
+            done, _ = wait(active, return_when=FIRST_COMPLETED)
+            for future in done:
+                addr, name = active.pop(future)
+                state, result = future.result()
+                cases, digest = 0, ""
+                if state == "verified":
+                    cases, digest = result
+                    parent = git("rev-parse", ref)
+                    with worker_worktree(parent) as folder:
+                        result = publish(folder, ref, parent, game, units[name], cases, digest)
+                if state == "timeout":
+                    retries, = db.execute("select timeouts from routines where game=? and address=?",
+                                          (game, addr)).fetchone()
+                    state = "failed" if retries else "cooldown"
+                    db.execute("update routines set timeouts=timeouts+1 where game=? and address=?", (game, addr))
+                with db:
+                    db.execute("update routines set status=?,reason=?,cases=?,thumb_sha256=? where game=? and address=?",
+                               (state, result, cases, digest, game, addr))
+                print(game, name, state, cases, result, flush=True)
+                states[addr] = state
+                if state == "cooldown":
+                    retry[addr] = time.monotonic()+30
+                else:
+                    retry.pop(addr, None)
+                    del pending[addr]
+    report(db, f"{game} probe sweep complete.")
 
 
 def watch_key():
