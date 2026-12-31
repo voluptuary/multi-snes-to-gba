@@ -46,6 +46,13 @@ mixed-width joins rejected. Run the commands in PROGRESS.md plus
   before following this dispatch. The foreground specialization in
   docs/collection-intros.md covers only selected scripts.
 
+## Assignment B continuation
+
+See `docs/native-sprite-hardware.md` for the corrected OBSEL contract.
+Keep $C0:8D92 hardware-blocked until caller, tile resolution, publication
+and linked display equivalence are proven. Do not reuse the original
+branch's reversed size/base fields.
+
 ## Astra continuation, 2026-12-30
 
 The growth and tracked pipeline work below landed in `6c24213` and

@@ -2146,3 +2146,37 @@ The development cartridge hashes match the previous section. The links
 passed 3,759 standalone and 1,410 probe frame comparisons, 1,152 walk
 frames per title and 129 reset cases per title per link. These checks
 cover the current development routes. Full gameplay remains unverified.
+
+## 2026-12-31 — sprite configuration hardware investigation
+
+Both verified patches: `$C0:8D92` preserves P, narrows M to 8, stores A.low
+to DBR-relative `$000E`, then writes the same byte to `$00:2101`, restores P
+and returns. Static C0 callers at `$C0:0046` and `$C0:196E` load `$0062`
+(M16/X16 at the call); checked trace reports M8/X16 at the stores. Runtime
+SNES9x watches on both patched images observed the first reachable invocation
+with A.low `$61`, DBR `$7E`, PBR `$C0`, M8/X16. The `$7E:000E` byte store at
+`$C0:8D95` preceded `$00:2101` at `$C0:8D98` in the same frame and VCount:
+EBBR frame 61/VCount 238; EBGSB frame 60/VCount 235 (NTSC VBlank). The
+runtime caller is not identified, so no ledger entry or live-caller claim was
+added.
+
+The original assignment B branch (before correcting its reversed size and
+tile base fields) added `eb_sprite_native_configure`, a GBA OBJ adapter, host
+boundary/guard tests and execution checks against both actual
+linked menu/probe Thumb images. A deliberately corrupted large-size descriptor
+fails the independent expected-record check. The linked image hashes were
+`150e2d02482a5d12205c7a6ecdf5e0f29d5aa8b5aaf1eab4fadaf5154900feca`
+(file menu) and
+`5e1a983cc68dcfcd0e22a14cd1a30e9a27502d5cdd2b5595db7f899a05230fd8`
+(standalone probe). Full `make collection-check` passed, including the 252
+Python tests (one skipped), source watches, linked adapter checks, both
+cartridge replays and existing fidelity checks.
+
+This does not bind the translated `$C0:8D92` call to the adapter, resolve
+source tile base/name metadata to converted GBA OBJ tiles, publish this path
+on a reachable gameplay route, or compare source and linked pixels for the
+effect. The opening display currently renders characters with BG tilemaps.
+`$C0:B039` statically writes A.low then X.low to `$2130/$2131`; direct C2
+callers set A=0/X=$3F. No such helper writes were observed in 2,000 reset
+frames per patch. Color math remains blocked, as do all routes and inputs not
+covered above.

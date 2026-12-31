@@ -259,7 +259,7 @@ def link(cart, logo, *, party=None):
          "-nostdlib", "-fno-jump-tables", "-Wall", "-Wextra", "-Werror", "-Ibuild/native",
          "-DEB_COMPILED_FIELD",
          "-Wl,-T,port/gba/gba.ld", "port/gba/crt0.s", "port/gba/eb_launcher.c",
-         "port/gba/eb_menu_probe.c", "port/eb_file_menu.c", "port/eb_reset_state.c",
+         "port/gba/eb_menu_probe.c", "port/eb_sprite.c", "port/eb_file_menu.c", "port/eb_reset_state.c",
          "port/eb_save.c", "port/eb_party.c", "port/eb_intro.c", "port/gba/eb_intro_video.c",
          "port/gba/eb_lamp_battle.c", "-lgcc", "-o", elf],
         cwd=ROOT, check=True)

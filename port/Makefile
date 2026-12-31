@@ -15,7 +15,7 @@ OBJS   := $(patsubst $(GEN)/%.c,$(OBJ)/%.o,$(SRC)) $(patsubst core/%.c,$(OBJ)/co
 $(GEN)/libsmas.so: $(OBJS)
 	$(CC) -shared -o $@ $^
 
-EB_HAL := eb_reset_state.c eb_save.c eb_file_menu.c eb_party.c eb_intro.c
+EB_HAL := eb_reset_state.c eb_save.c eb_file_menu.c eb_party.c eb_intro.c eb_sprite.c
 EB_FIELD := -DEB_COMPILED_FIELD -I../build/native
 .PHONY: contracts reset-check reset-thumb-check menu-check menu-probe menu-probe-check
 contracts:
