@@ -114,6 +114,19 @@ def probe(folder, game, image, units, name, broken=False):
         if not count:
             raise ProbeError("no transfer cases")
         return count, machine.digest
+    if isinstance(units[name][0], engineering_rules.Rule):
+        rule, code, answer = units[name]
+        if broken:
+            code = rule.negative(answer)
+        passed, detail = engineering_rules.verify(folder, game, image, rule, code)
+        if broken:
+            if passed:
+                raise ProbeError(f"negative control unexpectedly passed: {detail}")
+            raise ProbeError(f"{name}: expected (negative control), got ({detail})")
+        if not passed:
+            raise ProbeError(detail)
+        cases, digest, _links = detail
+        return cases, digest
     # Emit only the selected unit and its transitive dependency closure.
     selected = {}
 
@@ -395,7 +408,12 @@ def task_cards(ranking):
                                   "Require nonzero comparisons and passing negative controls.")
 
 
-def report(db, note):
+_DEFAULT_STATUS = object()
+
+
+def report(db, note, *, status_path=_DEFAULT_STATUS):
+    if status_path is _DEFAULT_STATUS:
+        status_path = STATUS
     lines = ["# Native routine batch", "", note, "",
              "Purpose: current isolated routine inventory and batch state.",
              "Isolated Thumb vs SNES9x; not cartridge or full-game verification.",
@@ -457,9 +475,11 @@ def report(db, note):
         for index, group in enumerate(ranking[:12], 1):
             counts = "|".join(str(group["titles"].get(game, 0)) for game in titles)
             lines.append(f"|{index}|{group['blocker']}|{group['routines']}|{counts}|")
-    tmp = STATUS.with_suffix(".md.tmp")
+    if status_path is None:
+        return
+    tmp = Path(status_path).with_suffix(".md.tmp")
     tmp.write_text("\n".join(lines)+"\n")
-    tmp.replace(STATUS)
+    tmp.replace(status_path)
 
 
 def init_probe_pool(game, image, units):
@@ -474,8 +494,41 @@ def run_probe(name):
         return bounded(deadline, probe, Path(tmp), game, image, units, name)
 
 
+def load_recipe_units(db, game, image, transfers):
+    """Accepted engineering recipes become compiler-readable probe units."""
+    try:
+        accepted = db.execute(
+            "select e.address,e.games,r.answer from engineering e join recipes r on r.id=e.id "
+            "where e.status='probe passed'").fetchall()
+    except sqlite3.Error:
+        return {}
+    if not accepted:
+        return {}
+    graph = analyze(image)
+    units_raw, summary = discover(image, graph, include_heuristic=False)
+    rows = list(inventory(image, graph, units_raw, summary, transfers))
+    candidates = {r.start: r for r in engineering_rules.discover(image, graph, rows)}
+    out = {}
+    for addr, games, answer in accepted:
+        if game not in games.split(","):
+            continue
+        rule = candidates.get(addr)
+        if rule is None:
+            continue
+        out[f"rule_{addr:06x}"] = (rule, rule.render(answer), answer)
+    return out
+
+
 def process(db, ref, game, image, units, transfers):
     units = units | {row.name: (row, row.emit(), ()) for row in transfers.values()}
+    recipe_units = load_recipe_units(db, game, image, transfers)
+    units = units | recipe_units
+    if recipe_units:
+        names = {int(name.split("_")[1], 16) for name in recipe_units}
+        with db:
+            db.execute("update routines set status='pending',reason='accepted engineering recipe' "
+                       "where game=? and status in ('untested','needs framework','blocked') "
+                       "and address in (%s)" % ",".join("?"*len(names)), (game, *sorted(names)))
     rows = db.execute("select address,callees,status from routines where game=? order by size,address",
                       (game,)).fetchall()
     states = {addr: state for addr, _, state in rows}
@@ -499,6 +552,8 @@ def process(db, ref, game, image, units, transfers):
                 if not all(states[d] == "verified" for d in deps):
                     continue
                 name = transfers[addr].name if addr in transfers else f"leaf_{addr:06x}"
+                if name not in units and f"rule_{addr:06x}" in units:
+                    name = f"rule_{addr:06x}"
                 with db:
                     db.execute("update routines set status='running' where game=? and address=?", (game, addr))
                 states[addr] = "inflight"
@@ -624,9 +679,17 @@ def main():
     parser.add_argument("--continuous", action="store_true")
     parser.add_argument("--engineering", action="store_true", help="enable compiler and hardware proposals")
     mode = parser.add_mutually_exclusive_group(required=True)
-    for option in ("preflight", "inventory", "run", "resume"):
+    for option in ("preflight", "inventory", "run", "resume", "self-test"):
         mode.add_argument("--"+option, action="store_true")
     args = parser.parse_args()
+    if args.self_test:
+        rows = workers.self_test_routes()
+        ok = True
+        for route, passed, detail in rows:
+            status = "PASS" if passed else "FAIL"
+            print(f"{status} {route}: {detail}", flush=True)
+            ok = ok and passed
+        return 0 if ok else 1
     if args.engineering and not (args.agents or args.preflight or args.inventory):
         parser.error("--engineering requires --agents, --preflight or --inventory")
     if args.continuous and not (args.agents and (args.run or args.resume)):
@@ -701,11 +764,19 @@ def main():
                     db.executemany("insert into routines(game,address,size,callers,callees,hardware,status,reason)"
                                    " values(?,?,?,?,?,?,?,?)", [(game, *row) for row in rows])
         if args.engineering:
-            engineering = Engineering(db, ref, images, candidates, worker_worktree, bounded, git, report)
+            unlocks = {}
+            for group in blocker_ranking(db):
+                match = re.match(r'\$([0-9A-F]{6})', group["blocker"])
+                if match:
+                    addr = int(match.group(1), 16)
+                    unlocks[addr] = max(unlocks.get(addr, 0), group["routines"])
+            engineering = Engineering(db, ref, images, candidates, worker_worktree, bounded, git, report, unlocks=unlocks)
         if args.inventory:
             report(db, "Inventory only (`build/routine-batch/inventory.sqlite`). No jobs dispatched. "
                    "Both titles passed two positive probes and rejected the broken third probe. "
-                   "Local capacity and hang simulations passed. No model jobs started.")
+                   "Local capacity and hang simulations passed. No model jobs started.",
+                   status_path=OUT / "inventory-status.md")
+            print(f"Inventory status: {OUT / 'inventory-status.md'} (STATUS.md unchanged)", flush=True)
             return
         if args.agents:
             checkpoint(db)

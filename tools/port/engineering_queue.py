@@ -36,7 +36,7 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
 
 
 class Engineering:
-    def __init__(self, db, ref, images, candidates, worktree, bounded, git, report):
+    def __init__(self, db, ref, images, candidates, worktree, bounded, git, report, unlocks=None):
         self.db, self.ref, self.images = db, ref, images
         self.worktree, self.bounded, self.git, self.report = worktree, bounded, git, report
         self.tasks = {}
@@ -56,10 +56,18 @@ class Engineering:
             for rule, games in grouped.items():
                 key = sha256(repr((rule, games)).encode()).hexdigest()
                 self.tasks[key] = rule, games
-                priority = 0 if rule.start in rules.PRIORITY.values() else (
-                    1 if rule.start == 0xc0b039 else 2+len(rule.instructions))
+                unlock = (unlocks or {}).get(rule.start, 0)
+                priority = (-unlock, 0 if rule.start in rules.PRIORITY.values() else (
+                    1 if rule.start == 0xc0b039 else 2+len(rule.instructions)))
                 db.execute("insert or ignore into engineering(id,lane,address,games,priority) values(?,?,?,?,?)",
-                           (key, rule.lane, rule.start, ",".join(games), priority))
+                           (key, rule.lane, rule.start, ",".join(games), priority[0]*1000 + priority[1]))
+            if unlocks is not None:
+                for rule, _ in grouped.items():
+                    unlock = unlocks.get(rule.start, 0)
+                    priority = (-unlock, 0 if rule.start in rules.PRIORITY.values() else (
+                        1 if rule.start == 0xc0b039 else 2+len(rule.instructions)))
+                    db.execute("update engineering set priority=? where address=? and lane=?",
+                               (priority[0]*1000 + priority[1], rule.start, rule.lane))
             if set(self.tasks) != {k for k, in db.execute("select id from engineering")}:
                 raise RuntimeError("engineering inventory changed; refresh required")
         self.last = None
