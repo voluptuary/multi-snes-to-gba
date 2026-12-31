@@ -150,10 +150,18 @@ def native_result(machine, name, a, x, y, words, d, flags):
 
 
 def compare(game: str, machine: Thumb, candidate, cases, *, rebuilt=None) -> int:
+    widths = candidate[0].entry_m
+    if len(widths) > 1:
+        cases = tuple(cases)
+    return sum(compare_width(game, machine, candidate, cases, width, rebuilt) for width in widths)
+
+
+def compare_width(game, machine, candidate, cases, width, rebuilt):
     leaf, _, slots = candidate
     slots = leaf.addresses(slots, PROBE_D)
     name = f"leaf_{leaf.start:06x}"
-    with source_calls(game, leaf.start, leaf.ret, set_flags=leaf.frameless, rebuilt=rebuilt) as (ram, invoke):
+    with source_calls(game, leaf.start, leaf.ret, set_flags=leaf.frameless or width == 8,
+                      entry_m8=width == 8, rebuilt=rebuilt) as (ram, invoke):
         count = 0
         for a, x, y, inputs in cases:
             if len(inputs) != len(slots):
@@ -166,7 +174,7 @@ def compare(game: str, machine: Thumb, candidate, cases, *, rebuilt=None) -> int
                         *(int.from_bytes(ram[p:p+2], "little") for p in slots))
             actual = native_result(machine, name, a, x, y, inputs, source["d"], flags)
             if source["m8"] or actual != expected:
-                raise ProbeError(f"{game} {name} A={a:#06x} X={x:#06x} Y={y:#06x} "
+                raise ProbeError(f"{game} {name} M{width} A={a:#06x} X={x:#06x} Y={y:#06x} "
                                  f"flags={flags:#04x} words={inputs}: expected {expected}, got {actual}")
             count += 1
         if count < (16 if leaf.frameless else 1):

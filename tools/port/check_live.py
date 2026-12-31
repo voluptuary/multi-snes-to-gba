@@ -29,13 +29,15 @@ REQUIRED = {
              0xc49ca8: 17, 0xc4fd45: 1, 0xc08e9a: 264, 0xc0914b: 167,
              0xc0915b: 871, 0xc09231: 663, 0xc45f7b: 158, 0xc08ff7: 4383,
              0xc09032: 1585, 0xf8f0bd: 286, 0xc1dd4d: 3, 0xc1003c: 1, 0xef0262: 1,
-             0xc1d08b: 164},
+             0xc1d08b: 164, 0xc088a5: 481, 0xc0879d: 64, 0xc43caa: 55, 0xc3e4ca: 37,
+             0xc0ae34: 25, 0xc3e4d4: 13, 0xc0886c: 4, 0xc0887a: 2},
     "ebgsb": {0xc06aca: 3, 0xc06b3d: 6, 0xc064e3: 6, 0xc06537: 1, 0xc0654e: 1,
               0xc0404f: 1060, 0xc054c9: 410, 0xc14012: 15, 0xc14049: 15,
               0xc00434: 1920, 0xc4fb42: 4, 0xc00aa1: 6,
                0xc064d4: 1, 0xc44e44: 18, 0xc49ca8: 3, 0xc4fd45: 1,
                0xc08e9a: 124, 0xc0914b: 4990, 0xc0915b: 8324, 0xc09231: 4886, 0xc45f7b: 93,
-               0xc08ff7: 1979, 0xc09032: 7192, 0xc1d08b: 80},
+               0xc08ff7: 1979, 0xc09032: 7192, 0xc1d08b: 80, 0xc0879d: 109,
+               0xc3e4ca: 20, 0xc0ae34: 12, 0xc43caa: 8, 0xc0886c: 7, 0xc3e4d4: 3, 0xc0887a: 3},
 }
 ANCHORS = {"ebbr": (0xc49e58, 4309), "ebgsb": (0xc1ff2a, 389)}
 NESTED = {0xc06aca: {0xc064e3}, 0xc06b3d: {0xc064e3, 0xc06537, 0xc0654e}}
@@ -46,13 +48,22 @@ def word(ram, addr):
 
 
 def caller_site(image, ram, pc, stack, ret):
-    """Verify the stacked return points back to a direct call in this patch."""
+    """Verify the stacked return and the complete supported call path."""
     long = ret == "RTL"
     if ret not in ("RTS", "RTL") or not 0 <= stack <= 0x1fff-(3 if long else 2):
         raise ProbeError(f"${pc:06X}: invalid {ret} caller stack ${stack:04X}")
     bank = ram[stack+3] if long else pc >> 16
     # Both instructions push the address of the final operand byte.
     offset = word(ram, stack+1) - (3 if long else 2)
+    # HiROM $80:9951 mirrors $C0:9951. This JSL dispatches through
+    # JMP [$0A5A]; the straight-line handler tail-jumps without a new push.
+    if long and (bank, offset, pc) == (0x80, 0x9951, 0xc0887a):
+        if (image[0x9951:0x9955] != bytes.fromhex("22 9e 9d c0")
+                or image[0x9d9e:0x9da1] != bytes.fromhex("dc 5a 0a")
+                or bytes(ram[0xa5a:0xa5d]) != bytes.fromhex("bb 9f c0")
+                or image[0x9fbb:0x9fc8] != bytes.fromhex("b7 80 c8 c8 84 94 eb aa eb 5c 7a 88 c0")):
+            raise ProbeError("$809951: unverified dispatch to $C0887A")
+        return "$809951"
     if bank < 0xc0 or offset < 0:
         raise ProbeError(f"${pc:06X}: unsupported caller ${bank:02X}:{offset:04X}")
     addr = (bank << 16) | offset
@@ -250,10 +261,14 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
                 return True
             r, ram = emu.regs(), emu.wram
             where = f"{game} {scene}+{tick} keys={keys} ${pc:06X}"
+            widths = slots[pc][0].entry_m if pc in slots else (16,)
             if (r["pbpc"] != pc or r["e"] or r["db"] != 0x7e or r["p"] & 8
-                    or r["m8"] or r["x8"] or not 0x100 <= r["d"] < 0x1ff0):
+                    or (8 if r["m8"] else 16) not in widths or r["x8"] or not 0x100 <= r["d"] < 0x1ff0):
                 raise ProbeError(f"{where}: invalid live contract {r}")
-            if pc in entry:
+            # A shared RTS/RTL can be an independent entry or the end of
+            # the active call. Only a new stack frame is another invocation.
+            returning = (active and pc in entry[active[-1][0]] and active[-1][1]["s"] == r["s"])
+            if pc in entry and not returning:
                 if (active and active[-1][0] < pc and entry[pc] <= entry[active[-1][0]]
                         and active[-1][1]["s"] == r["s"]):
                     continue  # Checked as part of the complete outer function.
@@ -293,7 +308,9 @@ def play(emu, game, image, automatic, machine, carts, report, *, probes_only=Fal
                             inputs.update(script=unpack_from("<I", ram, r["d"]+14)[0])
                     results = {cart.digest: linked_result(cart, pc, r, ram) for cart in carts}
                 active.append((pc, r, inputs, results, where))
-                continue
+                if pc not in entry[pc]:
+                    continue
+                # A bare RTS/RTL has one watch that is both entry and exit.
             if not active:
                 raise ProbeError(f"{where}: unmatched return")
             start, before, inputs, results, origin = active.pop()

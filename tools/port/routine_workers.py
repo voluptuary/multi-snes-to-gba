@@ -173,7 +173,7 @@ def request(folder, model, unit, diagnostic):
     prompt = (
         "Simplify this generated ARM7TDMI C leaf for readability. Only return the complete C function "
         "as plain text, no tools or explanation. Preserve the exact signature, every observable out "
-        "word (including NVZC) and 16-bit wrap. M16 X16 DBR=7E. Only stdint.h types, straight-line "
+        "word (including NVZC) and 16-bit wrap. Normalized M16 X16 DBR=7E. Only stdint.h types, straight-line "
         "arithmetic, literal indices; no calls, comments, loops, pointer arithmetic or nested braces. "
         "Build flags include -Wall -Wextra -Werror. Explicitly discard unused inputs with (void)first; etc. "
         "Example: uint16_t example(uint16_t a, uint16_t *out) { out[3] = a; return a; }\n"

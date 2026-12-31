@@ -2016,3 +2016,18 @@ $C0:8EED/$C0:8F15 descending copy/fill checks (64/68 per patch) now
 scheduled in the batch. `make` and 242 port tests passed. This leaves
 1,662 untested and 131 hardware-framework entries out of 1,929 discovered.
 Not full discovery, live caller coverage, cartridge execution or game completion.
+
+## 2026-12-31 — normalized accumulator entry contracts
+
+Both patches: $C0:DD53 and $C1:DD7C enter M8; $C1:ACF8, $C3:E4CA,
+$C3:E4D4 and $C4:3CAA have both M8 and M16 callers. Require X16 and
+an initial REP #$30/#$31 for M8, retaining hidden B. Replay every observed
+entry width separately. Isolated combined Thumb vs SNES9x: EBBR 78/998
+(97,504 cases), EBGSB 70/931 (86,849). 1,781 entries still outstanding.
+
+Separate live scalar replays on the existing opening routes matched 9,707
+calls across 37 entries for EBBR and 39,768 across 29 for EBGSB. Pinned
+15 new title-specific call counts. The $C0:887A replay requires the exact
+$80:9951 mirrored JSL, $C0:9D9E indirect jump, live $0A5A pointer and
+$C0:9FBB handler through its tail jump. `make` and 244 port tests passed.
+These are host probes, not full-game or linked-cartridge verification.

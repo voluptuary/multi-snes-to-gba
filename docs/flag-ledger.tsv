@@ -289,3 +289,14 @@ $F3:99D8	ebbr_leaf_f399d8_probe	16	16	$7E	$F3	verified
 $F8:B32D	ebbr_leaf_f8b32d_probe	16	16	$7E	$F8	verified
 $F8:B335	ebbr_leaf_f8b335_probe	16	16	$7E	$F8	verified
 $F3:AC9F	ebgsb_leaf_f3ac9f_probe	16	16	$7E	$F3	verified
+# Both patches: initial REP normalizes M before use. Each listed entry width probed.
+$C0:DD53	eb_both_leaf_c0dd53_probe	8	16	$7E	$C0	verified
+$C1:DD7C	eb_both_leaf_c1dd7c_probe	8	16	$7E	$C1	verified
+$C1:ACF8	eb_both_leaf_c1acf8_probe	8	16	$7E	$C1	verified
+$C1:ACF8	eb_both_leaf_c1acf8_probe	16	16	$7E	$C1	verified
+$C3:E4CA	eb_both_leaf_c3e4ca_probe	8	16	$7E	$C3	verified
+$C3:E4CA	eb_both_leaf_c3e4ca_probe	16	16	$7E	$C3	verified
+$C3:E4D4	eb_both_leaf_c3e4d4_probe	8	16	$7E	$C3	verified
+$C3:E4D4	eb_both_leaf_c3e4d4_probe	16	16	$7E	$C3	verified
+$C4:3CAA	eb_both_leaf_c43caa_probe	8	16	$7E	$C4	verified
+$C4:3CAA	eb_both_leaf_c43caa_probe	16	16	$7E	$C4	verified

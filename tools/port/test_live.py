@@ -8,6 +8,23 @@ from tools.port.routine_probe import ProbeError
 
 
 class LiveTests(TestCase):
+    def test_mirrored_dispatch_requires_exact_handler_and_pointer(self):
+        image = bytearray(65536)
+        ram = bytearray(8192)
+        ram[0x1ffd:] = bytes.fromhex("54 99 80")
+        ram[0xa5a:0xa5d] = bytes.fromhex("bb 9f c0")
+        image[0x9951:0x9955] = bytes.fromhex("22 9e 9d c0")
+        image[0x9d9e:0x9da1] = bytes.fromhex("dc 5a 0a")
+        image[0x9fbb:0x9fc8] = bytes.fromhex("b7 80 c8 c8 84 94 eb aa eb 5c 7a 88 c0")
+        args = image, ram, 0xc0887a, 0x1ffc, "RTL"
+        self.assertEqual(live.caller_site(*args), "$809951")
+        for buf, pos in ((ram, 0xa5a), (image, 0x9951), (image, 0x9d9e),
+                         (image, 0x9fbb), (image, 0x9fc5)):
+            buf[pos] ^= 1
+            with self.assertRaises(ProbeError):
+                live.caller_site(*args)
+            buf[pos] ^= 1
+
     def test_watch_batches_reserve_anchor_and_linked_pairs_once(self):
         isolated = {str(i): (SimpleNamespace(start=i, end=i+20, exits=()), "", ()) for i in range(12)}
         with (patch.object(live, "MAXWATCH", 9),

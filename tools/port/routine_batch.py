@@ -228,9 +228,10 @@ def publish(folder, ref, parent, game, unit, cases, digest):
     leaf, code, _ = unit
     if "rom_" in code or "static const" in code:
         return "local only: embedded table"
-    width = 8 if isinstance(leaf, Transfer) and leaf.m8 else 16
-    header = (f"// SRC: ${leaf.start >> 16:02X}:{leaf.start & 65535:04X} | ENTRY M={width} X=16"
-              f" | DBR=$7E PBR=${leaf.start >> 16:02X} | isolated probe ABI\n#include <stdint.h>\n")
+    widths = ((8 if leaf.m8 else 16),) if isinstance(leaf, Transfer) else leaf.entry_m
+    header = "".join(f"// SRC: ${leaf.start >> 16:02X}:{leaf.start & 65535:04X} | ENTRY M={width} X=16"
+                     f" | DBR=$7E PBR=${leaf.start >> 16:02X}\n" for width in widths)
+    header += "// Isolated probe ABI\n#include <stdint.h>\n"
     if not isinstance(leaf, Transfer):
         header += "".join(child.signature+";\n" for child in leaf.callees.values())
     path = f"port/probes/{game}/{leaf.start:06x}.c"

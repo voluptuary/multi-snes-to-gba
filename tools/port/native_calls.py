@@ -63,11 +63,16 @@ class CallGraph:
 
     def scan(self, address):
         contracts = self.contracts.get(address, ())
-        if len(contracts) != 1 or any(m or x for _, m, x in contracts):
+        start = pc = address-0xc00000
+        # REP runs before any operand reads A. Switching from M8 preserves
+        # the hidden B byte, so the normalized input is always the full word.
+        # X8 is different: the caller has already discarded both high bytes.
+        widths = tuple(sorted({8 if m else 16 for _, m, _ in contracts}))
+        if (len({op for op, _, _ in contracts}) != 1 or any(x for _, _, x in contracts)
+                or (8 in widths and self.image[start:start+2] not in (b"\xc2\x30", b"\xc2\x31"))):
             raise UnsupportedLeaf("ambiguous or non-16-bit caller")
         call, _, _ = next(iter(contracts))
         ret = "RTL" if call == "JSL" else "RTS"
-        start = pc = address-0xc00000
         sites = self.edges[address] = {}
         furthest = start
         exits = []
@@ -101,7 +106,7 @@ class CallGraph:
         prefix = self.image[start:start+3]
         candidate = probe_leaf(address, pc+0xc00000, ret, frameless=prefix != b"\xc2\x31\x0b",
                                bare=not prefix.startswith(b"\xc2\x31"))
-        candidate = replace(candidate, exits=tuple(exits))
+        candidate = replace(candidate, exits=tuple(exits), entry_m=widths)
         # Require agreement with the independent disassembler, including
         # immediate widths. A missed call must never become operand data.
         decoded = decode(self.image, candidate)

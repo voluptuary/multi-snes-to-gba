@@ -104,6 +104,20 @@ class NativeCalls(TestCase):
         self.assertEqual(first["contracts"], {"JSL M16/X16": 1, "JSL M8/X16": 1})
         self.assertEqual(summary["missing_required"], {"$C00130": first["reason"]})
 
+    def test_normalize_only_proven_accumulator_widths(self):
+        # Two JSL sites, first M16, second M8. REP #$31 observes the
+        # complete B:A before any operation and clears incoming carry.
+        parent = "22 30 01 c0 e2 20 22 30 01 c0 c2 20 6b"
+        image, graph = program(parent, "c2 31 69 01 00 6b")
+        units, summary = plan(image, graph, (0xc00130,))
+        self.assertEqual(units["leaf_c00130"][0].entry_m, (8, 16))
+        self.assertEqual(summary["routines"]["leaf_c00130"]["entry_m"], [8, 16])
+        for root, child in ((parent, "ea c2 31 6b"), (parent, "c2 10 6b"),
+                            (parent.replace("e2 20", "e2 10"), "c2 31 6b")):
+            image, graph = program(root, child)
+            with self.assertRaises(UnsupportedLeaf):
+                CallGraph(image, graph.insns).resolve(0xc00130)
+
     def test_nested_return_width_repairs_caller_immediate_and_subsequent_call(self):
         # Root enters a short call M8. Its child widens A before the
         # grandchild, which consumes a word immediate and forces X8.

@@ -39,6 +39,7 @@ class Leaf:
     exits: tuple[int, ...] = ()  # Reachable return opcodes, not call continuations.
     word_views: frozenset[int] = frozenset()  # Unaligned views of adjacent scalar words.
     dp_args: tuple[int, ...] = ()  # Read-only words relative to *incoming* D, after scalar slots.
+    entry_m: tuple[int, ...] = (16,)  # Observed callers; REP normalizes A before any use.
 
     def addresses(self, slots, direct_page):
         return slots + tuple(direct_page+offset for offset in self.dp_args)

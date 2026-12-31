@@ -71,7 +71,8 @@ def plan(image, graph, required, *, transfers=None):
                            exits=[f"${pc:06X}" for pc in leaf.exits],
                            word_views=[f"$7E:{a:04X}" for a in sorted(leaf.word_views)],
                            caller_words=[f"D+${offset:02X}" for offset in leaf.dp_args],
-                           return_kind=leaf.ret, m=16, x=16, dbr="$7E", pbr=f"${leaf.start >> 16:02X}",
+                           return_kind=leaf.ret, entry_m=list(leaf.entry_m), m=16, x=16,
+                           dbr="$7E", pbr=f"${leaf.start >> 16:02X}",
                            max_dp_bytes=leaf.frame_bytes, words=[f"$7E:{a:04X}" for a in slots],
                            source_sha256=sha256(image[leaf.start-0xc00000:leaf.end-0xc00000]).hexdigest(),
                            unit_sha256=unit.hexdigest(), callees=[f"${p:06X}" for p in leaf.callees])
