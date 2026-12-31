@@ -370,7 +370,8 @@ def stats(db):
 def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, report):
     with db:
         for game, addr in db.execute("select game,address from routines where status='verified'"):
-            if eligible(plans[game][0][f"leaf_{addr:06x}"]):
+            unit = plans[game][0].get(f"leaf_{addr:06x}")
+            if unit and eligible(unit):
                 db.execute("insert or ignore into jobs(game,address) values(?,?)", (game, addr))
     while True:
         wake = []

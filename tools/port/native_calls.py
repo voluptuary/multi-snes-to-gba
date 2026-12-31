@@ -23,7 +23,8 @@ def bind_probe(image: bytes, leaf: Leaf):
     for _, op, mode, address in decode(image, leaf):
         if mode == "abs" and op not in ("JMP", "JSR"):
             cells.add(address)
-        elif frame and op == "LDA" and mode == "dp" and frame <= address < frame+16:
+        elif ((frame or leaf.bare) and mode == "dp" and frame <= address < frame+16
+              and op in ("LDA", "LDX", "LDY", "ADC", "SBC", "CMP", "CPX", "CPY", "AND", "ORA", "EOR")):
             # Host and live contracts both leave sixteen readable bytes
             # above incoming D. No stores, indirect pointers or wraparound.
             arguments.add((address-frame) & ~1)

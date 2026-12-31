@@ -1991,3 +1991,28 @@ stop and the combined save check passed. The aggregate gate is pending
 the next clean run. Host make, contracts and reset verification passed.
 Reviewed `8b64c7b` rotate tests, `c317154` ABI documentation and
 `523a301` source and patch instructions.
+
+## 2026-12-31 — expanded scalar ABI and routine inventory
+
+The first unattended simplification pass finished 43 jobs on already
+compiled routines (14 DeepSeek, 14 Iceman, 15 cache hits). Those are not
+43 additional ports. The batch now reports outstanding inventory entries,
+not only the end of the eligible queue, and writes every known entry,
+dependency, hardware candidate, diagnostic and test count to
+`build/routine-batch/routines.tsv`.
+
+Reached 24 additional title-specific scalar probe entries. Both patches:
+return-only and REP/return targets $C0:6A8B, $C0:6A8E, $C0:8C53, $C1:E1A2
+and $C4:E366; byte logic and status/index transitions $C0:879D, $C0:886C,
+$C0:887A, $C0:88A5 and $C0:AE34. REP #$31 after byte operations:
+EBBR $F3:99D8 and EBGSB $F3:AC9F. EBBR $F8:B32D and $F8:B335 read
+incoming D+4 for chained ADC/SBC. M16/X16 probe entry, DBR $7E, PBR by
+entry; SEP #$30 discards high X/Y, not hidden B. PLP restores arithmetic
+flags and widths without recovering discarded index bits.
+
+Fresh combined Thumb objects compared with patched SNES9x: EBBR 72 entries
+and 86,166 cases; EBGSB 64 and 75,511. These include the existing
+$C0:8EED/$C0:8F15 descending copy/fill checks (64/68 per patch) now
+scheduled in the batch. `make` and 242 port tests passed. This leaves
+1,662 untested and 131 hardware-framework entries out of 1,929 discovered.
+Not full discovery, live caller coverage, cartridge execution or game completion.

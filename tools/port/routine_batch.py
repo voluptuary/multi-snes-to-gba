@@ -1,6 +1,7 @@
 """Local, deterministic ARM7TDMI routine queue with optional isolated workers."""
 import argparse
-from collections import defaultdict
+import csv
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 from fcntl import flock, LOCK_EX, LOCK_NB
 from hashlib import sha256
@@ -18,6 +19,8 @@ import time
 from tools.disasm.opcodes import TERMINATORS
 from tools.port.earthbound_profile import analyze
 from tools.port import routine_workers as workers
+from tools.port.check_transfers import check_transfer
+from tools.port.native_transfer import Transfer, discover_transfers, save_bindings
 from tools.port.recompile import compare, discover, probe_cases
 from tools.port.reset_contracts import ROOT, verified_images
 from tools.port.routine_probe import ProbeError
@@ -29,7 +32,7 @@ OUT = ROOT / "build/routine-batch"
 STATUS = ROOT / "STATUS.md"
 
 
-def inventory(image, graph, units, summary):
+def inventory(image, graph, units, summary, transfers=None):
     """Walk each known entry without following calls. Sizes count owned CFG bytes."""
     entries = {int(key[1:], 16)-BASE for key in summary["excluded"]} | {
         leaf.start-BASE for leaf, _, _ in units.values()}
@@ -83,6 +86,10 @@ def inventory(image, graph, units, summary):
             calls = set(leaf.callees)
         reason = summary["excluded"].get(f"${addr:06X}", "" if unit else "profile root")
         status = "needs framework" if hardware else "pending" if unit else "untested"
+        if transfers and addr in transfers:
+            if unit or hardware or calls:
+                raise RuntimeError(f"conflicting transfer ABI at ${addr:06X}")
+            size, status, reason = transfers[addr].end-addr, "pending", "pointer transfer"
         rows[start] = (size if complete or unit else None, sorted(calls), sorted(hardware), status, reason)
     for start, (size, calls, hardware, status, reason) in rows.items():
         yield (BASE+start, size, json.dumps(sorted(parents[start])), json.dumps(calls),
@@ -90,6 +97,15 @@ def inventory(image, graph, units, summary):
 
 
 def probe(folder, game, image, units, name, broken=False):
+    if isinstance(units[name][0], Transfer):
+        row = units[name][0]
+        machine = compile_objects(folder, {}, {row.start: row})
+        path = folder / "reference.sfc"
+        path.write_bytes(image)
+        count = check_transfer(game, row, (machine,), rebuilt=path)
+        if not count:
+            raise ProbeError("no transfer cases")
+        return count, machine.digest
     # Emit only the selected unit and its transitive dependency closure.
     selected = {}
 
@@ -212,9 +228,11 @@ def publish(folder, ref, parent, game, unit, cases, digest):
     leaf, code, _ = unit
     if "rom_" in code or "static const" in code:
         return "local only: embedded table"
-    header = (f"// SRC: ${leaf.start >> 16:02X}:{leaf.start & 65535:04X} | ENTRY M=16 X=16"
+    width = 8 if isinstance(leaf, Transfer) and leaf.m8 else 16
+    header = (f"// SRC: ${leaf.start >> 16:02X}:{leaf.start & 65535:04X} | ENTRY M={width} X=16"
               f" | DBR=$7E PBR=${leaf.start >> 16:02X} | isolated probe ABI\n#include <stdint.h>\n")
-    header += "".join(child.signature+";\n" for child in leaf.callees.values())
+    if not isinstance(leaf, Transfer):
+        header += "".join(child.signature+";\n" for child in leaf.callees.values())
     path = f"port/probes/{game}/{leaf.start:06x}.c"
     # No git add or hooks on the working checkout. Only this exact C blob
     # can enter the tree; the reference, compiler output and DB never do.
@@ -225,9 +243,28 @@ def publish(folder, ref, parent, game, unit, cases, digest):
     if tree == git("rev-parse", parent+"^{tree}"):
         return "already published"
     commit = git("commit-tree", tree, "-p", parent, "-m",
-                 f"{game} ${leaf.start:06X}: {cases} scalar cases; Thumb {digest}", cwd=folder)
+                 f"{game} ${leaf.start:06X}: {cases} probe cases; Thumb {digest}", cwd=folder)
     git("update-ref", ref, commit, parent)
     return commit
+
+
+def export_inventory(db):
+    """List every entry, retaining the first diagnostic and all known direct edges."""
+    def edges(raw):
+        return ",".join(f"${addr:06X}" for addr in json.loads(raw))
+
+    path = OUT / "routines.tsv"
+    stage = path.with_suffix(".tmp")
+    with stage.open("w", newline="") as stream:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        writer.writerow(("title", "entry", "status", "bytes", "callers", "callees",
+                         "hardware", "cases", "thumb_sha256", "reason_or_commit"))
+        for game, addr, state, size, parents, calls, hw, count, digest, reason in db.execute(
+                "select game,address,status,size,callers,callees,hardware,cases,thumb_sha256,reason "
+                "from routines order by status='verified',callees!='[]',size is null,size,address,game"):
+            writer.writerow((game, f"${addr:06X}", state, size, edges(parents), edges(calls),
+                             ",".join(json.loads(hw)), count, digest, reason))
+    stage.replace(path)
 
 
 def report(db, note):
@@ -235,29 +272,31 @@ def report(db, note):
              "Isolated Thumb vs SNES9x; not cartridge or full-game verification.",
              "Compiler coverage below is independent of agent results.", ""]
     if db is not None:
+        total, passed = db.execute("select count(*), count(*) filter(where status='verified') from routines").fetchone()
+        lines += [f"**Discovered inventory: {passed}/{total} verified; {total-passed} outstanding.**",
+                  "All entries and dependencies: `build/routine-batch/routines.tsv`.", ""]
+        export_inventory(db)
         lines += [f"{key}: `{value}`  " for key, value in db.execute("select * from metadata")]
         lines += ["", "|Title|State|Routines|Cases|", "|---|---|---:|---:|"]
         for row in db.execute("select game,status,count(*),sum(cases) from routines group by game,status"):
             lines.append("|%s|%s|%d|%d|" % row)
         lines.extend(workers.stats(db))
         for row in db.execute("select game,address,status,reason from routines where status in "
-                              "('failed','running','cooldown','blocked') or reason like 'local only:%'"):
+                              "('failed','running','cooldown','blocked')"):
             lines.append("\n%s $%06X %s: %s" % row)
-        lines += ["", "## Manual review shortlist", "",
-                  "Suggestions only, not assignments. Confirm entry contracts before lifting.",
-                  "", "|Title|Entry|Bytes|Suggested review|Compiler blocker|", "|---|---|---:|---|---|"]
-        for game, addr, size, reason in db.execute(
-                "select game,address,size,reason from routines where status='untested' "
-                "and callees='[]' and size is not null and reason!='profile root' "
-                "order by size,address,game limit 12"):
-            reviewer = "iceman: annotate widths" if "caller" in reason else "astra: lowering rule"
-            lines.append(f"|{game}|${addr:06X}|{size}|{reviewer}|{reason}|")
+        blockers = Counter("needs framework" if state == "needs framework" else reason.split(": ")[-1]
+                           for state, reason in db.execute("select status,reason from routines where "
+                                                         "status in ('untested','needs framework')"))
+        lines += ["", "## Why entries are not yet testable", "",
+                  "|First blocker|Title-specific entries|", "|---|---:|"]
+        lines.extend(f"|{reason}|{count}|" for reason, count in blockers.most_common())
     tmp = STATUS.with_suffix(".md.tmp")
     tmp.write_text("\n".join(lines)+"\n")
     tmp.replace(STATUS)
 
 
-def process(db, ref, game, image, units):
+def process(db, ref, game, image, units, transfers):
+    units = units | {row.name: (row, row.emit(), ()) for row in transfers.values()}
     rows = db.execute("select address,callees,status from routines where game=? order by size,address",
                       (game,)).fetchall()
     states = {addr: state for addr, _, state in rows}
@@ -271,7 +310,7 @@ def process(db, ref, game, image, units):
                                "where game=? and address=?", [(game, a) for a in pending])
             break
         addr = min(ready, key=lambda a: bool(pending[a]))
-        name = f"leaf_{addr:06x}"
+        name = transfers[addr].name if addr in transfers else f"leaf_{addr:06x}"
         with db:
             db.execute("update routines set status='running' where game=? and address=?", (game, addr))
         report(db, "Running; interrupt with `tmux send-keys -t eb-routines C-c`.")
@@ -302,7 +341,8 @@ def process(db, ref, game, image, units):
 def watch_key():
     """Wake only on new patched input or committed compiler/discovery changes."""
     paths = ("tools/disasm", "tools/port/earthbound_profile.py", "tools/port/native_leaf.py",
-             "tools/port/native_calls.py", "tools/port/recompile.py", "tools/port/snes_to_gba.py")
+             "tools/port/native_calls.py", "tools/port/native_transfer.py",
+             "tools/port/recompile.py", "tools/port/snes_to_gba.py")
     digest = sha256(git("ls-tree", "-r", "HEAD", "--", *paths).encode())
     for name in ("01 EBBR.sfc", "02 EBGSB.sfc", "collection/ebbr/rebuilt.sfc",
                  "collection/ebgsb/rebuilt.sfc"):
@@ -316,6 +356,9 @@ def watch(db, initial, failed):
     while True:
         time.sleep(60)
         current = watch_key()
+        if current == initial:
+            report(db, f"Continuous mode: eligible queue exhausted; {failed} agent failures. "
+                   "Waiting for compiler or input changes. The full inventory is not certified.")
         if current != initial:
             time.sleep(10)
             if current == watch_key():
@@ -364,7 +407,9 @@ def main():
             units, summary = discover(image, graph, include_heuristic=False)
             if not units or len(units)+len(summary["excluded"]) != summary["direct_targets"]:
                 raise RuntimeError(f"{game} incomplete direct target inventory")
-            plans[game] = units, list(inventory(image, graph, units, summary))
+            transfers = discover_transfers(image, graph)
+            save_bindings(transfers)
+            plans[game] = units, list(inventory(image, graph, units, summary, transfers)), transfers
             preflight(game, image, units)
         if args.preflight:
             return
@@ -407,7 +452,7 @@ def main():
                     # Keep prior timestamps for rolling budgets, not per-job attempts.
                     db.execute("update calls set game=''")
                 db.executemany("insert into metadata values(?,?)", metadata.items())
-                for game, (_, rows) in plans.items():
+                for game, (_, rows, _) in plans.items():
                     db.executemany("insert into routines(game,address,size,callers,callees,hardware,status,reason)"
                                    " values(?,?,?,?,?,?,?,?)", [(game, *row) for row in rows])
         if args.inventory:
@@ -434,7 +479,7 @@ def main():
                 db.execute("delete from watch_state")
                 db.execute("insert into watch_state values(?)", (initial,))
         for game, image in images.items():
-            process(db, ref, game, image, plans[game][0])
+            process(db, ref, game, image, plans[game][0], plans[game][2])
         failed = db.execute("select count(*) from routines where status in ('failed','blocked')").fetchone()[0]
         if args.agents:
             if failed:

@@ -88,3 +88,8 @@
   bounded. Interrupted calls count toward rolling budgets but not functional
   failures. The scheduler cannot guarantee exactly-once remote inference
   when a connection breaks after the provider accepted a request.
+- Measure progress against every discovered entry; agent cleanups are
+  not additional ports. The per-entry `build/routine-batch/routines.tsv`
+  separates failures and unsupported contracts from tested routines.
+  Rerun pointer transfers through their existing guarded ABI rather than
+  treating them as scalar functions. Idle mode refreshes expired cooldowns.

@@ -24,6 +24,35 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_status_restore_preserves_hidden_b_not_index_high_bytes(self):
+        # PHP; SEP #$30; EOR #$FF; INC; STA $28; STX $29; STY $2A; PLP; RTL
+        call, _ = self.compile_host(*program("08 e2 30 49 ff 1a 8d 28 00 8e 29 00 8c 2a 00 28 6b"))
+        for value in (0x1200, 0x1280, 0x12ff):
+            for p in (0, 1, 2, 0x40, 0x80, 0xc3):
+                out = (c_uint16*5)(0x1d00, 0, p, 0xaaaa, 0xbbbb)
+                low = -value & 255
+                self.assertEqual(call(value, 0x3456, 0x789a, out), 0x1200 | low)
+                self.assertEqual(list(out), [0x56, 0x9a, p, 0x5600 | low, 0xbb9a])
+
+    def test_bare_arithmetic_uses_read_only_incoming_d(self):
+        call, summary = self.compile_host(*program("65 04 6b"))
+        self.assertEqual(summary["caller_dp"], {"leaf_c00110": [4]})
+        for p, result, flags in ((0, 0x7fff, 0), (1, 0x8000, 0xc0)):
+            out = (c_uint16*4)(0x1d00, 0, p, 1)
+            self.assertEqual(call(0x7ffe, 2, 3, out), result)
+            self.assertEqual(list(out), [2, 3, flags, 1])
+        for body in ("65 0f 6b", "65 10 6b", "85 04 6b", "e2 30 6b"):
+            image, graph = program(body)
+            with self.assertRaises(UnsupportedLeaf):
+                CallGraph(image, graph.insns).resolve(0xc00110)
+
+    def test_return_only_targets_and_width_restore(self):
+        for body, mask in (("6b", 0xc3), ("c2 31 6b", 0xc2), ("e2 20 c2 31 6b", 0xc2)):
+            call, _ = self.compile_host(*program(body))
+            out = (c_uint16*3)(0x1d00, 0, 0xc3)
+            self.assertEqual(call(1, 0xff02, 0xff03, out), 1)
+            self.assertEqual(list(out), [0xff02, 0xff03, mask])
+
     def compile_host(self, image, graph):
         routines, summary = plan(image, graph, (0xc00110,))
         self.assertEqual(summary["excluded"], {})

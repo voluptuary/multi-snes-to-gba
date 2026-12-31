@@ -274,3 +274,18 @@ $C2:3FEA	eb_both_leaf_c23fea_probe	16	16	$7E	$C2	verified
 $EF:0262	eb_both_leaf_ef0262_probe	16	16	$7E	$EF	verified
 $F8:E1CA	ebbr_leaf_f8e1ca_probe	16	16	$7E	$F8	verified
 $F8:F0BD	ebbr_leaf_f8f0bd_probe	16	16	$7E	$F8	verified
+# Direct scalar probe ABI only. Both patches unless labeled ebbr or ebgsb.
+$C0:6A8B	eb_both_leaf_c06a8b_probe	16	16	$7E	$C0	verified
+$C0:6A8E	eb_both_leaf_c06a8e_probe	16	16	$7E	$C0	verified
+$C0:879D	eb_both_leaf_c0879d_probe	16	16	$7E	$C0	verified
+$C0:886C	eb_both_leaf_c0886c_probe	16	16	$7E	$C0	verified
+$C0:887A	eb_both_leaf_c0887a_probe	16	16	$7E	$C0	verified
+$C0:88A5	eb_both_leaf_c088a5_probe	16	16	$7E	$C0	verified
+$C0:8C53	eb_both_leaf_c08c53_probe	16	16	$7E	$C0	verified
+$C0:AE34	eb_both_leaf_c0ae34_probe	16	16	$7E	$C0	verified
+$C1:E1A2	eb_both_leaf_c1e1a2_probe	16	16	$7E	$C1	verified
+$C4:E366	eb_both_leaf_c4e366_probe	16	16	$7E	$C4	verified
+$F3:99D8	ebbr_leaf_f399d8_probe	16	16	$7E	$F3	verified
+$F8:B32D	ebbr_leaf_f8b32d_probe	16	16	$7E	$F8	verified
+$F8:B335	ebbr_leaf_f8b335_probe	16	16	$7E	$F8	verified
+$F3:AC9F	ebgsb_leaf_f3ac9f_probe	16	16	$7E	$F3	verified

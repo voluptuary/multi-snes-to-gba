@@ -51,12 +51,12 @@ def frame_setup(image: bytes, leaf: Leaf) -> tuple[int, int, bool]:
         raise UnsupportedLeaf(f"${pc:06X}: invalid HiROM extent")
     body = image[pc-0xc00000:end-0xc00000]
     if leaf.bare:
-        if not leaf.frameless or len(body) != end-pc or len(body) < 2:
+        if not leaf.frameless or len(body) != end-pc:
             raise UnsupportedLeaf(f"${pc:06X}: invalid bare entry")
         return 0, 0, True
     if leaf.frameless:
         # REP #$31 leaves N/V/Z alone and clears C. No private DP words.
-        if len(body) != end-pc or len(body) < 4 or body[:2] != b"\xc2\x31":
+        if len(body) != end-pc or len(body) < 3 or body[:2] != b"\xc2\x31":
             raise UnsupportedLeaf(f"${pc:06X}: unknown frameless entry")
         return 2, 0, True
     if len(body) != end-pc or len(body) < 10 or body[:3] != b"\xc2\x31\x0b":
@@ -75,17 +75,24 @@ def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
     pc = leaf.start
     body = image[pc-0xc00000:leaf.end-0xc00000]
     result = []
-    m8 = False
+    m8 = x8 = False
     while offset < len(body):
         op, mode = OPCODES[body[offset]]
-        size = 1 + operand_size(mode, m8, False)
+        size = 1 + operand_size(mode, m8, x8)
         if offset+size > len(body):
             raise UnsupportedLeaf(f"${pc+offset:06X}: truncated {op}")
         value = int.from_bytes(body[offset+1:offset+size], "little", signed=mode == "rel8")
         result.append((pc+offset, op, mode, value))
         # lower() checks the width on *every* CFG edge before emitting C.
-        if op in ("REP", "SEP") and value & 0x20:
-            m8 = op == "SEP"
+        if op in ("REP", "SEP"):
+            if value & 0x20:
+                m8 = op == "SEP"
+            if value & 0x10:
+                x8 = op == "SEP"
+        elif op == "PLP":
+            # The only admitted status push is at a bare M16/X16 entry.
+            # lower() separately checks that this pull matches that push.
+            m8 = x8 = False
         offset += size
     suffix = [leaf.ret] if leaf.frameless else ["PLD", leaf.ret]
     if leaf.ret not in ("RTL", "RTS") or [i[1] for i in result[-len(suffix):]] != suffix:
@@ -160,9 +167,9 @@ def lower(image: bytes, leaf: Leaf) -> str:
     consumed = set()
     tables = {}
     loops = counted_loops(code)
-    m8 = False
+    m8 = x8 = False
     stack = ()
-    shapes = {code[0][0]: (m8, stack)}
+    shapes = {code[0][0]: (m8, x8, stack)}
     multiply = None
     local_spans = {}
     for index, (pc, op, mode, value) in enumerate(code):
@@ -171,12 +178,16 @@ def lower(image: bytes, leaf: Leaf) -> str:
 
         if pc not in incoming:
             reject("unreachable or misaligned entry")
-        if shapes[pc] != (m8, stack):
+        if shapes[pc] != (m8, x8, stack):
             reject("inconsistent width or temporary stack")
         defined = incoming[pc].copy()
         if pc in loops:
             defined = {key: 65535 for key in defined}
-        if m8 and op not in ("REP", "XBA", "LDA", "STA", "STZ", "TYA", "TXA", "PHA", "PLA"):
+        if x8 and (not m8 or op not in ("REP", "PLP", "LDA", "STA", "STZ", "TYA", "TXA",
+                                        "LDX", "LDY", "STX", "STY", "AND", "ORA", "EOR", "INC", "DEC")):
+            reject("unsupported X8 operation")
+        if m8 and not x8 and op not in ("REP", "XBA", "LDA", "STA", "STZ", "TYA", "TXA", "PHA", "PLA",
+                             "PLP", "AND", "ORA", "EOR"):
             reject("unsupported M8 operation")
         lines = []
 
@@ -195,7 +206,7 @@ def lower(image: bytes, leaf: Leaf) -> str:
             lines.append(f"{name} = {expr};")
 
         def edge(target, facts=None):
-            if shapes.setdefault(target, (m8, stack)) != (m8, stack):
+            if shapes.setdefault(target, (m8, x8, stack)) != (m8, x8, stack):
                 reject("inconsistent width or temporary stack")
             if loops.get(target) == pc:
                 return
@@ -222,7 +233,7 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 return str(value)
             if mode == "dp":
                 relative = value-frame_size
-                if op == "LDA" and relative >= 0 and (relative & ~1) in leaf.dp_args:
+                if relative >= 0 and (relative & ~1) in leaf.dp_args:
                     slot = 3+len(leaf.reads)+leaf.dp_args.index(relative & ~1)
                     if relative & 1:
                         if not m8:
@@ -315,9 +326,20 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 stack += ("status",)
             case "PLP", "imp" if stack == ("status",):
                 stack = ()
+                m8 = x8 = False
                 restore("out[2]")
-            case "REP", "imm8" if value in (0x20, 0x30):
-                m8 = False
+            case "REP", "imm8" if value in (0x20, 0x30, 0x31):
+                if x8 and value == 0x20:
+                    reject("unsupported M16/X8 transition")
+                m8 = x8 = False
+                if value == 0x31:
+                    assign("carry", "0", 0)
+            case "SEP", "imm8" if value == 0x30 and leaf.probe:
+                # X=1 immediately discards both high bytes; restoring P
+                # widens the registers but does not recover those bytes.
+                m8 = x8 = True
+                for reg in ("x", "y"):
+                    assign(reg, f"{read(reg)} & 255", 255)
             case "SEP", "imm8" if value == 0x20:
                 m8 = True
             case "PHA", "imp" if m8:
@@ -350,12 +372,19 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 load("a", read("product"))
             case "LDA", _ if m8:
                 load_low(operand())
+            case ("INC" | "DEC"), "imp" if m8:
+                load_low(read("a")+(" + 1" if op == "INC" else " - 1"))
+            case ("LDX" | "LDY"), _ if x8:
+                reg = op[-1].lower()
+                assign(reg, f"({operand()}) & 255", 255)
+                assign("zero", f"{reg} == 0")
+                assign("negative", f"{reg} >> 7")
             case ("STA" | "STZ"), "dp" if m8 and leaf.probe:
                 assign(dp(), f"{read('a')} & 255" if op == "STA" else "0", 255)
-            case ("STA" | "STZ"), _ if m8:
+            case ("STA" | "STZ" | "STX" | "STY"), _ if m8:
                 if mode != "abs" or value not in writes or value not in reads:
                     reject("unbound byte write")
-                low = f"({read('a')} & 255)" if op == "STA" else "0"
+                low = "0" if op == "STZ" else f"({read(op[-1].lower())} & 255)"
                 expr = f"({reads[value]} & 0xff00u) | {low}"
                 lines.append(writes[value].format(value=expr))
             case ("LDA" | "LDX" | "LDY"), _:
@@ -383,8 +412,12 @@ def lower(image: bytes, leaf: Leaf) -> str:
             case ("AND" | "ORA" | "EOR"), _:
                 rhs = operand()
                 operator = {"AND": "&", "ORA": "|", "EOR": "^"}[op]
-                maximum = min(bound("a"), bound(rhs)) if op == "AND" else 65535
-                load("a", f"{read('a')} {operator} ({rhs})", maximum)
+                expr = f"{read('a')} {operator} ({rhs})"
+                if m8:
+                    load_low(expr)
+                else:
+                    maximum = min(bound("a"), bound(rhs)) if op == "AND" else 65535
+                    load("a", expr, maximum)
             case ("CMP" | "CPX" | "CPY"), _:
                 reg = read("a" if op == "CMP" else op[-1].lower())
                 rhs = operand()

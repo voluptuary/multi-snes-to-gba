@@ -1,5 +1,6 @@
 """Offline routing checks. Never call a provider or access stored secrets."""
 import json
+import csv
 import sqlite3
 import subprocess
 import sys
@@ -45,6 +46,26 @@ class Routing(TestCase):
             self.assertEqual(self.choose(), (model, 0))
             self.record(model)
         self.assertEqual(self.choose(), (None, 0))
+
+    def test_report_counts_uncompiled_and_framework_entries(self):
+        self.db.executescript("""
+            create table metadata(key,value);
+            create table jobs(game,address,status,diagnostic);
+            create table routines(game,address,status,size,callers,callees,hardware,cases,thumb_sha256,reason);
+            insert into routines values
+                ('test',1,'verified',1,'[2]','[]','[]',16,'hash','commit'),
+                ('test',2,'untested',null,'[]','[1]','[]',0,'','indirect call'),
+                ('test',3,'needs framework',3,'[]','[]','["$2100"]',0,'','unsupported');
+        """)
+        with TemporaryDirectory() as tmp, patch.object(routine_batch, "OUT", Path(tmp)), \
+                patch.object(routine_batch, "STATUS", Path(tmp)/"report.md"):
+            routine_batch.report(self.db, "No eligible work")
+            self.assertIn("1/3 verified; 2 outstanding", routine_batch.STATUS.read_text())
+            with (Path(tmp)/"routines.tsv").open() as stream:
+                rows = {r["entry"]: r for r in csv.DictReader(stream, delimiter="\t")}
+            self.assertEqual(len(rows), 3)
+            self.assertEqual(rows["$000002"]["callees"], "$000001")
+            self.assertEqual(rows["$000003"]["hardware"], "$2100")
 
     @patch.object(workers.time, "time", return_value=1000000)
     def test_codex_job_never_switches_accounts(self, clock):
