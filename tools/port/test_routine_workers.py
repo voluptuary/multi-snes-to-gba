@@ -1,7 +1,10 @@
 """Offline routing checks. Never call a provider or access stored secrets."""
 import json
 import csv
+from contextlib import contextmanager
+from hashlib import sha256
 import sqlite3
+from types import SimpleNamespace
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -47,25 +50,121 @@ class Routing(TestCase):
             self.record(model)
         self.assertEqual(self.choose(), (None, 0))
 
-    def test_report_counts_uncompiled_and_framework_entries(self):
+    def test_report_counts_isolated_linked_and_remaining_separately(self):
         self.db.executescript("""
             create table metadata(key,value);
             create table jobs(game,address,status,diagnostic);
             create table routines(game,address,status,size,callers,callees,hardware,cases,thumb_sha256,reason);
             insert into routines values
                 ('test',1,'verified',1,'[2]','[]','[]',16,'hash','commit'),
-                ('test',2,'untested',null,'[]','[1]','[]',0,'','indirect call'),
+                ('test',2,'untested',null,'[]','[1]','[]',0,'','$000002 -> $000001: unresolved callee'),
                 ('test',3,'needs framework',3,'[]','[]','["$2100"]',0,'','unsupported');
         """)
         with TemporaryDirectory() as tmp, patch.object(routine_batch, "OUT", Path(tmp)), \
-                patch.object(routine_batch, "STATUS", Path(tmp)/"report.md"):
+                patch.object(routine_batch, "STATUS", Path(tmp)/"report.md"), \
+                patch.object(routine_batch, "linked_verified",
+                             return_value={("test", 1), ("test", 3), ("test", 99)}):
             routine_batch.report(self.db, "No eligible work")
-            self.assertIn("1/3 verified; 2 outstanding", routine_batch.STATUS.read_text())
+            report = routine_batch.STATUS.read_text()
+            self.assertIn("1/3 isolated-verified", report)
+            self.assertIn("3 entries; 1 explicit linked entries are outside", report)
+            self.assertIn("Remaining unverified: 1/3", report)
+            self.assertIn("Not complete: unverified entries remain.", report)
+            self.assertIn("$000002 -> $000001: unresolved callee", report)
             with (Path(tmp)/"routines.tsv").open() as stream:
                 rows = {r["entry"]: r for r in csv.DictReader(stream, delimiter="\t")}
             self.assertEqual(len(rows), 3)
             self.assertEqual(rows["$000002"]["callees"], "$000001")
             self.assertEqual(rows["$000003"]["hardware"], "$2100")
+
+    def test_blocker_ranking_follows_chains_and_counts_blocked(self):
+        self.db.executescript("""
+            create table routines(game,address,status,reason,callees);
+            insert into routines values
+                ('test',1,'verified','commit','[]'),
+                ('test',16,'untested','$000010 -> $000020: unresolved callee','[32]'),
+                ('test',32,'untested','$000020: LDA absx: unbound read','[]'),
+                ('test',48,'blocked','unverified dependency','[16]'),
+                ('test',64,'needs framework','$000040: PHD imp: unsupported instruction or flag effect','[]'),
+                ('test',80,'untested','$000050 -> $000099: unresolved callee','[]'),
+                ('test',96,'untested','$000060 -> $000001: unresolved callee','[1]');
+        """)
+        ranking = routine_batch.blocker_ranking(self.db)
+        self.assertEqual(ranking[0], {
+            "blocker": "$000020: LDA absx: unbound read", "routines": 3,
+            "titles": {"test": 3}})
+        self.assertEqual(sum(row["routines"] for row in ranking), 6)
+        keys = {row["blocker"] for row in ranking}
+        self.assertIn("$000050 -> $000099: unresolved callee", keys)
+        self.assertIn("$000060 -> $000001: unresolved callee", keys)
+
+    def test_blocked_routine_does_not_stop_unrelated_agent_dispatch(self):
+        self.db.executescript("""
+            create table routines(game text,address integer,size integer,callers text,callees text,
+                hardware text,status text,reason text,cases integer default 0,
+                thumb_sha256 text default '',timeouts integer default 0,primary key(game,address));
+            insert into routines(game,address,size,callers,callees,hardware,status,reason) values
+                ('ebbr',1,1,'[]','[]','[]','verified','commit'),
+                ('ebbr',2,4,'[1]','[1]','[]','blocked','unverified dependency');
+        """)
+        with patch.object(workers, "discover_routes"):
+            workers.setup(self.db, None)
+        code = "uint16_t leaf_000001(void) { return 0; }"
+        unit = (SimpleNamespace(start=1, callees=()), code, ())
+        plans = {"ebbr": ({"leaf_000001": unit}, [])}
+        self.db.execute("insert into simplified values(?,?)", (sha256(code.encode()).hexdigest(), code))
+
+        @contextmanager
+        def worktree(_parent):
+            with TemporaryDirectory() as folder:
+                yield Path(folder)
+
+        def bounded(*_args):
+            return "verified", (2, "digest")
+
+        git = Mock(return_value="a" * 40)
+        with patch.object(routine_batch, "checkpoint"), \
+                patch.object(workers, "clean", side_effect=lambda _unit, body: body), \
+                patch.object(workers, "discover_routes"):
+            failed = routine_batch.agent_dispatch(
+                self.db, "refs/heads/x", {"ebbr": b"x"}, plans, worktree, bounded,
+                None, Mock(return_value="local"), git, Mock(), None, None)
+        self.assertEqual(failed, 0)
+        self.assertEqual(self.db.execute("select status from jobs where address=1").fetchone(),
+                         ("verified",))
+        self.assertEqual(self.db.execute("select status from routines where address=2").fetchone(),
+                         ("blocked",))
+
+    def test_failed_routine_still_blocks_agent_dispatch(self):
+        self.db.executescript("""
+            create table routines(game text,address integer,size integer,callers text,callees text,
+                hardware text,status text,reason text,cases integer default 0,
+                thumb_sha256 text default '',timeouts integer default 0,primary key(game,address));
+            create table jobs(game text,address integer,status text,diagnostic text,
+                primary key(game,address));
+            create table engineering(status text);
+            insert into routines(game,address,size,callers,callees,hardware,status,reason) values
+                ('ebbr',2,4,'[]','[]','[]','failed','ProbeError: mismatch');
+        """)
+        with patch.object(routine_batch, "checkpoint"), \
+                patch.object(workers, "dispatch") as dispatch:
+            with self.assertRaisesRegex(RuntimeError, "compiler checks failed"):
+                routine_batch.agent_dispatch(self.db, "refs/heads/x", {}, {}, None, None,
+                                             None, None, None, None, None, None)
+            dispatch.assert_not_called()
+
+    @patch.object(routine_batch.sqlite3, "connect")
+    @patch.object(routine_batch.os, "execv", side_effect=InterruptedError)
+    def test_force_refresh_rebuilds_inventory_after_accepted_fix(self, execute, connect):
+        with TemporaryDirectory() as tmp, patch.object(routine_batch, "OUT", Path(tmp)):
+            db = Mock()
+            db.execute.return_value.fetchone.return_value = ("True",)
+            with self.assertRaises(InterruptedError):
+                routine_batch.refresh_if_changed(db, "a", force=True)
+        db.backup.assert_called_once()
+        execute.assert_called_once()
+        self.assertIn("--run", execute.call_args.args[1])
+        self.assertIn("--engineering", execute.call_args.args[1])
 
     @patch.object(workers.time, "time", return_value=1000000)
     def test_codex_job_never_switches_accounts(self, clock):

@@ -125,7 +125,9 @@ class Scheduler(TestCase):
         self.start().turn()
         self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("verifying",))
         run = self.start()
+        self.assertFalse(run.accepted)
         run.turn()
+        self.assertTrue(run.accepted)
         self.assertEqual(run.turn(), (False, 0))
         proposal.assert_called_once()
         publish.assert_called_once()
@@ -197,6 +199,17 @@ class Scheduler(TestCase):
                              None, publish, git, Mock(), engineering)
         self.assertEqual(events, ["engineering", "scalar", "engineering"])
         self.assertEqual(self.db.execute("select status from jobs").fetchone(), ("verified",))
+
+    def test_dispatch_forces_refresh_after_accepted_fix(self):
+        self.db.execute("create table routines(game text,address integer,status text,size integer)")
+        engineering = Mock(accepted=True)
+        turns = [(True, 0), (False, 0)]
+        engineering.turn.side_effect = lambda: turns.pop(0)
+        refresh = Mock()
+        workers.dispatch(self.db, "refs/heads/x", {}, {}, lambda _: None, None,
+                         None, None, None, Mock(), engineering, refresh)
+        refresh.assert_called_once_with(True)
+        self.assertFalse(engineering.accepted)
 
     @patch.object(queue, "publish")
     @patch.object(workers, "proposal")

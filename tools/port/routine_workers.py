@@ -417,6 +417,9 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
         if engineering and prefer_engineering:
             ran, until = engineering.turn()
             if ran:
+                if refresh and getattr(engineering, "accepted", False) is True:
+                    engineering.accepted = False
+                    refresh(True)
                 # Alternate one engineering step with one simplification job;
                 # neither lane can starve the other while routes are available.
                 prefer_engineering = False

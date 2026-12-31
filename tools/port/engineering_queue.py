@@ -59,6 +59,7 @@ class Engineering:
             if set(self.tasks) != {k for k, in db.execute("select id from engineering")}:
                 raise RuntimeError("engineering inventory changed; refresh required")
         self.last = None
+        self.accepted = False
 
     def settle_verification(self):
         """Finish journaled answers before a long scalar compiler sweep."""
@@ -159,10 +160,14 @@ class Engineering:
         if error and model == "control":
             raise RuntimeError(f"engineering control failed: {error}")
         outcome = "failed" if error else "verified"
+        previously_accepted = self.db.execute(
+            "select 1 from recipes where id=?", (key,)).fetchone() is not None
         with self.db:
             if reservation is not None:
                 self.db.execute("update calls set outcome=? where rowid=?", (outcome, reservation))
             if not error:
+                if not previously_accepted and model not in ("recipe-cache", "control"):
+                    self.accepted = True
                 self.db.execute("insert or replace into recipes values(?,?)", (key, answer))
             else:
                 self.db.execute("delete from recipes where id=?", (key,))

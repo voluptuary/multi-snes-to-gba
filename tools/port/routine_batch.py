@@ -9,6 +9,7 @@ import json
 import multiprocessing
 import os
 from pathlib import Path
+import re
 import signal
 import sqlite3
 import subprocess
@@ -33,6 +34,9 @@ from tools.port.snes_to_gba import compile_objects
 BASE = 0xc00000
 OUT = ROOT / "build/routine-batch"
 STATUS = ROOT / "STATUS.md"
+LINKED_ARTIFACTS = ROOT / "build/native"
+UNVERIFIED = ("untested", "blocked", "needs framework")
+UNRESOLVED_CALLEE = re.compile(r"^\$[0-9A-F]{6} -> \$([0-9A-F]{6}): unresolved callee$")
 
 
 def inventory(image, graph, units, summary, transfers=None):
@@ -275,29 +279,159 @@ def export_inventory(db):
     stage.replace(path)
 
 
+def linked_verified(db, folder=None):
+    """Current entries covered by passing linked cartridge checks, not probes."""
+    folder = Path(folder) if folder is not None else LINKED_ARTIFACTS
+    try:
+        documents = {name: json.loads((folder / name).read_text()) for name in
+                     ("field-check.json", "field-build.json", "live-calls.json",
+                      "recompile.json", "collection-check.json")}
+    except (OSError, ValueError):
+        return set()
+    if any(documents[name].get("status") != "passed" for name in
+           ("field-check.json", "live-calls.json", "collection-check.json")):
+        return set()
+    try:
+        current = dict(db.execute("select key,value from metadata"))
+    except sqlite3.Error:
+        return set()
+    result = set()
+    for game in ("ebbr", "ebgsb"):
+        digest = current.get(game)
+        game_field = documents["field-build.json"].get(game, {})
+        checks = (documents["collection-check.json"].get("inputs", {}).get(game),
+                  game_field.get("patch_sha256"),
+                  documents["field-check.json"].get("games", {}).get(game, {}).get("patch_sha256"),
+                  documents["live-calls.json"].get("games", {}).get(game, {}).get("patch_sha256"),
+                  documents["recompile.json"].get("games", {}).get(game, {}).get("patch_sha256"))
+        if not digest or any(value != digest for value in checks):
+            continue
+        entries = {row["entry"] for row in game_field.get("routines", [])}
+        entries.update(game_field.get("party_entries", []))
+        entries.update(documents["live-calls.json"]["games"][game].get("linked", []))
+        transfers = documents["recompile.json"]["games"][game].get("transfers", {})
+        if isinstance(transfers, dict):
+            entries.update(transfers)
+        result.update((game, int(entry[1:], 16)) for entry in entries)
+    return result
+
+
+def _blocker_key(address, reason):
+    reason = (reason or "").strip()
+    if not reason:
+        return f"${address:06X}: unclassified blocker"
+    return reason if reason.startswith("$") else f"${address:06X}: {reason}"
+
+
+def blocker_ranking(db):
+    """Follow unresolved callees to each entry's first blocker, ranked by entries unlocked."""
+    rows = {}
+    for game, address, status, reason, callees in db.execute(
+            "select game,address,status,reason,callees from routines"):
+        try:
+            links = json.loads(callees or "[]")
+        except (TypeError, ValueError):
+            links = []
+        rows[(game, address)] = (status, reason or "", links)
+    memo = {}
+
+    def resolve(game, address, path=frozenset()):
+        key = (game, address)
+        item = rows.get(key)
+        if item is None:
+            return f"${address:06X}: missing routine"
+        status, reason, links = item
+        if status == "verified":
+            return None
+        if key in path:
+            return f"${address:06X}: recursive dependency"
+        if key in memo:
+            return memo[key]
+        match = UNRESOLVED_CALLEE.match(reason)
+        if match:
+            target = int(match.group(1), 16)
+            target_item = rows.get((game, target))
+            if target_item is not None and target_item[0] != "verified":
+                result = resolve(game, target, path | {key})
+            else:
+                result = reason
+        elif reason == "unverified dependency":
+            deps = sorted(callee for callee in links
+                          if (game, callee) in rows and rows[(game, callee)][0] != "verified")
+            result = resolve(game, deps[0], path | {key}) if deps else _blocker_key(address, reason)
+        else:
+            result = _blocker_key(address, reason)
+        memo[key] = result
+        return result
+
+    groups = {}
+    for (game, address), (status, reason, _links) in sorted(rows.items()):
+        if status not in UNVERIFIED:
+            continue
+        blocker = resolve(game, address)
+        if blocker is None:
+            blocker = _blocker_key(address, reason)
+        group = groups.setdefault(blocker, {"blocker": blocker, "routines": 0, "titles": Counter()})
+        group["routines"] += 1
+        group["titles"][game] += 1
+    return sorted(groups.values(), key=lambda group: (-group["routines"], group["blocker"]))
+
+
 def report(db, note):
     lines = ["# Native routine batch", "", note, "",
              "Isolated Thumb vs SNES9x; not cartridge or full-game verification.",
              "Compiler coverage below is independent of agent results.", ""]
     if db is not None:
-        total, passed = db.execute("select count(*), count(*) filter(where status='verified') from routines").fetchone()
-        lines += [f"**Discovered inventory: {passed}/{total} verified; {total-passed} outstanding.**",
-                  "All entries and dependencies: `build/routine-batch/routines.tsv`.", ""]
+        rows = db.execute("select game,address,status,reason from routines").fetchall()
+        discovered = {(game, address) for game, address, _, _ in rows}
+        isolated = {(game, address) for game, address, state, _ in rows if state == "verified"}
+        total, passed = len(discovered), len(isolated)
+        linked = linked_verified(db)
+        linked_in_inventory = linked & discovered
+        covered = isolated | linked_in_inventory
+        remaining = len(discovered - covered)
+        lines += [f"**Discovered inventory: {passed}/{total} isolated-verified "
+                  "(Thumb probes only).**",
+                  f"**Linked-verified by current cartridge checks: {len(linked)} entries; "
+                  f"{len(linked - discovered)} explicit linked entries are outside the "
+                  "discovered inventory.**",
+                  f"**Remaining unverified: {remaining}/{total} discovered entries "
+                  "(neither isolated-verified nor linked-verified).**"]
+        if remaining:
+            lines.append("**Not complete: unverified entries remain.**")
+        lines += ["All entries and dependencies: `build/routine-batch/routines.tsv`.", ""]
         export_inventory(db)
         lines += [f"{key}: `{value}`  " for key, value in db.execute("select * from metadata")]
-        lines += ["", "|Title|State|Routines|Cases|", "|---|---|---:|---:|"]
+        lines += ["", "|Title|Discovered|Isolated-verified|Linked-verified|In both|Remaining unverified|",
+                  "|---|---:|---:|---:|---:|---:|"]
+        titles = sorted({game for game, _, _, _ in rows})
+        for game in titles:
+            game_rows = {(g, a) for g, a, _, _ in rows if g == game}
+            game_isolated = isolated & game_rows
+            game_linked = linked & game_rows
+            game_both = game_isolated & game_linked
+            game_remaining = len(game_rows - (game_isolated | game_linked))
+            lines.append(f"|{game}|{len(game_rows)}|{len(game_isolated)}|"
+                         f"{len(game_linked)}|{len(game_both)}|{game_remaining}|")
+        lines += ["", "Table linked counts are restricted to the discovered inventory; "
+                  "Remaining counts only entries covered by neither scope.", ""]
+        lines += ["|Title|State|Routines|Cases|", "|---|---|---:|---:|"]
         for row in db.execute("select game,status,count(*),sum(cases) from routines group by game,status"):
             lines.append("|%s|%s|%d|%d|" % row)
         lines.extend(workers.stats(db))
         for row in db.execute("select game,address,status,reason from routines where status in "
                               "('failed','running','cooldown','blocked')"):
             lines.append("\n%s $%06X %s: %s" % row)
-        blockers = Counter("needs framework" if state == "needs framework" else reason.split(": ")[-1]
-                           for state, reason in db.execute("select status,reason from routines where "
-                                                         "status in ('untested','needs framework')"))
+        ranking = blocker_ranking(db)
         lines += ["", "## Why entries are not yet testable", "",
-                  "|First blocker|Title-specific entries|", "|---|---:|"]
-        lines.extend(f"|{reason}|{count}|" for reason, count in blockers.most_common())
+                  "First blocker follows unresolved callee chains. Routines unlocked counts "
+                  "all title-specific entries that resolve to that blocker, including "
+                  "transitive callers; blocked entries are included.", "",
+                  "|Rank|First blocker|Routines unlocked|" + "|".join(titles) + "|",
+                  "|---:|---|---:|" + "|".join("---:" for _ in titles) + "|"]
+        for index, group in enumerate(ranking, 1):
+            counts = "|".join(str(group["titles"].get(game, 0)) for game in titles)
+            lines.append(f"|{index}|{group['blocker']}|{group['routines']}|{counts}|")
     tmp = STATUS.with_suffix(".md.tmp")
     tmp.write_text("\n".join(lines)+"\n")
     tmp.replace(STATUS)
@@ -362,16 +496,19 @@ def watch_key():
     return digest.hexdigest()
 
 
-def refresh_if_changed(db, initial):
-    current = watch_key()
-    if current == initial:
-        return
-    time.sleep(10)
-    if current != watch_key():
-        return
+def refresh_if_changed(db, initial, force=False):
+    if not force:
+        current = watch_key()
+        if current == initial:
+            return
+        time.sleep(10)
+        if current != watch_key():
+            return
     # Preserve the previous audit trail. A new interpreter reloads the
-    # compiler and runs both reference gates before dispatch.
-    with sqlite3.connect(OUT / f"completed-{initial}.sqlite") as backup:
+    # compiler and runs both reference gates before dispatch. An accepted
+    # engineering fix forces the same inventory rebuild and routine retry.
+    stamp = f"{initial}-{time.time_ns()}" if force else initial
+    with sqlite3.connect(OUT / f"completed-{stamp}.sqlite") as backup:
         db.backup(backup)
     args = [sys.executable, "-u", "-m", "tools.port.routine_batch", "--run", "--agents", "--continuous"]
     if db.execute("select value from metadata where key='engineering'").fetchone() == ("True",):
@@ -399,6 +536,27 @@ def checkpoint(db):
     finally:
         backup.close()
     stage.replace(OUT / "checkpoint.sqlite")
+
+
+
+def agent_dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, report,
+                   engineering, refresh):
+    """Dispatch agents unless compiler routine probes themselves failed.
+
+    Dependency-blocked routines are a coverage gap, not a compiler failure:
+    unrelated jobs and engineering proposals must still proceed.
+    """
+    failed = db.execute("select count(*) from routines where status='failed'").fetchone()[0]
+    if failed:
+        raise RuntimeError("compiler checks failed; no agent dispatch")
+    checkpoint(db)
+    workers.dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, report,
+                     engineering, refresh)
+    checkpoint(db)
+    failed += db.execute("select count(*) from jobs where status='failed'").fetchone()[0]
+    if engineering:
+        failed += db.execute("select count(*) from engineering where status='blocked'").fetchone()[0]
+    return failed
 
 
 def main():
@@ -508,6 +666,7 @@ def main():
             with db:
                 db.execute("delete from watch_state")
                 db.execute("insert into watch_state values(?)", (initial,))
+        refresh = (lambda force=False: refresh_if_changed(db, initial, force)) if args.continuous else None
         # Run both controls and one request per lane before long scalar sweeps.
         # Further work is multiplexed with the ordinary simplification queue.
         if engineering:
@@ -517,22 +676,22 @@ def main():
             # An answer must reach verification before the full compiler
             # sweep, even when the eighth turn ended just after a response.
             engineering.settle_verification()
+            if refresh and getattr(engineering, "accepted", False) is True:
+                engineering.accepted = False
+                refresh(True)
         for game, image in images.items():
             process(db, ref, game, image, plans[game][0], plans[game][2])
-        failed = db.execute("select count(*) from routines where status in ('failed','blocked')").fetchone()[0]
+        routine_blocked = db.execute("select count(*) from routines where status='blocked'").fetchone()[0]
         if args.agents:
-            if failed:
-                raise RuntimeError("compiler checks failed; no agent dispatch")
-            checkpoint(db)
-            workers.dispatch(db, ref, images, plans, worker_worktree, bounded, probe, publish, git, report,
-                             engineering, (lambda: refresh_if_changed(db, initial)) if args.continuous else None)
-            checkpoint(db)
-            failed += db.execute("select count(*) from jobs where status='failed'").fetchone()[0]
-            if engineering:
-                failed += db.execute("select count(*) from engineering where status='blocked'").fetchone()[0]
+            failed = agent_dispatch(db, ref, images, plans, worker_worktree, bounded, probe, publish,
+                                    git, report, engineering, refresh)
+        else:
+            failed = db.execute("select count(*) from routines where status='failed'").fetchone()[0]
         if args.continuous:
             watch(db, initial, failed)
-        report(db, f"Eligible queue finished; {failed} failed or blocked. See `build/routine-batch/manifest.sqlite`.")
+        report(db, f"Eligible queue finished; {failed} failed or blocked; "
+               f"{routine_blocked} routines blocked by unverified dependencies. "
+               "See `build/routine-batch/manifest.sqlite`.")
         return bool(failed)
     except (Exception, KeyboardInterrupt) as error:
         note = f"Stopped: {type(error).__name__}: {error}"
