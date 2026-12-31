@@ -87,6 +87,11 @@ worker task is assigned. A handoff names one target, exact files, verified
 contracts, acceptance criteria, and commands. Keep completed evidence in
 `PROGRESS.md`.
 
+After writing a PENDING handoff for `deepseek`, `flint`, or `iceman`, run
+`python3 -m tools.port.handoff` (once) to dispatch that worker, then review
+the worker's diff yourself before accepting it. Run only one worker at a
+time.
+
 ## Automated routine batch
 
 `tools/port/routine_batch.py` and `routine_service.py` manage isolated
