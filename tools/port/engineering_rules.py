@@ -1,0 +1,288 @@
+"""Bounded proposals for previously rejected routines, never executable worker scripts."""
+import ast
+from dataclasses import dataclass
+import json
+import random
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from tools.port.native_calls import CallGraph
+from tools.port.routine_probe import ProbeError, PROBE_D, source_calls
+from tools.port.recompile import native_result
+from tools.port.snes_to_gba import compile_objects
+
+
+BASE = 0xc00000
+PRIORITY = {"compiler": 0xc01a86, "hardware": 0xc08d92}
+REGS = ("a", "x", "y", "p")
+OPS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.BitAnd: "&", ast.BitOr: "|",
+       ast.BitXor: "^", ast.LShift: "<<", ast.RShift: ">>"}
+CMP = {ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.Gt: ">", ast.LtE: "<=", ast.GtE: ">="}
+
+
+def expression(text, names):
+    """Re-emit only unsigned, side-effect-free, total 32-bit expressions."""
+    if not isinstance(text, str) or not text.isascii() or len(text) > 512 or "#" in text or "\n" in text:
+        raise ValueError("expected short expression strings")
+    try:
+        node = ast.parse(text, mode="eval").body
+    except (SyntaxError, RecursionError, ValueError) as exc:
+        raise ValueError("invalid expression syntax") from exc
+    if sum(1 for _ in ast.walk(node)) > 120:
+        raise ValueError("expression too large")
+
+    def emit(n):
+        if isinstance(n, ast.Name) and n.id in names:
+            return n.id
+        if isinstance(n, ast.Constant) and type(n.value) is int and 0 <= n.value <= 0xffffffff:
+            return f"{n.value}u"
+        if isinstance(n, ast.BinOp) and type(n.op) in OPS:
+            if isinstance(n.op, (ast.LShift, ast.RShift)) and not (
+                    isinstance(n.right, ast.Constant) and type(n.right.value) is int and 0 <= n.right.value < 32):
+                raise ValueError("shift count must be a literal 0..31")
+            return f"({emit(n.left)} {OPS[type(n.op)]} {emit(n.right)})"
+        if isinstance(n, ast.Compare) and len(n.ops) == 1 and type(n.ops[0]) in CMP:
+            return f"((uint32_t)({emit(n.left)} {CMP[type(n.ops[0])]} {emit(n.comparators[0])}))"
+        if isinstance(n, ast.IfExp):
+            return f"({emit(n.test)} ? {emit(n.body)} : {emit(n.orelse)})"
+        if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.Invert, ast.USub)):
+            return f"({'~' if isinstance(n.op, ast.Invert) else '-'}{emit(n.operand)})"
+        raise ValueError("unknown name or unsupported operator")
+
+    return emit(node)
+
+
+@dataclass(frozen=True)
+class Rule:
+    start: int
+    ret: str
+    m8: bool
+    instructions: tuple
+    words: tuple = ()      # (address, indexed by proven entry expression)
+    effects: tuple = ()    # ordered (source PC, destination) byte writes
+    index: str = ""
+    fill: tuple = ()       # first address, byte count, immediate
+
+    @property
+    def lane(self):
+        return "hardware" if self.effects else "compiler"
+
+    @property
+    def signature(self):
+        return (f"uint16_t rule_{self.start:06x}(uint16_t first, uint16_t second, "
+                "uint16_t third, uint16_t *out)")
+
+    @property
+    def inputs(self):
+        return REGS + tuple(f"w{i}" for i in range(len(self.words)))
+
+    @property
+    def outputs(self):
+        return self.inputs + tuple(f"e{i}" for i in range(len(self.effects))) + (("fill",) if self.fill else ())
+
+    def prompt(self, diagnostic):
+        lines = [
+            f"Assignment {self.lane}: derive an ahead-of-time 65816 summary for ${self.start:06X}.",
+            "Return only a JSON object mapping EVERY output name to a Python-style expression STRING.",
+            "All outputs simultaneous, names mean entry values. Use unsigned uint32 operations only:",
+            "+ - * & | ^ ~ << >> (literal shifts 0..31), comparisons and 'v if cond else w'.",
+            "No functions, subscripts, helpers or tools. Registers and words truncate to 16 bits.",
+            f"Entry M{8 if self.m8 else 16}/X16 DBR=7E decimal off. a is full B:A. x,y are indices.",
+            "p contains ONLY N=128,V=64,Z=2,C=1. Preserve unaffected flags. REP #31 clears carry.",
+            "M8 operations preserve high B. Memory slots are little endian; preserve adjacent bytes.",
+            f"Inputs: {self.inputs}. Required outputs: {self.outputs}. Return p masked by 0xC3.",
+        ]
+        for j, (address, indexed) in enumerate(self.words):
+            lines.append(f"w{j}: WRAM word at ${address:04X}" + (f" + ({self.index})" if indexed else ""))
+        for j, (pc, addr) in enumerate(self.effects):
+            lines.append(f"e{j}: ordered output byte to ${addr:04X} by ${pc:06X}.")
+        if self.fill:
+            lines.append(f"fill: repeated byte for {self.fill[1]} stores. CPX first runs with X=0, "
+                         "then with M8/X16. Final CPX sets N/Z/C, leaves V unchanged.")
+        for pc, op, mode, arg in self.instructions:
+            lines.append(f"${pc:06X} {op} {mode} ${arg:X}")
+        if diagnostic:
+            lines.append("Correct this previous diagnostic: " + diagnostic[:500])
+        return "\n".join(lines)
+
+    def render(self, answer):
+        if len(answer) > 8192:
+            raise ValueError("oversize answer")
+        try:
+            proposal = json.loads(answer.strip().removeprefix("```json").removesuffix("```"))
+        except (ValueError, RecursionError) as exc:
+            raise ValueError("return a single JSON object") from exc
+        if not isinstance(proposal, dict) or set(proposal) != set(self.outputs):
+            raise ValueError(f"expected exactly {self.outputs}")
+        expr = {name: expression(proposal[name], self.inputs) for name in self.outputs}
+        lines = [self.signature, "{", "    const uint32_t a=first, x=second, y=third, p=out[2];"]
+        for i, name in enumerate(self.inputs[4:], 3):
+            lines.append(f"    const uint32_t {name}=out[{i}];")
+        for name in self.inputs:
+            lines.append(f"    (void){name};")
+        for i, name in enumerate(self.outputs[1:]):
+            if name == "fill":
+                # out[3] and the last word are adjacent guards.
+                lines.append(f"    for (uint16_t i=0; i<{self.fill[1]}u; ++i)")
+                lines.append(f"        ((volatile uint8_t *)(out+4))[i]=(uint8_t)({expr[name]});")
+            else:
+                lines.append(f"    out[{i}]=(uint16_t)({expr[name]});")
+        return "\n".join(lines + [f"    return (uint16_t)({expr['a']});", "}", ""])
+
+
+def recognize(address, code, m8):
+    ret = code[-1][1]
+    if ret not in ("RTL", "RTS"):
+        return None
+    # One structurally proven mixed-width back edge. X starts at zero, the
+    # first CPX always enters the body, then INX reaches a nonzero bound.
+    if len(code) == 11 and not m8:
+        byte, base, count = (code[j][3] for j in (4, 5, 7))
+        if (tuple(r[1:] for r in code[:-1]) == (
+                ("REP", "imm8", 0x31), ("LDX", "immx", 0), ("BRA", "rel8", 8),
+                ("SEP", "imm8", 0x20), ("LDA", "immm", byte), ("STA", "absx", base),
+                ("INX", "imp", 0), ("CPX", "immx", count), ("BCC", "rel8", 0xf3),
+                ("REP", "imm8", 0x20))
+                and code[7][0] == code[3][0]+8 and code[9][0] == code[3][0]+13
+                and 0x2000 < base and base+count <= 0xfffe and 0 < count <= 1024 and byte <= 255):
+            return Rule(address, ret, m8, code, fill=(base, count, byte))
+
+    words, events = [], []
+    entry = m8
+    index = "x"
+    saved = False
+    for j, (pc, op, mode, value) in enumerate(code[:-1]):
+        if op in ("SEP", "REP") and value in (0x20, 0x30, 0x31):
+            if op == "SEP" and value != 0x20:
+                return None
+            m8 = op == "SEP"
+        elif op == "PHP" and not j:
+            saved = True
+        elif op == "PLP" and saved:
+            m8, saved = entry, False
+        elif op == "TAX" and (not j or (j == 1 and code[0][1] == "ASL" and not entry)):
+            index = "a" if not j else "a*2"
+        elif mode in ("abs", "absx") and op in ("LDA", "ORA", "AND", "STA", "STX", "STZ", "SBC", "EOR"):
+            if not (8 <= value <= 0x1bdd or 0x2000 <= value <= 0xffde):
+                return None
+            key = (value, mode == "absx")
+            if key not in words:
+                # Prove disjointness over the entire admitted index range.
+                if any(value <= old+1+31*idx and old <= value+1+31*key[1] for old, idx in words):
+                    return None
+                words.append(key)
+        elif mode == "absl" and op == "STA" and 0x2100 <= value <= 0x2143-int(not m8):
+            events.append((pc, value))
+            if not m8:
+                events.append((pc, value+1))
+        elif not ((mode == "immm" and op in ("LDA", "AND", "ORA", "EOR", "SBC"))
+                  or (mode == "imp" and op in ("ASL", "XBA", "TXA", "TYA", "SEC", "DEC", "INC"))):
+            return None
+    if saved or m8 or not (words or events):
+        return None
+    if not any(indexed for _, indexed in words):
+        index = ""
+    return Rule(address, ret, entry, code, tuple(words), tuple(events), index)
+
+
+def discover(image, graph, rows):
+    calls = CallGraph(image, graph.insns)
+    for address, size, _, edges, _, status, _ in rows:
+        if (status not in ("untested", "needs framework") or not size or size > 64
+                or edges != "[]" or len(calls.contracts[address]) != 1):
+            continue
+        kind, m8, x8 = next(iter(calls.contracts[address]))
+        if x8 or address >> 16 != (address+size-1) >> 16:
+            continue
+        offset = address-BASE
+        code = []
+        while offset < address-BASE+size and offset in graph.insns:
+            ins = graph.insns[offset]
+            if ins.x or ins.size <= 0:
+                break
+            code.append((offset+BASE, ins.mnem, ins.mode, ins.operand or 0))
+            offset += ins.size
+        if (offset != address-BASE+size or not code or code[-1][1] != ("RTL" if kind == "JSL" else "RTS")
+                or address & 65535 < 0x8170 and (address+size-1) & 65535 >= 0x8141):
+            continue
+        rule = recognize(address, tuple(code), m8)
+        if rule:
+            yield rule
+
+
+def verify(folder, game, image, rule, code):
+    """Independent source call, including ordered hardware writes and full fill span."""
+    name = f"rule_{rule.start:06x}"
+    machine = compile_objects(folder, {name: (rule, code, ())}, {})
+    source = folder / "reference.sfc"
+    source.write_bytes(image)
+    links = []
+    if rule.start == 0xc08d92:
+        from tools.port.check_sprite_link import SpriteCartridge, STATE, BUILD, MENU_CART, PROBE_CART
+        for path, stem in ((MENU_CART, "menu-cart"), (PROBE_CART, "menu-probe")):
+            links.append(SpriteCartridge(path, BUILD / f"{stem}.elf"))
+    events = []
+    edges = (0, 1, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x61, 0x62, 0xa55a)
+    cases = 128 if rule.fill else 512
+    rng = random.Random(rule.start)
+    with source_calls(game, rule.start, rule.ret, set_flags=True, entry_m8=rule.m8,
+                      rebuilt=source, writes=events) as (ram, invoke):
+        for n in range(cases):
+            a = edges[n] if n < len(edges) else (n*197+0x5100) & 65535
+            x, y = rng.randrange(65536), rng.randrange(65536)
+            p = (n & 3) | ((n & 12) << 4)
+            if rule.index == "x":
+                x = (n // 16) % 32
+            elif rule.index:
+                a = (n // 16) % (16 if rule.index == "a*2" else 32)
+            offset = {"x": x, "a": a, "a*2": a*2, "": 0}[rule.index]
+            locations = [base+idx*offset for base, idx in rule.words]
+            if rule.fill:
+                base, length, _ = rule.fill
+                locations = list(range(base-2, base+length+2, 2))
+            inputs = tuple(rng.randrange(65536) for _ in locations)
+            for addr, value in zip(locations, inputs):
+                ram[addr:addr+2] = value.to_bytes(2, "little")
+            after = invoke(a, x, y, p)
+            if after["m8"] or tuple((pc, addr) for pc, addr, _ in events) != rule.effects:
+                raise ProbeError(f"{game} {name}: source contract changed: {after}, events={events}")
+            expected = (after["a"], after["x"], after["y"], after["p"] & 0xc3,
+                        *(int.from_bytes(ram[pos:pos+2], "little") for pos in locations),
+                        *(value for _, _, value in events))
+            actual = native_result(machine, name, a, x, y, inputs+(0xbeef,)*len(events), PROBE_D, p)
+            if actual != expected:
+                j = next(k for k, pair in enumerate(zip(expected, actual)) if pair[0] != pair[1])
+                return False, (f"{game} {name} case={n} a={a} x={x} y={y} p={p} inputs={inputs[:8]} "
+                               f"output[{j}] expected {expected[j]}, got {actual[j]}")
+            # Replay the candidate event through both actual adapter links.
+            # This is not a caller binding or evidence of pixel publication.
+            for link in links:
+                byte = actual[-1]
+                link.cpu.mem_write(STATE, b"\xa5"*10)
+                accepted = link.call("eb_sprite_native_configure", STATE, byte)
+                state = bytes(link.cpu.mem_read(STATE, 10))
+                if byte in (0x61, 0x62):
+                    base = 0x2000 if byte == 0x61 else 0x4000
+                    if (accepted != 1 or state[0] != byte or state[2:7] != bytes((0, 1, 0, 2, 0))
+                            or state[8:] != base.to_bytes(2, "little")):
+                        raise ProbeError(f"{game} {link.digest}: OBJ adapter mismatch {byte}: {state.hex()}")
+                elif accepted or state != b"\xa5"*10:
+                    raise ProbeError(f"{game} {link.digest}: unsupported OBJ mode {byte} mutated state")
+    return True, (cases, machine.digest, [link.digest for link in links])
+
+
+SEEDS = {0xc01a86: dict(a="a|255", x="896", y="y", p="(p&64)|3", fill="255"),
+         0xc08d92: dict(a="a", x="x", y="y", p="p", w0="(w0&65280)|(a&255)", e0="a&255")}
+
+
+def controls(game, image, rules):
+    for addr, good in SEEDS.items():
+        rule = rules[addr]
+        with TemporaryDirectory() as tmp:
+            for broken in (False, True):
+                answer = good.copy()
+                if broken:
+                    answer["fill" if rule.fill else "e0"] = "0"
+                passed, detail = verify(Path(tmp), game, image, rule, rule.render(json.dumps(answer)))
+                if passed == broken:
+                    raise ProbeError(f"{game} ${addr:06X} engineering control failed: {detail}")

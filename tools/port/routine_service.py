@@ -13,13 +13,15 @@ ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "build/routine-batch"
 
 
-def supervise(refresh=False):
+def supervise(refresh=False, engineering=False):
     failures = []
     while True:
         mode = "--resume" if not refresh and (OUT / "manifest.sqlite").exists() else "--run"
         refresh = False  # Subsequent crash recovery must resume, not reset jobs.
         command = [sys.executable, "-u", "-m", "tools.port.routine_batch",
                    mode, "--agents", "--continuous"]
+        if engineering:
+            command.append("--engineering")
         proc = subprocess.Popen(command, cwd=ROOT, start_new_session=True)
         try:
             code = proc.wait()
@@ -52,6 +54,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refresh", action="store_true",
                         help="rebuild inventory once after tool changes; retain quotas and cache")
+    parser.add_argument("--engineering", action="store_true",
+                        help="include verified compiler and hardware proposal lanes")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = str(ROOT / "build/usr/bin")+os.pathsep+os.environ["PATH"]
@@ -60,7 +64,7 @@ def main():
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGHUP, stop)
         try:
-            return supervise(args.refresh)
+            return supervise(args.refresh, args.engineering)
         except KeyboardInterrupt:
             return 130
 

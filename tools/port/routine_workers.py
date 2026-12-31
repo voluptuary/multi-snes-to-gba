@@ -168,8 +168,6 @@ def request(folder, model, unit, diagnostic):
     if model not in FREE+GPT+CODEX:
         raise ValueError("unapproved route")
     leaf, code, _ = unit
-    target = folder / "routine.c"
-    target.write_text(code)
     prompt = (
         "Simplify this generated ARM7TDMI C leaf for readability. Only return the complete C function "
         "as plain text, no tools or explanation. Preserve the exact signature, every observable out "
@@ -178,6 +176,20 @@ def request(folder, model, unit, diagnostic):
         "Build flags include -Wall -Wextra -Werror. Explicitly discard unused inputs with (void)first; etc. "
         "Example: uint16_t example(uint16_t a, uint16_t *out) { out[3] = a; return a; }\n"
         f"Entry ${leaf.start:06X}. Prior diagnostic: {diagnostic[:500]}\n{code}")
+    state, answer = proposal(folder, model, f"Scalar ${leaf.start:06X}", prompt, code)
+    if state != "answer":
+        return state, answer
+    try:
+        return "candidate", clean(unit, answer)
+    except ValueError as error:
+        return "failed", str(error)
+
+
+def proposal(folder, model, title, prompt, code=""):
+    if model not in FREE+GPT+CODEX:
+        raise ValueError("unapproved route")
+    target = folder / "routine.c"
+    target.write_text(code)
     with TemporaryDirectory(prefix="eb-home-") as home:
         env = environment(home, plus=model in GPT)
         if model in CODEX:
@@ -196,7 +208,7 @@ def request(folder, model, unit, diagnostic):
                 output = run_cli(folder, env, codex.command(model, prompt), 150)
             else:
                 output = launch(folder, env, ["run", "--agent", "build", "--format", "json",
-                                             "--title", f"Scalar ${leaf.start:06X}", "--archived",
+                                             "--title", title, "--archived",
                                              "--model", model, prompt], 150)
         except subprocess.TimeoutExpired:
             return "timeout", 120
@@ -214,10 +226,7 @@ def request(folder, model, unit, diagnostic):
             answer = edited
         if not answer:
             return "timeout", 120
-        try:
-            return "candidate", clean(unit, answer)
-        except ValueError as error:
-            return "failed", str(error)
+        return "answer", answer
 
 
 def snapshot(folder):
@@ -310,12 +319,15 @@ def choose(db, game, addr, now):
     # Fall back within a tier, not after exhausting higher-cost tiers.
     # A functional failure/refusal consumes the tier on both accounts.
     # Quota and transport errors only affect route availability.
-    options = free
-    if not options:
+    options = list(free)
+    if not options or game in ("compiler", "hardware"):
+        # Engineering has two explicitly authorized account lanes. A provider
+        # cooldown may make every free route ineligible; do not bill a failed
+        # attempt for that. Always try an available free worker first.
         for primary, alternate in zip(GPT, CODEX):
             if primary in attempts or alternate in attempts:
                 continue
-            tier = (primary, alternate) if game == "ebbr" else (alternate,)
+            tier = ((primary, alternate) if game in ("ebbr", "compiler") else (alternate,))
             options.extend(m for m in tier if m in routes)
     wake = []
     for model in options:
@@ -373,10 +385,21 @@ def stats(db):
         lines.append(f"- {model}: {passed}/{total} passed; {state}")
     for row in db.execute("select game,address,diagnostic from jobs where status='failed'"):
         lines.append("- %s $%06X: %s" % row)
+    if db.execute("select 1 from sqlite_master where name='engineering'").fetchone():
+        lines.extend(["", "## Engineering (isolated proposals, not cartridge coverage)", "",
+                      "Compiler: OpenCode then Codex; hardware: Codex. Ready free workers first.",
+                      "One proposal may cover both titles; each is independently compared.",
+                      "", "|Lane|State|Proposals|Cases|", "|---|---|---:|---:|"])
+        for row in db.execute("select lane,status,count(*),sum(cases) from engineering group by lane,status"):
+            lines.append("|%s|%s|%d|%d|" % row)
+        for row in db.execute("select lane,address,status,model from engineering where status!='pending' "
+                              "order by lane,address"):
+            lines.append("\n%s $%06X %s via %s" % row)
     return lines
 
 
-def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, report):
+def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, report, engineering=None,
+             refresh=None):
     with db:
         for game, addr in db.execute("select game,address from routines where status='verified'"):
             unit = plans[game][0].get(f"leaf_{addr:06x}")
@@ -384,6 +407,12 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
                 db.execute("insert or ignore into jobs(game,address) values(?,?)", (game, addr))
     while True:
         wake = []
+        if engineering:
+            ran, until = engineering.turn()
+            if ran:
+                continue
+            if until:
+                wake.append(until)
         jobs = db.execute("select j.game,j.address,j.diagnostic from jobs j join routines r "
                           "using(game,address) where j.status='pending' order by size,address,game").fetchall()
         for game, addr, diagnostic in jobs:
@@ -406,7 +435,9 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
             if not wake:
                 return
             report(db, "Waiting for worker cooldown. Automatic resume enabled.")
-            time.sleep(min(300, max(1, min(wake)-time.time())))
+            time.sleep(min(60, max(1, min(wake)-time.time())))
+            if refresh:
+                refresh()
             continue
         name = f"leaf_{addr:06x}"
         parent = git("rev-parse", ref)

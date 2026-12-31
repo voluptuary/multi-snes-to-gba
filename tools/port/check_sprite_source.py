@@ -11,12 +11,23 @@ EXPECTED = ((0x7e000e, 0xc08d95), (0x002101, 0xc08d98))
 
 
 def check(game, image):
+    from tools.port.check_live import caller_site
     source = ROOT / ("build/01 EBBR.sfc" if game == "ebbr" else "build/02 EBGSB.sfc")
     if source.read_bytes() != image:
         raise ProbeError(f"{game}: source watch image differs from verified image")
     emu = Emulator(str(source), render=False)
     events = []
     try:
+        entry = emu.watch(0xc08d92)
+        hit = emu.run(90)
+        regs = emu.regs()
+        if (not hit or hit.pc != 0xc08d92 or regs["m8"] or regs["x8"] or regs["e"]
+                or regs["db"] != 0x7e or regs["a"] != 0x61):
+            raise ProbeError(f"{game}: missing M16/X16 sprite entry: {regs}")
+        caller = caller_site(image, emu.wram, hit.pc, regs["s"], "RTL")
+        if caller != {"ebbr": "$F39941", "ebgsb": "$F3AC08"}[game]:
+            raise ProbeError(f"{game}: unexpected sprite caller {caller}")
+        emu.unwatch(entry)
         for address, _ in EXPECTED:
             emu.watch(address, kind="w")
         for _ in range(2000):
@@ -44,7 +55,7 @@ def check(game, image):
                 raise ProbeError(f"{game}: OBSEL write outside NTSC VBlank: {event}")
         if events[0]["frame"] != events[1]["frame"] or events[0]["vcount"] != events[1]["vcount"]:
             raise ProbeError(f"{game}: ordered byte/register stores crossed display checkpoint: {events}")
-        return dict(input_sha256=sha256(image).hexdigest(), stores=events,
+        return dict(input_sha256=sha256(image).hexdigest(), caller=caller, stores=events,
                     display_checkpoint="NTSC VBlank", status="passed")
     finally:
         emu.close()

@@ -19,6 +19,8 @@ import time
 from tools.disasm.opcodes import TERMINATORS
 from tools.port.earthbound_profile import analyze
 from tools.port import routine_workers as workers
+from tools.port import engineering_rules
+from tools.port.engineering_queue import Engineering
 from tools.port.check_transfers import check_transfer
 from tools.port.check_sprite_source import check as check_sprite_source
 from tools.port.native_transfer import Transfer, discover_transfers, save_bindings
@@ -351,7 +353,8 @@ def watch_key():
     """Wake only on new patched input or committed compiler/discovery changes."""
     paths = ("tools/disasm", "tools/port/earthbound_profile.py", "tools/port/native_leaf.py",
              "tools/port/native_calls.py", "tools/port/native_transfer.py", "tools/port/check_sprite_source.py",
-             "tools/port/recompile.py", "tools/port/snes_to_gba.py")
+             "tools/port/recompile.py", "tools/port/snes_to_gba.py",
+             "tools/port/engineering_rules.py", "tools/port/engineering_queue.py")
     digest = sha256(git("ls-tree", "-r", "HEAD", "--", *paths).encode())
     for name in ("01 EBBR.sfc", "02 EBGSB.sfc", "collection/ebbr/rebuilt.sfc",
                  "collection/ebgsb/rebuilt.sfc"):
@@ -359,24 +362,29 @@ def watch_key():
     return digest.hexdigest()
 
 
+def refresh_if_changed(db, initial):
+    current = watch_key()
+    if current == initial:
+        return
+    time.sleep(10)
+    if current != watch_key():
+        return
+    # Preserve the previous audit trail. A new interpreter reloads the
+    # compiler and runs both reference gates before dispatch.
+    with sqlite3.connect(OUT / f"completed-{initial}.sqlite") as backup:
+        db.backup(backup)
+    args = [sys.executable, "-u", "-m", "tools.port.routine_batch", "--run", "--agents", "--continuous"]
+    if db.execute("select value from metadata where key='engineering'").fetchone() == ("True",):
+        args.append("--engineering")
+    os.execv(sys.executable, args)
+
+
 def watch(db, initial, failed):
-    report(db, f"Continuous mode: idle, {failed} agent failures. Watching compiler commits and "
-           "patched inputs every 60 seconds. No model requests while idle.")
     while True:
+        report(db, f"Continuous mode: eligible queue exhausted; {failed} agent failures. "
+               "Waiting for compiler or input changes. The full inventory is not certified.")
         time.sleep(60)
-        current = watch_key()
-        if current == initial:
-            report(db, f"Continuous mode: eligible queue exhausted; {failed} agent failures. "
-                   "Waiting for compiler or input changes. The full inventory is not certified.")
-        if current != initial:
-            time.sleep(10)
-            if current == watch_key():
-                # Preserve the previous audit trail. A new interpreter reloads
-                # the compiler and runs both reference gates before dispatch.
-                with sqlite3.connect(OUT / f"completed-{initial}.sqlite") as backup:
-                    db.backup(backup)
-                os.execv(sys.executable, [sys.executable, "-u", "-m", "tools.port.routine_batch",
-                                          "--run", "--agents", "--continuous"])
+        refresh_if_changed(db, initial)
 
 
 def checkpoint(db):
@@ -397,10 +405,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agents", action="store_true")
     parser.add_argument("--continuous", action="store_true")
+    parser.add_argument("--engineering", action="store_true", help="enable compiler and hardware proposals")
     mode = parser.add_mutually_exclusive_group(required=True)
     for option in ("preflight", "inventory", "run", "resume"):
         mode.add_argument("--"+option, action="store_true")
     args = parser.parse_args()
+    if args.engineering and not (args.agents or args.preflight or args.inventory):
+        parser.error("--engineering requires --agents, --preflight or --inventory")
     if args.continuous and not (args.agents and (args.run or args.resume)):
         parser.error("--continuous requires --agents and either --run or --resume")
     OUT.mkdir(parents=True, exist_ok=True)
@@ -410,7 +421,8 @@ def main():
     try:
         initial = watch_key() if args.continuous else None
         images = dict(verified_images())
-        plans = {}
+        plans, candidates = {}, {}
+        engineering = None
         for game, image in images.items():
             graph = analyze(image)
             units, summary = discover(image, graph, include_heuristic=False)
@@ -420,6 +432,11 @@ def main():
             save_bindings(transfers)
             plans[game] = units, list(inventory(image, graph, units, summary, transfers)), transfers
             preflight(game, image, units)
+            if args.engineering:
+                candidates[game] = {r.start: r for r in engineering_rules.discover(image, graph, plans[game][1])}
+                engineering_rules.controls(game, image, candidates[game])
+                print(game, "engineering controls passed", Counter(r.lane for r in candidates[game].values()),
+                      flush=True)
         if args.preflight:
             return
         fingerprint = sha256()
@@ -429,6 +446,7 @@ def main():
         metadata = {game: sha256(image).hexdigest() for game, image in images.items()}
         metadata["tools"] = fingerprint.hexdigest()
         metadata["agents"] = str(args.agents)
+        metadata["engineering"] = str(args.engineering)
         key = sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()[:16]
         ref = "refs/heads/verified-routines-"+key
         metadata["branch"] = ref
@@ -457,6 +475,7 @@ def main():
                 db.execute("delete from metadata")
                 db.execute("delete from routines")
                 db.execute("drop table if exists jobs")
+                db.execute("drop table if exists engineering")
                 if db.execute("select 1 from sqlite_master where name='calls'").fetchone():
                     # Keep prior timestamps for rolling budgets, not per-job attempts.
                     db.execute("update calls set game=''")
@@ -464,6 +483,8 @@ def main():
                 for game, (_, rows, _) in plans.items():
                     db.executemany("insert into routines(game,address,size,callers,callees,hardware,status,reason)"
                                    " values(?,?,?,?,?,?,?,?)", [(game, *row) for row in rows])
+        if args.engineering:
+            engineering = Engineering(db, ref, images, candidates, worker_worktree, bounded, git, report)
         if args.inventory:
             report(db, "Inventory only (`build/routine-batch/inventory.sqlite`). No jobs dispatched. "
                    "Both titles passed two positive probes and rejected the broken third probe. "
@@ -487,6 +508,12 @@ def main():
             with db:
                 db.execute("delete from watch_state")
                 db.execute("insert into watch_state values(?)", (initial,))
+        # Run both controls and one request per lane before long scalar sweeps.
+        # Further work is multiplexed with the ordinary simplification queue.
+        if engineering:
+            for _ in range(8):
+                if not engineering.turn()[0]:
+                    break
         for game, image in images.items():
             process(db, ref, game, image, plans[game][0], plans[game][2])
         failed = db.execute("select count(*) from routines where status in ('failed','blocked')").fetchone()[0]
@@ -494,9 +521,12 @@ def main():
             if failed:
                 raise RuntimeError("compiler checks failed; no agent dispatch")
             checkpoint(db)
-            workers.dispatch(db, ref, images, plans, worker_worktree, bounded, probe, publish, git, report)
+            workers.dispatch(db, ref, images, plans, worker_worktree, bounded, probe, publish, git, report,
+                             engineering, (lambda: refresh_if_changed(db, initial)) if args.continuous else None)
             checkpoint(db)
             failed += db.execute("select count(*) from jobs where status='failed'").fetchone()[0]
+            if engineering:
+                failed += db.execute("select count(*) from engineering where status='blocked'").fetchone()[0]
         if args.continuous:
             watch(db, initial, failed)
         report(db, f"Eligible queue finished; {failed} failed or blocked. See `build/routine-batch/manifest.sqlite`.")

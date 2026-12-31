@@ -74,7 +74,7 @@ class Cartridge(Thumb):
 
 @contextmanager
 def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exits=(), rebuilt=None,
-                 entry_m8=False):
+                 entry_m8=False, writes=None):
     # Host-only reset shim in the in-memory $00:8141 mirror. D=$1D00
     # leaves room for local DP frames below it, S=$1FFF for return frames.
     if (not 0xc00000 <= entry <= 0xffffff or ret not in ("RTS", "RTL")
@@ -112,6 +112,9 @@ def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exit
         emu.rom[loop:loop+len(load)+len(call)+2] = load+call+bytes((0x80, 254+begin-stop))
         emu.watch(entry)
         emu.watch(resume)
+        if writes is not None:
+            emu.watch(0x2100, 0x2143, kind="w", brk=False)
+            emu.log_start(64)
 
         def invoke(a: int, x: int = 0, y: int = 0, flags: int = 0, *, return_frames=3):
             emu.wram[:6] = pack("<3H", a, x, y)
@@ -130,6 +133,11 @@ def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exit
                     raise ProbeError(f"{game} ${entry:06X}: wrong entry {r}")
             if r["s"] != 0x1fff:
                 raise ProbeError(f"{game} ${entry:06X}: unbalanced stack")
+            if writes is not None:
+                hits = emu.log()
+                if len(hits) >= 64:
+                    raise ProbeError("source event log overflow")
+                writes[:] = [(hit.pc, hit.addr, hit.value) for hit in hits if 0x2100 <= hit.addr <= 0x2143]
             return r
 
         yield emu.wram, invoke

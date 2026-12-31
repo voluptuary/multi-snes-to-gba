@@ -1,0 +1,165 @@
+"""Two durable engineering lanes under the existing scheduler's single writer lock."""
+from hashlib import sha256
+import json
+import subprocess
+import time
+
+from tools.port import engineering_rules as rules
+from tools.port import routine_workers as workers
+
+
+def publish(git, folder, parent, ref, rule, code, games, evidence):
+    """Publish only regenerated C and trusted ABI/evidence metadata, never worker files."""
+    abi = dict(entry=f"${rule.start:06X}", lane=rule.lane, games=games,
+               scope="isolated Thumb; not linked gameplay", entry_m=8 if rule.m8 else 16,
+               x=16, dbr="$7E", pbr=f"${rule.start >> 16:02X}", ret=rule.ret,
+               words=rule.words, index=rule.index, index_max=31 if rule.index else None,
+               fill=rule.fill, writes=rule.effects, comparisons=evidence)
+    stem = f"port/probes/engineering/{rule.lane}_{rule.start:06x}_{'_'.join(games)}"
+    git("read-tree", parent, cwd=folder)
+    for ext, content in ((".c", "#include <stdint.h>\n"+code), (".json", json.dumps(abi, indent=2)+"\n")):
+        blob = git("hash-object", "-w", "--stdin", data=content, cwd=folder)
+        git("update-index", "--add", "--cacheinfo", f"100644,{blob},{stem}{ext}", cwd=folder)
+    tree = git("write-tree", cwd=folder)
+    if tree == git("rev-parse", parent+"^{tree}"):
+        return parent
+    commit = git("commit-tree", tree, "-p", parent, "-m",
+                 f"{rule.lane} ${rule.start:06X}: isolated {'/'.join(games)} comparisons", cwd=folder)
+    git("update-ref", ref, commit, parent)
+    return commit
+
+
+class Engineering:
+    def __init__(self, db, ref, images, candidates, worktree, bounded, git, report):
+        self.db, self.ref, self.images = db, ref, images
+        self.worktree, self.bounded, self.git, self.report = worktree, bounded, git, report
+        self.tasks = {}
+        self.digests = {game: sha256(image).hexdigest() for game, image in images.items()}
+        grouped = {}
+        for game, by_address in candidates.items():
+            for rule in by_address.values():
+                grouped.setdefault(rule, []).append(game)
+        with db:
+            db.execute("""create table if not exists engineering(
+                id text primary key, lane text, address integer, games text, priority integer,
+                status text default 'pending', model text default '', answer text default '',
+                diagnostic text default '', cases integer default 0, evidence text default '',
+                revision text default '', reservation integer)""")
+            db.execute("create table if not exists recipes(id text primary key, answer text)")
+            db.execute("update engineering set status='pending' where status='requesting'")
+            for rule, games in grouped.items():
+                key = sha256(repr((rule, games)).encode()).hexdigest()
+                self.tasks[key] = rule, games
+                priority = 0 if rule.start in rules.PRIORITY.values() else (
+                    1 if rule.start == 0xc0b039 else 2+len(rule.instructions))
+                db.execute("insert or ignore into engineering(id,lane,address,games,priority) values(?,?,?,?,?)",
+                           (key, rule.lane, rule.start, ",".join(games), priority))
+            if set(self.tasks) != {k for k, in db.execute("select id from engineering")}:
+                raise RuntimeError("engineering inventory changed; refresh required")
+        self.last = None
+
+    def turn(self):
+        """Run one model or verification step, returning the earliest shared wake time."""
+        db = self.db
+        wake = []
+        jobs = db.execute("select id,status,answer,diagnostic,model,reservation from engineering "
+                          "where status in ('pending','verifying') "
+                          "order by status!='verifying',lane=?,priority,address,id", (self.last or "",)).fetchall()
+        for key, state, answer, diagnostic, model, reservation in jobs:
+            rule, games = self.tasks[key]
+            lane, addr = rule.lane, rule.start
+            if state == "verifying":
+                self.verify(key, rule, games, answer, model, reservation)
+                return True, 0
+            cache = db.execute("select answer from recipes where id=?", (key,)).fetchone()
+            if cache or addr in rules.SEEDS:
+                model = "recipe-cache" if cache else "control"
+                answer = cache[0] if cache else json.dumps(rules.SEEDS[addr])
+                with db:
+                    db.execute("update engineering set status='verifying',model=?,answer=?,reservation=null "
+                               "where id=?", (model, answer, key))
+                self.last = lane
+                return True, 0
+            model, until = workers.choose(db, lane, addr, time.time())
+            if not model:
+                if until:
+                    wake.append(until)
+                else:
+                    with db:
+                        db.execute("update engineering set status='blocked',diagnostic=? where id=?",
+                                   (diagnostic or "no authorized route remaining", key))
+                continue
+            self.last = lane
+            with db:
+                reservation = db.execute("insert into calls values(?,?,?,?,'running')",
+                                         (model, lane, addr, time.time())).lastrowid
+                db.execute("update engineering set status='requesting',model=?,reservation=? where id=?",
+                           (model, reservation, key))
+            title = f"{lane} ${addr:06X}"
+            self.report(db, f"Engineering: {model} on {title}")
+            with self.worktree(self.git("rev-parse", self.ref)) as folder:
+                try:
+                    state, value = workers.proposal(folder, model, title, rule.prompt(diagnostic))
+                except (workers.TemporaryFailure, ConnectionError, subprocess.TimeoutExpired):
+                    state, value = "transient", 30
+            if state == "answer":
+                try:
+                    rule.render(value)
+                except ValueError as exc:
+                    state, value = "failed", str(exc)
+            with db:
+                if state == "answer":
+                    db.execute("update engineering set status='verifying',answer=? where id=?", (value, key))
+                else:
+                    db.execute("update calls set outcome=? where rowid=?", (state, reservation))
+                    if state in ("transient", "limit", "timeout"):
+                        workers.cooldown(db, model, state, value)
+                    elif state == "disabled":
+                        db.execute("update models set disabled=? where model=?", (value, model))
+                    elif state in ("failed", "refused"):
+                        diagnostic = str(value)
+                    else:
+                        raise RuntimeError(f"unexpected engineering outcome {state}")
+                    db.execute("update engineering set status='pending',diagnostic=? where id=?", (diagnostic, key))
+            print(title, model, state, flush=True)
+            return True, 0
+        return False, min(wake, default=0)
+
+    def verify(self, key, rule, games, answer, model, reservation):
+        code = rule.render(answer)
+        evidence = {}
+        title = f"{rule.lane} ${rule.start:06X}"
+        self.report(self.db, f"Verifying {title} on {', '.join(games)}")
+        parent = self.git("rev-parse", self.ref)
+        revision, error = "", ""
+        # The provider is gone. No worker filesystem survives into verification.
+        with self.worktree(parent) as folder:
+            for game in games:
+                state, result = self.bounded(120, rules.verify, folder, game, self.images[game], rule, code)
+                if state != "verified":
+                    raise RuntimeError(f"{title} verification infrastructure {state}: {result}")
+                ok, detail = result
+                if not ok:
+                    error = detail
+                    break
+                count, digest, links = detail
+                if not count:
+                    raise RuntimeError(f"{title}: missing reference coverage")
+                evidence[game] = dict(input=self.digests[game], thumb=digest, cases=count, adapter_links=links)
+            if not error:
+                revision = publish(self.git, folder, parent, self.ref, rule, code, games, evidence)
+        if error and model == "control":
+            raise RuntimeError(f"engineering control failed: {error}")
+        outcome = "failed" if error else "verified"
+        with self.db:
+            if reservation is not None:
+                self.db.execute("update calls set outcome=? where rowid=?", (outcome, reservation))
+            if not error:
+                self.db.execute("insert or replace into recipes values(?,?)", (key, answer))
+            else:
+                self.db.execute("delete from recipes where id=?", (key,))
+            self.db.execute("update engineering set status=?,diagnostic=?,cases=?,evidence=?,revision=?,"
+                            "answer='' where id=?", ("pending" if error else "probe passed", error,
+                            0 if error else sum(v["cases"] for v in evidence.values()),
+                            json.dumps(evidence), revision, key))
+        print(title, model, outcome, error or revision, flush=True)
