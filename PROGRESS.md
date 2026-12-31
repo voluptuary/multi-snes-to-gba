@@ -2031,3 +2031,36 @@ calls across 37 entries for EBBR and 39,768 across 29 for EBGSB. Pinned
 $80:9951 mirrored JSL, $C0:9D9E indirect jump, live $0A5A pointer and
 $C0:9FBB handler through its tail jump. `make` and 244 port tests passed.
 These are host probes, not full-game or linked-cartridge verification.
+
+## 2026-12-31 — sprite configuration hardware investigation
+
+Both verified patches: `$C0:8D92` preserves P, narrows M to 8, stores A.low
+to DBR-relative `$000E`, then writes the same byte to `$00:2101`, restores P
+and returns. Static C0 callers at `$C0:8046` and `$C0:996B` load `$0062`
+(M16/X16 at the call); checked trace reports M8/X16 at the stores. Runtime
+SNES9x watches on both patched images observed the first reachable invocation
+with A.low `$61`, DBR `$7E`, PBR `$C0`, M8/X16. The `$7E:000E` byte store at
+`$C0:8D95` preceded `$00:2101` at `$C0:8D98` in the same frame and VCount:
+EBBR frame 61/VCount 238; EBGSB frame 60/VCount 235 (NTSC VBlank). The
+runtime caller is not identified, so no ledger entry or live-caller claim was
+added.
+
+Added a fail-closed native GBA OBJ metadata/OAM adapter for proven selectors 1
+and 2, host boundary/guard tests and execution checks against both actual
+linked menu/probe Thumb images. A deliberately corrupted large-size descriptor
+fails the independent expected-record check. The linked image hashes were
+`649dc0e0316b950764351583a1944415ad79f5dbc4833a9b72ab7424ad291e43`
+(file menu) and
+`3a8b50b12470206e9db9918d29c3ceb41ca8ec6782e416ada16bf6b094bb4e09`
+(standalone probe). Full `make collection-check` passed, including the 251
+Python tests (one skipped), source watches, linked adapter checks, both
+cartridge replays and existing fidelity checks.
+
+This does not bind the translated `$C0:8D92` call to the adapter, resolve
+source tile base/name metadata to converted GBA OBJ tiles, publish this path
+on a reachable gameplay route, or compare source and linked pixels for the
+effect. The opening display currently renders characters with BG tilemaps.
+`$C0:B039` statically writes A.low then X.low to `$2130/$2131`; direct C2
+callers set A=0/X=$3F. No such helper writes were observed in 2,000 reset
+frames per patch. Color math remains blocked, as do all routes and inputs not
+covered above.

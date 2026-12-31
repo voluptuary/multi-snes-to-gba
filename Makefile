@@ -37,7 +37,8 @@ baseline:
 	$(CC) -std=c11 -Wall -Wextra -Werror -shared -fPIC -Wl,-z,defs \
 		-Wl,--require-defined=eb_reset_prepare,--require-defined=eb_save_startup \
 		-Wl,--require-defined=eb_menu_open,--require-defined=eb_menu_keys \
-		port/eb_reset_state.c port/eb_save.c port/eb_file_menu.c port/eb_party.c port/eb_intro.c \
+		-Wl,--require-defined=eb_sprite_mode_decode,--require-defined=eb_sprite_oam_record \
+		port/eb_reset_state.c port/eb_save.c port/eb_file_menu.c port/eb_party.c port/eb_intro.c port/eb_sprite.c \
 		-o build/eb-hal-baseline.so
 	$(CC) -std=c11 -Wall -Wextra -Werror -Iport tools/port/hal_smoke.c \
 		-Lbuild -l:eb-hal-baseline.so -Wl,-rpath,'$$ORIGIN' -o build/hal-smoke
@@ -82,6 +83,8 @@ collection-check: collection-check-start collection-recompile collection-audio-c
 	$(PYTHON) -m unittest discover -s tools/port -t . -p 'test_*.py'
 	$(MAKE) -C port menu-check reset-thumb-check
 	$(PYTHON) -m tools.port.menu_probe --both $(if $(filter 1,$(REFRESH)),--refresh)
+	$(PYTHON) -m tools.port.check_sprite_source
+	$(PYTHON) -m tools.port.check_sprite_link
 	$(PYTHON) -m tools.port.check_field
 	$(PYTHON) -m tools.port.check_save_replay
 	$(PYTHON) -m tools.port.check_live
