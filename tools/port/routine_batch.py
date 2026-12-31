@@ -323,7 +323,7 @@ def _blocker_key(address, reason):
     return reason if reason.startswith("$") else f"${address:06X}: {reason}"
 
 
-def blocker_ranking(db):
+def blocker_ranking(db, *, examples=False):
     """Follow unresolved callees to each entry's first blocker, ranked by entries unlocked."""
     rows = {}
     for game, address, status, reason, callees in db.execute(
@@ -374,7 +374,24 @@ def blocker_ranking(db):
         group = groups.setdefault(blocker, {"blocker": blocker, "routines": 0, "titles": Counter()})
         group["routines"] += 1
         group["titles"][game] += 1
+        if examples:
+            sample = group.setdefault("examples", {}).setdefault(game, [])
+            if len(sample) < 3:
+                sample.append(f"${address:06X}")
     return sorted(groups.values(), key=lambda group: (-group["routines"], group["blocker"]))
+
+
+def task_cards(ranking):
+    for group in ranking:
+        reason = group["blocker"]
+        simple = any(key in reason for key in ("unbound read", "unbound byte write", "unsupported M8"))
+        yield dict(group, owner="free worker" if simple else "Astra",
+                   allowed_files=["routine.c"] if simple else
+                   ["tools/port/native_leaf.py", "tools/port/native_calls.py",
+                    "tools/port/engineering_rules.py", "tools/port/test_*.py"],
+                   test="make collection-recompile collection-check",
+                   pass_condition="Strict superset of prior verified (title,address) pairs, no losses. "
+                                  "Require nonzero comparisons and passing negative controls.")
 
 
 def report(db, note):
@@ -423,7 +440,12 @@ def report(db, note):
         for row in db.execute("select game,address,status,reason from routines where status in "
                               "('failed','running','cooldown','blocked')"):
             lines.append("\n%s $%06X %s: %s" % row)
-        ranking = blocker_ranking(db)
+        ranking = blocker_ranking(db, examples=True)
+        cards = OUT / "task-cards.jsonl"
+        tmp = cards.with_suffix(".tmp")
+        tmp.write_text("".join(json.dumps(card)+"\n" for card in task_cards(ranking)))
+        tmp.replace(cards)
+        lines.append("\nRanked task cards: `build/routine-batch/task-cards.jsonl`")
         lines += ["", "## Why entries are not yet testable", "",
                   "First blocker follows unresolved callee chains. Routines unlocked counts "
                   "all title-specific entries that resolve to that blocker, including "

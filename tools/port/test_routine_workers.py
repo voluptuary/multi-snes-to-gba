@@ -90,6 +90,10 @@ class Routing(TestCase):
                 ('test',96,'untested','$000060 -> $000001: unresolved callee','[1]');
         """)
         ranking = routine_batch.blocker_ranking(self.db)
+        cards = list(routine_batch.task_cards(routine_batch.blocker_ranking(self.db, examples=True)))
+        self.assertEqual(cards[0]["examples"]["test"], ["$000010", "$000020", "$000030"])
+        self.assertEqual(cards[0]["owner"], "free worker")
+        self.assertEqual(cards[0]["allowed_files"], ["routine.c"])
         self.assertEqual(ranking[0], {
             "blocker": "$000020: LDA absx: unbound read", "routines": 3,
             "titles": {"test": 3}})

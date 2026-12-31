@@ -9,6 +9,12 @@ pending and engineering can still run.
 
 ## Inventory and workers
 
+Read `build/routine-batch/task-cards.jsonl` in order. Each row groups a
+first blocker and affected callers, with up to three real examples per
+affected title. A singleton has one. Counts estimate potential impact.
+Free workers can propose bounded expressions only. Astra handles integration
+and checks the verified address sets before and after each change.
+
 From the repository root, use the local toolchain when present.
 
 ```sh
