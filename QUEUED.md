@@ -32,6 +32,30 @@ No hardware runs or ledger edits from these queue items.
 
 **Status:** PENDING
 
+**Goal:** Extend ROM-free compiler coverage for M8 memory and accumulator
+semantics. Edit only new `tools/port/test_byte_scalar.py` and this slot.
+Read `native_leaf.py`, `native_calls.py`, `test_native_leaf.py`. Use the
+existing `probe_leaf(..., frameless=True)`, `bind_probe` and `lower` with
+strict host cc and ctypes. Use synthetic inputs, no game addresses.
+
+1. Compile `REP #$31; SEP #$20; LDA $2100; STA $2200; STZ $2300;
+   REP #$20; RTL`. These are DBR=$7E scalar words in a synthetic test,
+   not PPU. With distinct high bytes prove hidden B, neighbor preservation,
+   low-byte N/Z, inherited V, cleared carry, X/Y and out[] sentinels.
+2. Test `XBA` around an M8 immediate load, including low-byte sign,
+   zero and the full final word. Use at least 8 input words, low bytes
+   00/01/7F/80/FF, and all 16 incoming N/V/Z/C combinations. Require
+   rejection of a branch around SEP joining a byte load with conflicting
+   M widths and an overlapping pair of absolute scalar slots. No production
+   edits or ledger claims. Run `python3 -m unittest -v tools.port.test_byte_scalar`
+   and the shared checks. Record matrix size, guards and limitations.
+
+**Result:** Pending.
+
+### Archived cross-call checks
+
+**Archived status:** DONE (`a3dd880`)
+
 **Goal:** Add synthetic cross-call ABI checks in a new
 `tools/port/test_call_abi.py` only. Read `native_leaf.py`, `native_calls.py`
 and `test_native_calls.py`. Use the host C fixture pattern, not game bytes.
@@ -404,6 +428,26 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 ## iceman
 
 **Status:** PENDING
+
+**Goal:** Write a concise standalone `docs/native-compiler.md` operator
+guide and update only this slot. No edits to existing docs, README, code
+or ledger. Read `tools/port/{snes_to_gba,earthbound_profile,native_calls}.py`,
+`tools/disasm/hirom.py`, README and Makefile. Document input requirements,
+trusted Asar files versus raw patched images, where the include paths resolve,
+`--sha256`, `--require`, object and paired output paths, and how to diagnose
+assembly byte divergence, missing roots, width/return conflicts, dependency
+blockers, and failed comparisons. Include a short decision table for the
+report fields (`blocked_calls` static counts vs live counts, `uncompiled_vectors`,
+`missing_required`, `unit_sha256` and `release_verified`). No hardcoded moving
+counts, invented outputs or whole-game claims. Verify CLI examples with
+`python3 -m tools.port.snes_to_gba --help` and `make -n snes-native ROM=demo.sfc`
+plus shared checks. Do not run emulators or touch shared compiler outputs.
+
+**Result:** Pending.
+
+### Archived shared compiler coverage
+
+**Archived status:** DONE (`1d5c114`)
 
 **Goal:** Update only `docs/port-inventory.md` and
 `docs/collection-checklist.md` for the shared compiler. Read README,
