@@ -1,4 +1,5 @@
 #include "eb_file_menu.h"
+#include "eb_reset_state.h"
 
 // SRC: $C1:ED5B | ENTRY M=16 X=16 | DBR=$7E PBR=$C1
 static uint32_t refresh(eb_file_menu_t *menu)
@@ -28,8 +29,10 @@ uint32_t eb_menu_open(eb_file_menu_t *menu, volatile uint8_t *cart,
     menu->scratch = 0;
     menu->defaults = menu->widths = 0;
     /* $C0:8121/8127, then the first file selector at $C1:1B26. */
-    menu->party.random = 0x1234;
-    menu->party.auxiliary = 0x5678;
+    eb_reset_state_t reset;
+    eb_reset_seed(&reset);
+    menu->party.random = reset.seed_lo;
+    menu->party.auxiliary = reset.seed_hi;
     eb_party_draws(&menu->party, 1);
     return refresh(menu);
 }

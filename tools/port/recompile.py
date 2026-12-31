@@ -6,6 +6,7 @@ from struct import pack, unpack
 from subprocess import run
 
 from tools.port.check_destinations import check_destinations
+from tools.port.check_reset_prefix import check_prefix
 from tools.port.check_transfers import check_transfers
 from tools.port.check_field import (check_direction, check_doors, check_filter, check_objects,
                                     check_party, check_queue, check_reset, check_surface)
@@ -14,6 +15,7 @@ from tools.port.compile_queue import door_routines, lower_contacts, lower_queue,
 from tools.port.earthbound_profile import analyze
 from tools.port.native_calls import CallGraph, bind_probe, probe_leaf
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, decode, lower
+from tools.port.native_reset import project_reset
 from tools.port.native_transfer import discover_transfers, save_bindings
 from tools.port.reset_contracts import ROOT, verified_images
 from tools.port.routine_probe import PROBE_D, RAM, ProbeError, Thumb, comparison_report, source_calls
@@ -83,7 +85,8 @@ def build_thumb(path: Path, code: str) -> Thumb:
     run(["arm-none-eabi-gcc", "-mcpu=arm7tdmi", "-mthumb", "-Os", "-std=c11",
          "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-nostdlib", "-fno-jump-tables",
          "-DEB_COMPILED_FIELD", "-Ibuild/native", "-Wl,-Ttext=0x08000000,-e,eb_walk_direction",
-         "port/eb_intro.c", "port/eb_party.c", "port/eb_save.c", source, "-lgcc", "-o", elf],
+         "port/eb_intro.c", "port/eb_party.c", "port/eb_save.c", "port/eb_reset_state.c",
+         source, "-lgcc", "-o", elf],
         cwd=ROOT, check=True)
     run(["arm-none-eabi-objcopy", "-O", "binary", elf, binary], check=True)
     return Thumb(elf, binary.read_bytes())
@@ -237,6 +240,8 @@ def compile_and_compare(report) -> None:
         machine = build_thumb(BUILD / f"{game}-routines",
                               "".join(code for _, code, _ in accepted.values()))
         summary["thumb_sha256"] = machine.digest
+        summary["reset_projection"] = check_prefix(game, ROOT / "build/collection" / game / "rebuilt.sfc",
+                                                   project_reset(image, graph), (machine,))
         summary["transfers"] = check_transfers(game, image, transfers, (machine,))
         summary["scalar_words"] = {name: [f"$7E:{w:04X}" for w in slots]
                                    for name, (_, _, slots) in accepted.items() if slots}

@@ -1,5 +1,8 @@
 #include "eb_reset_state.h"
 
+#ifdef EB_COMPILED_FIELD
+#include "eb_reset_aot.h"
+#else
 // SRC: $C0:8000 | ENTRY M=8 X=8 | DBR=$00 PBR=$C0
 /* Data projection only. $801D is an 8-bit store in the low RAM mirror.
  * REP #$30 at $810A and MVN at $810F precede the 16-bit stores in DBR
@@ -19,6 +22,7 @@ void eb_reset_seed(eb_reset_state_t *state)
      * A=$8500, N=0,Z=1; C,V unchanged. No CPU flags stored in game data. */
     state->field_09 = 0;
 }
+#endif
 
 // SRC: $C0:88B1 | ENTRY M=16 X=16 | DBR=$7E PBR=$C0
 void eb_sprite_lists_reset(eb_sprite_lists_t *sprites, uint16_t mode)

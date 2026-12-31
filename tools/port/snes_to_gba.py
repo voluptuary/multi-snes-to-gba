@@ -10,9 +10,12 @@ from tempfile import TemporaryDirectory
 from zlib import crc32
 
 from tools.disasm.hirom import HiROMEmitter
+from tools.port.check_reset_prefix import check_prefix
 from tools.port.check_transfers import check_transfers
 from tools.port.contracts import ROOT
 from tools.port.earthbound_profile import PROFILE, analyze
+from tools.port.native_leaf import UnsupportedLeaf
+from tools.port.native_reset import project_reset
 from tools.port.native_transfer import discover_transfers
 from tools.port.recompile import compare, discover, probe_cases
 from tools.port.routine_probe import Cartridge, ProbeError, Thumb
@@ -112,16 +115,19 @@ def plan(image, graph, required, *, transfers=None):
     # A callable subgraph is not a native reset/NMI/IRQ implementation.
     summary["uncompiled_vectors"] = {
         name: f"${int.from_bytes(image[pos:pos+2], 'little'):06X}"
-        for name, pos in (("reset", 0xfffc), ("nmi", 0xffea), ("irq", 0xffee))
-        if int.from_bytes(image[pos:pos+2], "little") not in covered}
+        for name, pos in (("reset", 0xfffc), ("nmi", 0xffea), ("irq", 0xffee))}
     return routines, summary
 
 
-def compile_objects(folder, routines, transfers):
-    (folder / "native.h").write_text("#include <stdint.h>\n" + "".join(
+def compile_objects(folder, routines, transfers, reset=None):
+    header = "#include <stdint.h>\n"
+    if reset:
+        (folder / "eb_reset_state.h").write_bytes((ROOT / "port/eb_reset_state.h").read_bytes())
+        header += '#include "eb_reset_state.h"\n'
+    (folder / "native.h").write_text(header + "".join(
         leaf.signature+";\n" for leaf, _, _ in routines.values()) +
         "".join(row.signature+";\n" for row in transfers.values()))
-    (folder / "native.c").write_text('#include "native.h"\n' + "".join(
+    (folder / "native.c").write_text('#include "native.h"\n' + (reset.emit() if reset else "") + "".join(
         code for _, code, _ in routines.values()) + "".join(row.emit() for row in transfers.values()))
     gcc = ["arm-none-eabi-gcc", "-mcpu=arm7tdmi", "-mthumb", "-Os", "-std=c11", "-ffreestanding",
            "-Wall", "-Wextra", "-Werror", "-fno-jump-tables", "-nostdlib"]
@@ -134,7 +140,7 @@ def compile_objects(folder, routines, transfers):
     return Thumb(folder / "native.elf", (folder / "native.bin").read_bytes())
 
 
-def collection_link(image, routines, transfers, folder, report):
+def collection_link(image, routines, transfers, reset, folder, report):
     """Explicit existing two-game development HAL. Never label another hack as either title."""
     from tools.port.compile_field import BUILD, party_header
     from tools.port.check_field import check_party
@@ -161,6 +167,7 @@ def collection_link(image, routines, transfers, folder, report):
     report["party_sha256"] = sha256(module.encode()).hexdigest()
     report["linked_party_cases"] = check_party(selected[0], image, (machine,))
     report["linked_transfers"] = check_transfers(selected[0], image, transfers, (machine,))
+    report["linked_reset_projection"] = check_prefix(selected[0], folder / "rebuilt.sfc", reset, (machine,))
     # Use a disposable save directory, and publish only the image actually
     # booted and checked. Never carry a tester's SRAM into a compiler run.
     with TemporaryDirectory(dir=folder) as tmp:
@@ -207,8 +214,17 @@ def build(reference=None, *, assembly=None, expected=None, required=(), collecti
                 report.update(summary)
                 if summary["missing_required"]:
                     raise ProbeError(f"unsupported required routines: {summary['missing_required']}")
-                machine = compile_objects(stage, routines, transfers)
+                try:
+                    reset = project_reset(image, graph)
+                except UnsupportedLeaf as exc:
+                    if collection:
+                        raise
+                    reset = None
+                    report["reset_projection"] = dict(status="blocked", reason=str(exc))
+                machine = compile_objects(stage, routines, transfers, reset)
                 report["thumb_sha256"] = machine.digest
+                if reset:
+                    report["reset_projection"] = check_prefix(digest, source, reset, (machine,))
                 report["object_sha256"] = sha256((stage / "native.o").read_bytes()).hexdigest()
                 report["differential_cases"] = cases = {}
                 report["transfer_checks"] = check_transfers(digest, image, transfers, (machine,), rebuilt=source)
@@ -217,7 +233,7 @@ def build(reference=None, *, assembly=None, expected=None, required=(), collecti
                     cases[name] = compare(digest, machine, candidate, probe_cases(image, leaf, slots),
                                           rebuilt=source)
                 if collection:
-                    collection_link(image, routines, transfers, stage, report)
+                    collection_link(image, routines, transfers, reset, stage, report)
                 for file in sorted(stage.iterdir()):
                     if file.name != result.name:
                         file.replace(folder / file.name)

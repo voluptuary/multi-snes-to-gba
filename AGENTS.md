@@ -1,6 +1,6 @@
 # Repository goal and native port policy
 
-Decompile the patched SNES games and compile the recovered game logic into native ARM7TDMI ARM or Thumb code for the Game Boy Advance. Apply this policy to all new SNES-to-GBA ports and their release builds.
+Decompile SNES *The EarthBound Collection* and compile the recovered game logic ahead of time into native ARM7TDMI ARM or Thumb code for the Game Boy Advance. Use the upstream *Super Mario All-Stars* recompilation that this repository was forked from as a roadmap and source of tools, conventions, and test harnesses. Apply this policy to all new SNES-to-GBA ports and their release builds.
 
 ## First priority for every agent — automate the port and its fidelity checks
 
@@ -8,7 +8,7 @@ The goal is one unattended run from verified SNES input to a tested native GBA
 cartridge. **Manual intervention should be needed only when a check fails.**
 Prioritize reusable translation rules, native HAL bindings and automatic test
 generation over rebuilding or inspecting individual scenes by hand. This
-applies to the build and test pipeline. Agent assignments remain manual.
+applies to the build and test pipeline.
 
 1. Automate code and data discovery, byte-exact SNES rebuilds, ahead-of-time
    compilation, asset conversion, linking and testing for both games. Reuse
@@ -50,22 +50,22 @@ save compatibility, both output channels and the timing improvement.
 
 ## Source of truth
 
-- For The EarthBound Collection, use the two verified SNES patches, EarthBound Beginnings and EarthBound: Giygas Strikes Back. Preserve each hack's maps, scripts, rules, text, graphics, sound and other changes.
-- Follow the Mario All-Stars workflow: identify code and data, document entry points and widths, verify byte-exact SNES rebuilds, then recover routines and compile them for ARM7TDMI. Record source addresses and test behavior. Byte-exact assembly alone does not establish a working native port.
-- Use the supplied Mother 1+2 launcher and study its native GBA implementation for guidance. Neither stock Japanese game may stand in for a patched game.
-- Keep ROMs, extracted content and generated cartridges out of version control.
+- For *The EarthBound Collection*, use the two verified SNES patches: *EarthBound Beginnings* and *EarthBound: Giygas Strikes Back*. Preserve each hack's maps, scripts, rules, text, graphics, sound, and other changes.
+- Follow the upstream *Super Mario All-Stars* workflow: identify code and data, document entry points and register widths, verify byte-exact SNES rebuilds, then recover routines and compile them for ARM7TDMI. Record source addresses and test behavior. Byte-exact assembly alone does not establish a working native port.
+- Use the supplied *Mother 1+2* GBA ROM as an approximation of the target startup menus, launcher flow, and packaging, and study its native GBA implementation for guidance. Neither stock Japanese game may stand in for a patched game.
+- Keep ROMs, extracted content, and generated cartridges out of version control.
 
 ## Runtime boundary
 
-- Compile game logic ahead of time. Use GBA graphics, DMA, timers, interrupts, input, audio and cartridge saves. Convert assets and tables at build time where practical. Game-specific event scripts may retain their own format.
+- Compile game logic ahead of time. Use GBA graphics, DMA, timers, interrupts, input, audio, and cartridge saves. Convert assets and tables at build time where practical. Game-specific event scripts may retain their own format.
 - Do not ship a 65816 or SPC700 instruction interpreter, simulated SNES hardware, an SNES ROM execution loop, or a fallback to any of these. Compiling an emulator to ARM does not satisfy this policy.
-- Emulators may run on the development host for tracing, comparison and testing. Keep legacy experiments separate from native build targets. Missing routines must be explicit blockers or clearly labeled development milestones.
+- Emulators may run on the development host for tracing, comparison, and testing. Keep legacy experiments separate from native build targets. Missing routines must be explicit blockers or clearly labeled development milestones.
 
 ## Acceptance
 
-Each EarthBound title must expose three independent player save slots. Keep both physical records of each slot together. Saving, copying or erasing one slot must leave the other two slots and the other title untouched. Verify all six slots after power cycles.
+Each EarthBound title must expose three independent player save slots. Keep both physical records of each slot together. Saving, copying, or erasing one slot must leave the other two slots and the other title untouched. Verify all six slots after power cycles.
 
-Build one selectable cartridge with an English launcher and North American cartridge artwork. Verify both choices, gameplay, input, graphics, audio, timing, and separate saves across power cycles. Check the linked code and dependencies for the runtime boundary above. Report actual test coverage and remaining gaps. Reserve `The EarthBound Collection.gba` for the finished port.
+Build one selectable cartridge with an English launcher and North American cartridge artwork (similar in startup menu experience and packaging to *Mother 1+2*). Verify both choices, gameplay, input, graphics, audio, timing, and separate saves across power cycles. Check the linked code and dependencies for the runtime boundary above. Report actual test coverage and remaining gaps. Reserve `The EarthBound Collection.gba` for the finished port.
 
 ---
 
@@ -76,7 +76,9 @@ Build one selectable cartridge with an English launcher and North American cartr
 - **65816 register & flag fidelity:** Explicitly document and preserve 8-bit vs. 16-bit Accumulator (`M` flag) and Index (`X` flag) widths, data/program bank registers (`DBR`/`PBR`), and carry/zero/negative/overflow semantics when lifting assembly routines into native C/ARM/Thumb.
 - **Hardware abstraction:** Never hardcode raw SNES `$7E`/`$7F` WRAM or PPU (`$2100–$213F`) addresses inside recovered game logic. Route VRAM, OAM, palette, DMA, BG scroll, input, and audio through the project's native GBA port/HAL layer in `port/` or `src/`.
 - **Viewport & timing:** Account for SNES (`256x224`) vs. GBA (`240x160`) viewport offsets and VBlank timing so frame pacing remains deterministic.
-- **Progress tracking:** Record verified source addresses, recovered routines, and test coverage in `PROGRESS.md` (or `progress/`) only after compilation and verification pass.
+- **Progress tracking:** Record verified source addresses, recovered routines, and test coverage in `PROGRESS.md` (and `docs/flag-ledger.tsv` for M/X/DBR/PBR entry contracts) only after compilation and verification pass.
+
+---
 
 ## Per-agent queue — `Check QUEUED.md`
 
@@ -110,30 +112,95 @@ user says `Check QUEUED.md`, the selected worker (`deepseek`, `flint` or
 `QUEUED.md` at the start of regular collection work to avoid collisions and
 review finished or blocked assignments. Only Astra may add or reassign work.
 
-## OpenCode model role assignments
+## Unattended routine batches
 
-Follow the role matching your active agent/model identity (or `[ROLE: ...]` prompt tag) to optimize token and rate-limit usage:
+When the user requests an unattended routine run, Astra may build, test,
+start and resume `tools/port/routine_batch.py` in tmux. Its deterministic
+SQLite scheduler may assign routine jobs via `opencode run` without manual
+handoffs. This is separate from `Check QUEUED.md` and `Finish your tasks.`
+Do not consume or modify those assignments, or duplicate active work.
 
-### 1. `gpt-6.3-astra` (Architect & Surgical Debugger)
-- **Scope:** Native GBA `port/` HAL architecture, memory/register mapping, build/linker scripts, launcher integration, and stubborn multi-file or hardware-timing bugs where lower tiers stalled twice.
-- **Behavior:** Be concise and surgical. Establish clean C interfaces, documented M/X width contracts, and build-time asset pipelines so lower-tier models can lift routines mechanically without guessing.
+- Use only the requested free workers (DeepSeek Flash, Flint and Iceman).
+  After one retry with the diagnostic and a different free worker, allow
+  only Luna low, Terra medium, then Astra medium under confirmed ChatGPT
+  subscription access and configurable per-model rolling five-hour and
+  weekly caps. Never use API keys, buy credits or substitute paid models.
+  If access or billing is uncertain, skip that route and log why.
+- For batch workers, including dispatcher preflight, a provider quota
+  response is a scheduling event, not a failed attempt or session stop.
+  Persist the reset time or bounded backoff, switch eligible workers and
+  sleep if none are ready. Requeue timed-out jobs; skip refusals and disable
+  unavailable or unauthenticated routes. Persist failures and continue with
+  independent jobs after escalation is exhausted. These rules replace the
+  two-strike and quota stops **only for batch job outcomes**, not errors
+  in the engineer's own session or changes to the harness.
+- Use a fresh isolated worktree per job. Deny tools by default. Allow only
+  reads of explicitly staged routine context and edits to the one assigned
+  routine file, or accept text only and have the scheduler write that file.
+  Never give workers shell, Git, test, harness, config or credential access.
+  Check effective permissions and reject unexpected changes. Only the
+  trusted scheduler may build, compare and publish to a separate local branch.
+- Require positive and deliberately broken emulator controls, limit and
+  timeout tests before launch. Stop dispatch on verification infrastructure
+  failure. Missing reference coverage is untested, never verified. Keep
+  status and decisions current. No pushes, ROMs or extracted assets.
 
-### 2. `DeepSeek V4.1 Flash 1214` (Primary Routine Lifter)
-- **Scope:** Lifting 1–3 annotated 65816 subroutines per session into warning-free, ahead-of-time compiled C targeting ARM7TDMI, implementing state machines, and wiring existing GBA HAL calls.
-- **Behavior:** Cross-check every 65816 instruction's `M`/`X` width and bank semantics against C types, preserve source addresses in comments, and run `make` before concluding.
+## Manual Handoff Workflow
 
-### 3. `Flint 1.1` (Scoped Porting & Build-Time Data Worker)
-- **Scope:** Single-file C routine ports with clear specs, build-time asset/palette/tile conversion scripts or lookup tables, and compiler warning cleanup.
-- **Behavior:** Keep diffs strictly scoped to the requested file/function. Do NOT refactor shared headers or `Makefile` rules. If a bug spans more than 2 files or fails twice, stop and emit the handoff block below.
+This repository can use a manual, human-driven handoff workflow centered on `astra` and `HANDOFF.md`.
 
-### 4. `Iceman` (Documentation, Disassembly Annotation & Micro-Edits)
-- **Scope:** Annotating disassembled `.asm` entry points and register widths, updating `PROGRESS.md` coverage/gaps, renaming verified symbols, and formatting.
+### Astra (`gpt-6.3-astra`) — Main Engineer
+
+- **Trigger prompt:** `Work on The EarthBound Collection`
+- On receiving that prompt:
+  1. Read `AGENTS.md`, `PROGRESS.md`, `docs/flag-ledger.tsv`, and `HANDOFF.md` (to absorb any completed worker results or blockers).
+  2. Check `git status --short`, `git diff --stat`, and the current `make` baseline. Preserve inherited uncommitted changes, including deleted archives (`port/game.zip`, `port/games.zip`) and untracked `collection/`.
+  3. Work directly on complex engineering that drives the project forward toward a playable native GBA multi-game ROM: HAL architecture, hardware/timing, core routine lifting, build/linker integration, launcher & cartridge wiring, and stubborn multi-file bugs. Avoid spending turns in redundant verification loops on already-working subsystems when higher-impact port milestones are ready.
+  4. Update `PROGRESS.md` (and `docs/flag-ledger.tsv` where applicable) and make scoped commits after green milestones (never `git add -A`, never ROMs/zips/`collection/`, never `git push`).
+- **When to delegate via `HANDOFF.md`:**
+  - Only delegate self-contained, mechanical, or low-complexity work that would be a poor use of Astra's tokens for a weaker agent to handle (e.g., lifting well-annotated subroutines with verified M/X/DBR/PBR contracts, single-file C ports/lookup tables/asset scripts, disassembly comments, doc/symbol cleanup, or warning fixes).
+  - When delegating:
+    1. Write clear, complete, self-contained instructions in `HANDOFF.md` specifying:
+       - `**Status:** PENDING`
+       - `**Target Agent:** <deepseek | flint | iceman>`
+       - Exact files to read/edit, verified source addresses & M/X/DBR/PBR contracts (never tell the worker to guess), exact acceptance criteria, and the exact build/test command(s) to run.
+    2. **Stop immediately** and tell the user clearly which agent has tasks waiting in `HANDOFF.md` so the user can prompt that agent with `Finish your tasks.`.
+
+### Worker Agents (`deepseek`, `flint`, `iceman`) — Delegated Tasks Only
+
+- **Trigger prompt:** `Finish your tasks.`
+- On receiving that prompt:
+  1. Read `AGENTS.md`, `HANDOFF.md`, `PROGRESS.md`, and `docs/flag-ledger.tsv`.
+  2. If `HANDOFF.md` has `Status: IDLE` or targets a different agent, stop immediately and tell the user.
+  3. Execute **all** tasks assigned to you in `HANDOFF.md` continuously without stopping until every task is completed and verified (e.g., `make` and specified test commands pass).
+  4. Record your verified progress in `PROGRESS.md` (and `docs/flag-ledger.tsv` if applicable), update `HANDOFF.md` to `**Status:** DONE` with a concise summary of what changed and what passed, and commit only your scoped files if green (never `git add -A`, never ROMs/zips/`collection/`, never `git push`).
+  5. Report **`Work done!`** to the user along with a brief summary of completed work and verification results.
+
+---
+
+## Model role assignments
+
+### 1. `astra` (`gpt-6.3-astra`) — Main Engineer & Architect
+- **Scope:** Complex engineering, native GBA `port/` HAL architecture, memory/register mapping, build/linker scripts, launcher and *Mother 1+2*-style menu integration, core gameplay/graphics/audio porting, and multi-file or hardware-timing debugging.
+- **Behavior:** Drive the port toward a working native `The EarthBound Collection.gba`. Keep interfaces and M/X/DBR/PBR contracts explicit so weaker agents can handle delegated tasks mechanically without guessing.
+
+### 2. `deepseek` (`DeepSeek V4.1 Flash 1214`) — Routine Lifter
+- **Scope:** Lifting clearly specified, annotated 65816 subroutines assigned in `HANDOFF.md` into warning-free, ahead-of-time compiled C targeting ARM7TDMI, preserving existing GBA HAL interfaces.
+- **Behavior:** Cross-check every 65816 instruction's `M`/`X` width and bank semantics against C types, preserve `// SRC:` source addresses, and run `make` plus the assigned tests before reporting `Work done!`.
+
+### 3. `flint` (`Flint 1.1`) — Scoped Porting & Build-Time Data Worker
+- **Scope:** Single-file C ports with exact specs, build-time asset/palette/tile conversion scripts or lookup tables, and compiler warning cleanup assigned in `HANDOFF.md`.
+- **Behavior:** Keep diffs strictly scoped to the assigned files. Do NOT refactor shared headers or `Makefile` rules unless explicitly instructed in `HANDOFF.md`.
+
+### 4. `iceman` (`Iceman`) — Documentation, Disassembly Annotation & Micro-Edits
+- **Scope:** Annotating disassembled `.asm` entry points and register widths, updating `PROGRESS.md` coverage/gaps, renaming verified symbols, and formatting assigned in `HANDOFF.md`.
 - **Behavior:** Make minimal, conservative edits. Do NOT alter control flow, pointer arithmetic, or hardware registers unless given exact replacement logic. Run `make` to confirm nothing broke.
 
-## Session & escalation discipline (2-strike rule)
+---
 
-- In an autonomous port loop, a green commit is a checkpoint, not a stopping point. After verification, update `PROGRESS.md` and `docs/flag-ledger.tsv`, commit only your scoped changes, and immediately continue with the next eligible task in your role without waiting for another prompt. If a task is blocked, record it and take the next independent task.
-- Yield when quota or context runs low, no eligible work remains, or a safety, two-strike, rate-limit or explicit user stop applies. Leave a concise resume note with the last completed item, next queued item and modified files. Never retry a rate-limit or context error.
-- Keep each milestone focused on 1–3 routines or a single bug. In autonomous runs, use the recorded checkpoint rather than requiring a manual `/new` between tasks.
-- In a shared checkout, record `git status --short`, `git diff --stat` and the `make` baseline before editing. Preserve inherited changes, including staged work and deleted archives.
-- After two failures caused by your edit, stop and undo only your own broken hunks. Never restore a whole inherited dirty file. Record `Source address & symbol`, `Files touched`, `Exact compiler/test error` and `Suspected root cause` under `## Flag & Bank Ledger` in `PROGRESS.md`. Route cross-file or hardware blockers to Astra.
+## Safety & 2-strike escalation
+
+- In a shared checkout, record `git status --short`, `git diff --stat`, and the `make` baseline before editing. Preserve inherited changes, including staged work, deleted archives, and untracked `collection/`.
+- Never modify agent routing/config files (`AGENTS.md`, `.opencode/agents/*`) if you are a worker agent; note any scope issue in `HANDOFF.md` for `astra`.
+- After two failed attempts caused by your own edit, stop and revert **only your own broken hunks** (never restore a whole inherited dirty file). Record `Source address & symbol`, `Files touched`, `Exact compiler/test error`, and `Suspected root cause` in `PROGRESS.md` and mark `HANDOFF.md` as `**Status:** BLOCKED` for `astra`, then stop and report the blocker clearly.
+- On any quota, rate-limit, or context error, stop immediately without retrying, leave the tree compiling if possible, and output a short resume note (last completed item, remaining tasks, modified files).

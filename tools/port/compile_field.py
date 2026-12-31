@@ -10,6 +10,7 @@ from tools.port.compile_queue import (door_routines, lower_contacts, lower_queue
 from tools.port.earthbound_profile import analyze
 from tools.port.native_calls import CallGraph
 from tools.port.native_leaf import Leaf, UnsupportedLeaf, lower
+from tools.port.native_reset import project_reset
 from tools.port.native_transfer import discover_transfers, save_bindings, save_mirror
 from tools.port.reset_contracts import ROOT, verified_images
 
@@ -197,10 +198,16 @@ def compile_field(folder: Path = BUILD, *, party=None) -> None:
     routines = None
     transfers = None
     mirror = None
+    seed = None
     tables = []
     report = {}
     for game, image in verified_images():
         graph = analyze(image)
+        reset = project_reset(image, graph)
+        generated_seed = reset.emit()
+        if seed is not None and seed != generated_seed:
+            raise UnsupportedLeaf(f"{game}: different reset seed binding")
+        seed = generated_seed
         generated_transfers = save_bindings(discover_transfers(image, graph))
         if transfers is not None and transfers != generated_transfers:
             raise UnsupportedLeaf(f"{game}: different compiled save transfers")
@@ -238,6 +245,7 @@ def compile_field(folder: Path = BUILD, *, party=None) -> None:
         tables.append(f"const uint16_t {game}_objects[] = {{" + ",".join(map(str, values)) + "};\n")
         report[game] = dict(
             patch_sha256=sha256(image).hexdigest(), sectors=len(sectors),
+            reset_projection=reset.report(),
             transfer_sha256=sha256(transfers.encode()).hexdigest(),
             party_sha256=sha256(party.encode()).hexdigest(),
             party_entries=[f"${pc:06X}" for pc in calls.compiled],
@@ -261,6 +269,8 @@ def compile_field(folder: Path = BUILD, *, party=None) -> None:
     temp.replace(folder / "eb_transfer_aot.h")
     temp.write_text(mirror)
     temp.replace(folder / "eb_save_mirror.h")
+    temp.write_text(seed)
+    temp.replace(folder / "eb_reset_aot.h")
     (folder / "field-build.json").write_text(json.dumps(report, indent=2)+"\n")
     print("Field compiler: movement, queue and door routines plus both sector indexes generated")
 

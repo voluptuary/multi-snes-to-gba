@@ -29,6 +29,7 @@ class ReportTests(TestCase):
                          source_sha256=sha256(self.sources[game][pc:pc+size]).hexdigest())
                          for pc, size, count in ((0x8eed, 15, 64), (0x8f15, 13, 68))}
             games[game] = dict(patch_sha256=digest, thumb_sha256=sha256(game.encode()).hexdigest(),
+                               reset_projection=dict(entry="$008141", next_call="$C088B1", checkpoints=4, fields=9),
                                transfers=transfers,
                                walk_paths=paths, event_fields=4, automatic={"test": 2},
                                excluded={}, issues=[], directions=1, surfaces=2, objects=3,
@@ -114,4 +115,13 @@ class ReportTests(TestCase):
         data["games"]["ebgsb"]["links"].popitem()
         path.write_text(json.dumps(data))
         with self.assertRaisesRegex(ProbeError, "ebgsb save links"):
+            self.check()
+
+    def test_missing_reset_checkpoint_on_both_links(self):
+        for name in ("field-check", "recompile"):
+            path = self.folder / (name+".json")
+            data = json.loads(path.read_bytes())
+            data["games"]["ebbr"]["reset_projection"]["checkpoints"] = 3
+            path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ProbeError, "ebbr reset coverage"):
             self.check()

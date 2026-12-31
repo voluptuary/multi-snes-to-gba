@@ -25,6 +25,7 @@ Work in any order. Shared checkout: run one agent at a time (`make`/emulators us
 - `80eeaa6` iceman: added `docs/collection-intros.md` + README preview section.
 - `f5522bd` iceman: added `docs/port-inventory.md`; refreshed intros for `cb606df`/`3f5f23f`.
 - `7989098` iceman: aligned preview docs with standalone launcher flow (timed cards/selector/direct title/return path; CRT/linker/art cache/preferences/US source-vs-cache/BPS outstanding; probe fixture clarified). `make`/contracts/`git diff --check` PASS.
+- `1117d6f` flint: added synthetic `tools/port/test_audio_reference.py` + `tools/port/test_opening_scripts.py` (PCM oracle stateful-accumulator regression; opening_scripts ROM-free rejection cases). Tests/make/contracts/diff-check PASS.
 
 No hardware runs or ledger edits from these queue items.
 
@@ -129,7 +130,7 @@ at least three safe D values. Include rejection of a recursive two-node
 graph. Run `python3 -m unittest -v tools.port.test_call_abi` and the shared
 checks. No production or ledger edits.
 
-**Result:** Pending.
+**Result:** `tools/port/test_call_abi.py` only (plus this slot). Synthetic 64 KiB images with an explicit `$C0:0100` JSL root; host C compiled via `plan` with strict `cc -std=c11 -Wall -Wextra -Werror -fPIC -shared` and ctypes (no game bytes). Parent `$C0:0110` is a PHA private M16/X16 frame (4 bytes) that stores A at DP `$00`, seeds shared `$2000`, JSLs child `$C0:0150` (no-PHA private frame, 2 bytes), saves child return at `$2004`, reuses its DP word via `ADC $00` with the child carry, saves the sum at `$2006`, then PLD/RTL. Child recovers its actual incoming D from setup A (`incoming D - 2`, `CLC; ADC #$0002`) into DP `$00` and shared `$2002`, updates parent-seeded `$2000` with `+1`, reloads its DP word, sets X=`$1234`/Y=`$5678`, then PLD/RTL. Main test: 3 safe D values (`$0180/$1D00/$1FE0`) x 3 parent words (`$0001/$7FFF/$FFFF`) = 9 cases; asserts return A, X/Y, full N/V/Z/C after PLD (N/Z clear, C/V varied incl. carry and signed overflow), all four shared scalar stores (`$2000/$2002/$2004/$2006`), child return and scalar equal `D - $0004` (parent allocation, not a fixed probe value), and output sentinels before/after `out[]`. Second test: 9 cases reusing parent word with `LDA $00` so child C/V propagate through both PLDs exactly. Recursive two-node mutual-JSL graph rejected with `UnsupportedLeaf` (cause chain includes `recursive call`), both nodes blocked, compiled/discovered empty. PASS: `python3 -m unittest -v tools.port.test_call_abi` (3 tests, 0.139s), `make`, `make -C port contracts`, `git diff --check`. Limitations: synthetic host-only compiler/ABI coverage; no production, ledger, cartridge, emulator, hardware or gameplay claims. QUEUED.md edits left unstaged because the inherited uncommitted rewrite mixes all worker sections and only this slot's hunk cannot be isolated against HEAD; test file committed alone (`a3dd880`).
 
 ### Archived frameless assignment
 
@@ -158,133 +159,19 @@ checks. No production or ledger edits.
    REP #$31 clears incoming carry even when the first instruction is BCS.
    Include these cases in the same test run and result.
 
-**Result:** Pending.
+**Result:** `tools/port/test_native_leaf.py` only (plus this slot). Used `probe_leaf`, `bind_probe` and `lower` with `frameless=True` on synthetic bytes at synthetic `$C0:0000` extents (no ROM/source/ledger claims). New `compile_frameless`/`host_probe_leaf`/`guarded_out` fixtures reuse the existing strict `cc -std=c11 -Werror -Wall -Wextra` flags and ctypes. (1) `REP #$31; STA $2000; RTL`: 9^3 x 16 = 11,664 cases (A/X/Y over `WORDS` x all 16 incoming N/V/Z/C flag words); checks return A, X/Y, exact P (N/V/Z preserved, C cleared), bound word written from A, and independent sentinel words on both sides of `out`. `REP #$31; LDA $2000; CMP #$8000; RTS`: 11,664 cases (bound word/X/Y over `WORDS` x 16 flags, input A forced distinct from bound word); checks return A=loaded word, X/Y, P & $C3 (V preserved, C on unsigned >=, N from wrapped difference, Z on equality; incoming C ignored), bound word unchanged, sentinels intact. (2) Forward `BVS +3` inherited-V branch before any load: 9 x 16 = 144 cases exercising taken and untaken paths with full flag checks. Rejected direct-page load and store, unmatched PLD, and SEP/REP width changes in frameless leaves. (3) Frameless `BEQ +3` to final RTS and to final RTL with matching call conventions: 9 x 16 = 144 cases each (288 total), both paths with opposite incoming Z, full flags/registers/sentinels checked. Rejected RTS-body declared RTL and RTL-body declared RTS (wrong return kinds) and branch into an LDA immediate operand. `REP #$31; BCS +3; LDA #$0002; RTL` with BCS first after REP: 9 x 16 = 144 cases including incoming C=1; BCS never taken, returns 2, V preserved and N/Z/C clear. PASS: `python3 -m unittest -v tools.port.test_native_leaf` (12 tests, 1.002s), `make`, `make -C port contracts`, `git diff --check`. Limitations: synthetic host-only compiler/ABI coverage; no production/cartridge/emulator/hardware/gameplay claims or ledger edits. Commit `29d0257` (test only). QUEUED.md edit left unstaged because the inherited uncommitted rewrite mixes all worker sections, so only this slot's hunk cannot be isolated against HEAD.
 
 ### Previous deepseek results
 
-**Goal:** Verify the generated signed branches using host-compiled synthetic
-leaves. Edit only `tools/port/test_native_leaf.py` and this slot. Read
-`tools/port/native_leaf.py` and the existing host `cc`/ctypes test.
-No ROM, emulation, new ABI, source-address or ledger claims.
+**Latest (Astra-executed, assigned to deepseek slot):** Native-leaf synthetic host checks in `tools/port/test_native_leaf.py` only. Generated M16/X16 `BVC/BMI` and `BVS/BPL` ADC/SBC bodies (`compile_body`), plus XBA/BMI low-byte case. Independent signed-math/N/V oracle over 81 ADC + 81 SBC pairs and 13 XBA cases. Added ROM-free `CallBinding` test (STX $02, STA $04, bound JSL consumes A/local_2, LDA $04/PLD/RTS, C stub stores uint16 args into observable cells) checking arg order, exactly one call, restored A over 81 pairs. PASS: `python3 -m unittest -v tools.port.test_native_leaf` (6), `make`, `make -C port contracts`, `git diff --check`. Synthetic host coverage only; no production/cartridge/ledger changes.
 
-1. Generate two M16/X16 synthetic bodies with `compile_body`: `STX $02`,
-   `CLC; ADC $02` or `SEC; SBC $02`, then forward `BVC`/`BMI` and
-   `BVS`/`BPL` branches selecting distinct word constants for N/V outcomes.
-   Ensure no flag-changing instruction separates either branch from its
-   tested operation. Verify with the existing warning-as-error C flags.
-2. Independently compute the mathematical signed result before truncation
-   (overflow outside -32768..32767) and N from bit 15 after truncation.
-   Cross all pairs of 0, 1, 2, 0x7ffe, 0x7fff, 0x8000, 0x8001, 0xfffe,
-   0xffff for both operations. Also test XBA followed by BMI uses bit 7
-   of the exchanged low byte, not bit 15 of the word. Avoid source-text
-   assertions on C. Run `python3 -m unittest -v tools.port.test_native_leaf`
-   and shared gates. Preserve all other tests.
-3. In the same test module add one ROM-free `CallBinding` test. On a
-   synthetic saved-A frame use STX $02, STA $04, a bound JSL consuming
-   A and local_2, then LDA $04 and PLD/RTS. Provide a C stub that stores
-   its two uint16_t args into distinct observable cells. For all 81 pairs
-   above, check both arguments in order and the original A return. The
-   JSL must execute exactly once per call. This is a synthetic ABI test,
-   not source evidence. Do not change production or `test_recompile.py`.
+**Prior completed (Astra while Deepseek unavailable):** `tools/port/check_reset_thumb.py` field ABI (`$C0:7477` M16/X16 DBR=$7E PBR=$C0, M8 return): 9 synthetic Thumb lookups + 12 guarded `eb_walk_field` steps (duplicate/edge/null/invalid/clear-blocked/door directions, ring/canaries/SRAM intact). PASS: `make -C port reset-thumb-check field-check`, `make`, contracts, `git diff --check`. No hardware.
 
-**Result:** Completed by Astra at user request. Host-compiled M16/X16
-fixtures passed 81 ADC and 81 SBC signed N/V cases, 13 XBA/BMI cases,
-and 81 bound JSL calls checking argument order, exactly one call and
-restored A. `python3 -m unittest -v tools.port.test_native_leaf` (6 tests),
-`make`, `make -C port contracts` and `git diff --check` passed. Synthetic
-host coverage only; no production, cartridge or ledger changes.
-
-### Previous deepseek assignment — field ABI
-
-**Status:** DONE
-
-**Goal:** Exercise the new compiled field interface through the existing
-Unicorn caller. Edit only `tools/port/check_reset_thumb.py` and this slot.
-Read `port/eb_intro.[ch]`, `tools/port/compile_field.py` and `check_field.py`.
-Native ABI tests only. The source lookup is $C0:7477 M16/X16 DBR=$7E
-PBR=$C0, returning M8. No new source claims or ledger edits.
-
-1. Construct a synthetic compact map with 1,281 halfword offsets followed
-   by two-halfword records. Keep it separate from a guarded position and
-   a full 4,096-byte ring within the existing 8 KiB scratch RAM. Verify
-   first-match ordering on duplicate coordinates, end-of-sector misses,
-   first and last sectors, null map and out-of-world x=1024 or y=1280.
-2. Use the same west and east contact origins as the current door checks.
-   With `eb_walk_field`, assert a type-2 match returns 0x20000 | argument
-   with no movement. Changing just the kind to 1 or shifting the entry
-   to a different sector with the same ring cell must suppress dispatch.
-   Check clear-floor movement, blocked first probe and null/invalid input
-   guards. Verify map, ring, canaries and SRAM writes after each case.
-3. Run `make -C port reset-thumb-check` and shared gates. Report case counts.
-
-**Result:** Completed by Astra while Deepseek was unavailable. Nine synthetic
-Thumb lookups and twelve guarded steps passed, including duplicate ordering,
-edge sectors, aliases, both door directions, slides, clear and blocked floors,
-null pointers and invalid directions. The scratch snapshot and SRAM write
-log remained intact outside expected position changes. Passed `make -C port
-reset-thumb-check field-check`, `make`, contracts and diff checks. No hardware run.
-
-### Previous deepseek assignment — Thumb walk guards
-
-**Status:** DONE
-
-**Goal:** Small follow-up when quota permits. Extend the existing Thumb
-walk guard checks only in `tools/port/check_reset_thumb.py` and this slot.
-Read `port/eb_intro.{c,h}`. Exercise the native guard of `eb_walk_to_door`
-before either axis calculation: null position, null ring, directions 8 and
-`0xffff`. Each must return 0; compare guarded position, 4096-byte ring,
-door pair and SRAM write log before/after. Use explicitly separate scratch
-regions. Also exercise a valid due-east step on a zero-filled ring with a
-null door (valid optional argument): return 1, add exactly 90112 to 16.16
-x including fractional carry, y unchanged. Use the existing Thumb caller,
-no new host ABI or trace. These guards are native, **not** new SNES claims.
-Run `make -C port reset-thumb-check` and shared gates. Preserve prior notes.
-
-**Result:** Extended compiled-Thumb `eb_walk_to_door` native-guard coverage in `tools/port/check_reset_thumb.py` only (plus this slot): explicit separate scratch regions for a guard-framed 8-byte position, a 4096-byte patterned ring and a guard-framed door pair. Four rejection calls (null position, null ring, direction 8, direction `0xffff`) each returned 0 with the guarded position, entire 4096-byte ring, door pair/guards and SRAM write log byte-identical before/after. A valid due-east step on a zero-filled ring with the null optional door returned 1 and advanced 16.16 x `0x0002a000`→`0x00040000` (delta 90112 with fractional carry), leaving y (`0x0003c000`), ring zeros, position guards, door scratch and SRAM unchanged. Existing flag/queue/walk/door/lamp/file tests preserved. PASS: `make -C port reset-thumb-check` (new `Thumb: eb_walk_to_door 4 native guards and due-east fractional-carry step passed` line plus previous lines), `make`, `make -C port contracts`, `git diff --check`. Limitation: synthetic Unicorn-hosted Thumb only, no hardware; native guard behavior only, no new SNES/source/contract/ledger claim or host ABI/trace.
-
-### Previous deepseek assignment — Thumb flag and lamp coverage
-
-**Status:** DONE
-
-**Goal:** Verify the event flag helper directly on Thumb before broadening
-the event engine. Edit only `tools/port/check_reset_thumb.py` and this
-slot. Read `port/eb_intro.[ch]`, `tools/port/hal_smoke.c` flag tests,
-`Intro` in `tools/port/check_file_menu.py` and ledger `$C2:165E`
-M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
-
-1. Exercise `eb_intro_set_flag` via the existing Unicorn `call` and
-   patterned `Intro` bytes, using `Intro.flags.offset` and field size.
-   Independently compute one-based byte/bit masks in Python. For every
-   in-range ID check set with `$0100`, repeated set with 1, clear with 0,
-   repeated clear. Include a clear resulting in a zero byte.
-2. Reject null, 0, first out of range and `$FFFF`; check native returns,
-   entire structure, guard bytes either side and absence of SRAM writes.
-   Preserve existing dequeue/reset/scene tests.
-3. Extend the EBBR branch of the existing Thumb intro test after the first
-   scroll segment. Verify the new `eb_intro_loaded` barrier rejects
-   `EB_INTRO_TEXT` with y=32, y=959, y=960 with nonzero scroll, wrong
-   foreground and wrong script bank with no mutation. At y=960, scroll=0,
-   `$F3:FEBE` and queued kind 8 `$F3:FFA6`, compare the successful read,
-   current, pending, resume and phase to an independent expected `Intro`.
-   Reject a repeated load. This is only the verified `$C0:75DD`
-   M16/X16 DBR=$7E PBR=$C0 cold queue projection, not the flag program.
-4. In the same file verify `eb_lamp_start` and `eb_lamp_step` in Unicorn.
-   Use EBBR only; read `tools/port/{beginnings_art,check_file_menu}.py`
-   (`lamp_event`/`check_lamp`) for the tables, ctypes layout and verified
-   `$F8:6EC5` and `$C4:1EFF/1FFF/7044` M16/X16 DBR=$7E PBR=$F8/$C4
-   respectively. Use the known integer target (7980,3416), packed vectors
-   and slopes from `lamp_event` in non-overlapping RAM. Compare all 177
-   successful steps byte-for-byte to host C, then two stationary zero
-   returns. Independently assert final x=`0x1f39edf6`, y=`0x0d526e00`
-   and no changes to hero, ROM-derived table copies or SRAM.
-   Do not change source contracts or infer new event behavior. Run
-   `make -C port reset-thumb-check menu-check` plus shared gates.
-
-**Result:** Added compiled-Thumb verification in `tools/port/check_reset_thumb.py` only (plus this slot): `eb_intro_set_flag` `$C2:165E` over all 472 IDs (computed from `Intro.flags.offset`/`.size`; independent one-based byte/bit masks): 472×4 valid calls with `$0100`/1/0/0 writing full patterned `Intro`+16-byte guards, plus ID 17 clear-to-zero; 10 rejection calls covering null, 0, 473 and `$FFFF` with 0/nonzero values returned 0 with entire structure/guards unchanged and no SRAM writes. EBBR post-scroll barrier rejects y=32, y=959, y=960+scroll=1, wrong foreground and wrong script bank with no mutation; y=960/scroll=0/`$F3FEBE`/kind-8 `$F3FFA6` succeeds with independent expected `Intro` (read=1, current=8, pending=0, resume=`$F3FFA6`, phase=5), and repeated load rejects unchanged. Lamp checks compare `eb_lamp_start` and all 177 successful `eb_lamp_step` calls byte-for-byte against host C using EBBR `lamp_event` vectors/slopes in guarded non-overlapping RAM and hero (7980,3416); final position independently equals (`0x1f39edf6`,`0x0d526e00`), two stationary calls return 0, and hero/table copies/SRAM/guards are unchanged. Existing dequeue/reset/scene/walk/file-action tests preserved. PASS: `make -C port reset-thumb-check menu-check` (new Thumb lines plus menu-check ebbr 768 / ebgsb 696 map decisions and lamp/swirl evidence), `make`, `make -C port contracts`, `git diff --check`. Limitation: synthetic Unicorn-hosted Thumb only, no hardware; EBBR barrier is only verified `$C0:75DD` M16/X16 DBR=$7E PBR=$C0 cold queue projection, not the `$F3:FFA6` flag program; no source/contract/ledger changes.
+**Older completed:** Thumb `eb_walk_to_door` native-guard coverage (4 rejection guards + due-east fractional carry) in `check_reset_thumb.py`; PASS reset-thumb-check/make/contracts/diff-check. Earlier: Thumb `eb_intro_set_flag` (`$C2:165E`) 472-ID matrix + EBBR post-roll barrier (`$C0:75DD` cold queue projection only) + lamp start/177 steps byte-identical to host C in Unicorn; PASS reset-thumb-check menu-check/make/contracts/diff-check. All synthetic host/Thumb only; no new SNES/ledger claims.
 
 ## flint
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Exercise the shared banked and flat HiROM emitter in new
 `tools/port/test_hirom_emitter.py` and this slot only. Read
@@ -298,7 +185,7 @@ truncated. These tests run under the full gate with Asar installed.
 Run `python3 -m unittest -v tools.port.test_hirom_emitter` and shared
 checks. No edits to compiler, Makefile, real outputs or ledger.
 
-**Result:** Pending.
+**Result:** New `tools/port/test_hirom_emitter.py` only (plus this slot). Synthetic two-bank HiROM image (0x20000 bytes, explicit root $C00010, no ROMs/game bytes/emulators) covering: SEP #$20 + M8 LDA immediate (2-byte), BRA with traced label target, nonzero gaps (0xA5/0x5A), SEP #$10 + X8 LDY immediate, absolute JMP to traced target, bank-end RTS at $FFFF (last byte of bank 0), and an all-data bank 1 (0x3C fill). `SyntheticImageTests` (2) assert no trace issues, M/X widths/sizes, BRA target/label presence, linear-walk gap after BRA terminator, JMP target, bank-end instruction boundary, no bank-1 instructions, and ordered unclassified stream equals the expected nonzero gap bytes. `HiROMEmitterRebuildTests` (4, asar present at `tools/bin/asar`) rebuild flat (`source.asm`/`data.bin`) and banked (`main.asm`+`bankC0.asm`+`bankC1.asm`+`unclassified.bin`) in separate temp dirs: both rebuilt bytes exactly equal original image; both unclassified streams equal graph gaps/order; flat asm contains orgs + `BRA LC00022` + `JMP.w LC0FFF0`; banked main incsrcs bank files and all-data bank contains only org+incbin; preexisting longer `rebuilt.sfc` is truncated to exact image; flat and banked outputs agree byte-for-byte. PASS: `python3 -m unittest -v tools.port.test_hirom_emitter` (6 tests, 0.134s), `make`, `make -C port contracts`, `git diff --check`. No compiler/Makefile/real outputs/ledger edits. Limitations: synthetic host-only; no ROM/game/emulator/hardware claims.
 
 ### Archived BPS reader tests
 
@@ -365,7 +252,7 @@ and wrong reset layout rejected by `analyze`. Run
 `python3 -m unittest -v tools.port.test_hirom_frontend` and shared checks.
 No production or ledger edits.
 
-**Result:** Pending.
+**Result:** `tools/port/test_hirom_frontend.py` only (plus this slot). ROM-free synthetic-image tests for `tools.disasm.hirom.trace` with explicit roots: SEP #$20 -> M8 (LDA #$05 size 2), SEP #$10 -> X8 (LDY #$05 size 2), SEP #$10+REP #$30 -> X16 (LDY #$05 size 3), PHP/PLP restore (PHP;SEP #$10;PLP leaves LDY x=False size 3; SEP #$10;PHP;PLP keeps x=True size 2), PLP without push issue, JSL profile return mask from `earthbound_profile.RETURNS16` (target $C085B7 mask $30: callee entered M8/X8 size 2, caller resumes M16/X16 size 3; contrast without mask), indirect JMP absind/absindx and JML absindl issues, out-of-cartridge root and JMP-to-outside-target issues, overlapping instructions (second root inside a span; branch into an operand) and conflicting immediate widths at one pc (LDA immm, LDY immx) with a same-width control, byte-ownership map assertions, and `analyze` rejections (wrong size, wrong reset vector, wrong reset bytes, wrong init sha). 20 tests PASS: `python3 -m unittest -v tools.port.test_hirom_frontend` (20), `make`, `make -C port contracts`, `git diff --check`. Limitations: synthetic host-only; no production/cartridge/emulator/hardware/gameplay claims; no ledger edits.
 
 ### Archived event and walk assignment
 
@@ -394,169 +281,19 @@ No production or ledger edits.
    Check that neither link is reseeded between inputs. Run
    `python3 -m unittest -v tools.port.test_walk_paths` too.
 
-**Result:** Pending.
+**Result:** `tools/port/test_event_trace.py` only (plus this slot). Added `seed_distinct()` synthetic fixture: 4 interleaved records with distinct nonzero high/low script halves (`0x11223344/55667788/99AABBCC/DDEEFF12`) and distinct 16-bit kinds (`0x1357/2468/9ABC/DEF1`), distinct queue words, and both flag offsets seeded. `test_flip_every_projected_field_reports_first_divergence`: 2 games x 14 projected fields = 28 native-side single-bit flip cases; each asserts observer first divergence field/tick=0/keys=99/expected/actual matches fixture and count does not advance. Event-flag cases cover both offsets (EBBR `field+30`, EBGSB `field+28`). Proved unselected title's flag alone cannot affect a match (selected view still equal; other title view differs). `test_invalid_references_and_ticks_do_not_advance`: wrong-title observer reference, empty bytes, truncated (`RECORD.size-1`), overlong (`*3`), zero-length ref cases rejected as invalid; repeated tick, out-of-order tick, and beyond-last tick (`tick==length`) rejected as nonconsecutive without advancing count; observer completed after invalid attempts; fresh length-1 observer rejected beyond-last without advancing; wrong-title capture rejected; incomplete/closed capture left no file. `tools/port/test_walk_paths.py` only: `test_two_link_release_return_mismatch_without_reseed` uses two independent fake memories (`mem_a`/`mem_b`), matches first 16 inputs, flips only second link's movement return on first release (`tick=16`, `keys=0`) without changing coordinates; asserts failure at correct link digest/input mask/both result tuples (`expected=(0,0,0)`, `actual=(0,0,1)`, `link-b`); confirms neither link reseeded between inputs (`mem_write` once per link, per-route). PASS: `python3 -m unittest -v tools.port.test_event_trace` (6 tests), `python3 -m unittest -v tools.port.test_walk_paths` (4 tests), `make`, `make -C port contracts`, `git diff --check -- tools/port/test_event_trace.py tools/port/test_walk_paths.py QUEUED.md`. Limitations: synthetic host-only; no emulator/GBA/cart/production/hardware claims; no production code/ledger/build-rule changes.
 
 ### Previous flint results
 
-**Goal:** Add independent synthetic regression checks for the PCM oracle.
-Edit only new `tools/port/test_audio_reference.py`, new
-`tools/port/test_opening_scripts.py` and this slot. Read
-`tools/port/check_audio.py`, `tools/port/audio_probe.c` and
-`port/gba/eb_audio.{c,h}`. No audio files, game material, hardware,
-external tools or new packages. Test `reference(mode, frame)` only for audio.
+**Latest (1117d6f, this slot):** Added synthetic `tools/port/test_audio_reference.py` and `tools/port/test_opening_scripts.py` only. PCM: stateful 16.16 per-voice accumulator oracle (no frame-index formula), every byte for frames 0/1/2/63 modes 1..4, silence-on-unused-side, signed conversion, negative arithmetic rounding, mono averages before quantization confirmed; saturation not demonstrated (gap noted). Opening scripts: ROM-free zeroed-bytearray/struct.pack_into rejections for wrong EBBR gate, EBGSB wrong gates/nonzero return script, malformed condition/enqueue opcodes, invalid queued target, wrong delayed effect; wait-operand-only change changes reported wait. PASS: `python3 -m unittest -v tools.port.test_audio_reference` (4), `python3 -m unittest -v tools.port.test_opening_scripts` (13), `make`, `make -C port contracts`, `git diff --check`. No probe/production/audio-file/hardware/gameplay-audio claims; Astra to wire modules into build.
 
-1. Compute expected output with a stateful 16.16 phase accumulator per
-   voice, wrapping every 256 samples. Use the synthetic probe's specified
-   LCG and signed PCM conversion; do not import the tested helper's
-   internal logic or copy its direct frame-index formula. For frames
-   0, 1, 2 and 63 compare **every byte** for modes 1..4. Confirm silence
-   on the unused side, signed conversion, negative rounding and that mono
-   averages before quantization, not the already rounded stereo streams.
-   The synthetic signal does not demonstrate saturation; note that gap.
-2. Run `python3 -m unittest -v tools.port.test_audio_reference` and shared
-   gates. Report evidence here. Astra will add the module to the build.
-   Do not change the real probe or claim gameplay audio coverage.
-3. Separately, add synthetic ROM-free rejection cases for `opening_scripts`
-   from `tools/port/compile_queue.py`. Use a zeroed bytearray (no local
-   ROMs), `struct.pack_into` and artificial script locations. Exercise
-   wrong EBBR gate, nonzero EBGSB return script, malformed condition and
-   enqueue opcodes, invalid queued target, and wrong delayed effect.
-   Require `UnsupportedLeaf` on each. Check that changing only the valid
-   wait operand changes the reported wait. No production edits. Run
-   `python3 -m unittest -v tools.port.test_opening_scripts` and shared gates.
+**Prior completed:** `tools/port/test_field_maps.py` ROM-free map converter guards (12 tests) — synthetic 4MiB sectors, ordered decode/pack checks, boundary/invalid-case `UnsupportedLeaf` checks; PASS unit/make/contracts/diff-check. Hardware staging ROM-free tests added to `tools/port/test_fidelity.py` (synthetic resources/mocks; staging success/failure/temp-leak/report cases; 27 tests pass) but left unstaged due to inherited unrelated dirty hunks in same file. Cache/manifest validation factored in `menu_probe.py` and ROM-free tests added (`test_fidelity.py`/`test_collection_source.py`) — left unstaged for same isolation reason; PASS when run (`36 tests`, `make collection-check` evidence recorded then).
 
-**Result:** Added ROM-free `tools/port/test_audio_reference.py` and `tools/port/test_opening_scripts.py` (new files only; this slot only). Audio: independent oracle computes 8 voice PCM streams with the probe's specified LCG (seed=1, continuous across voices) and signed conversion (`((seed>>24)^128)-128`), then advances a stateful 16.16 phase accumulator per voice sequentially from frame 0 with wrap every 256 samples (`length=256<<16`, step=`32768+7439*voice`)—no direct frame-index formula and no internal helper logic copied. For frames 0,1,2,63 and modes 1..4 compared every byte of both returned channels against `reference(mode, frame)` (304 samples each). Confirmed unused-side silence (mode 1 right, mode 2 left all-zero while active side nonzero), signed conversion/range, and arithmetic negative rounding (`-1>>8==-1`, `-256>>8==-1`, `-257>>8==-2`, saturation to -128). Confirmed mono averages raw left+right sums before quantization (explicit diverging case 511/1: raw-avg-then-quantize=1 vs quantized-then-avg=0) and mode 4 returns original right sum as channel 1 while mono channel matches raw-averaged oracle. Synthetic signal does not demonstrate saturation/clipping at mix output (gap noted; no saturation claim). Opening scripts: synthetic zeroed bytearrays + `struct.pack_into` + artificial locations only. Rejections requiring `UnsupportedLeaf`: wrong EBBR gate, wrong EBGSB entry/return gates, nonzero EBGSB return script pointer, malformed EBBR/EBGSB condition and enqueue opcodes, invalid EBGSB queued target (wrong target opcode), wrong EBGSB delayed effect. Valid EBGSB wait-operand-only change (0x05->0x3C) changed reported `light_wait` while script/target bytes before and after the wait byte remained identical. PASS: `python3 -m unittest -v tools.port.test_audio_reference` (4 tests, 0.387s, OK). `python3 -m unittest -v tools.port.test_opening_scripts` (13 tests, 0.005s, OK). `make` PASS. `make -C port contracts` PASS. `git diff --check` PASS. Limitations: synthetic/unit-only; no audio files, game material, hardware/emulator, real probe changes, or gameplay audio coverage claim; build not wired (Astra to add module).
-
-### Previous flint assignment — map conversion
-
-**Status:** DONE
-
-**Goal:** Guard the automatic map converter with ROM-free tests. Edit
-only new `tools/port/test_field_maps.py` and this slot. Read
-`tools/port/compile_field.py`, `native_leaf.py` and `port/eb_intro.c`.
-Use `unittest`, synthetic bytearrays and `struct.pack_into` only.
-
-1. Point all 1,280 sectors at an empty bank-zero high mirror in a synthetic
-   4 MiB input. Put distinct records in sectors 0, 31, 32 and 1279 via
-   full HiROM pointers. Include a duplicate cell and a shared list. Check
-   the full ordered decoded records and the emitted halfword offsets, keys,
-   kinds and arguments against independently constructed expected values.
-2. Assert `UnsupportedLeaf` for a truncated image, invalid bank mapping,
-   split count, bank-crossing record list, local x/y=32, kind=8, wrong
-   sector count and overflow of the packed 16-bit index. Include the exact
-   last legal bank-end boundary. No real inputs or generated artifacts.
-3. Run `python3 -m unittest -v tools.port.test_field_maps` and shared gates.
-   Record results here. Astra will integrate this module into the build.
-
-**Result:** Added ROM-free `tools/port/test_field_maps.py` (only new file; this slot only). Synthetic 4 MiB bytearray with all 1,280 sectors defaulting to bank-zero high-mirror pointer `0x8000` (empty count at base `0x8000`); sectors 0/31/32/1279 pointed at full HiROM pointers `0xC10000`/`0xC20000`/`0xC20000` (shared list)/`0xC30000` with distinct records and a duplicate cell in sector 0 (`(0,0,0,0x1111),(1,2,3,0x2222),(1,2,5,0x3333)`). `map_sectors` asserted for full ordered 1,280-sector decoded records (including shared sector 31/32 and duplicate cell). `pack_sectors` asserted for full halfword offsets, and packed keys/kinds/arguments checked independently from emitted words. Decode rejection cases: truncated image, invalid bank mapping, split count, bank-crossing record list, local x=32, local y=32, kind=8. Included exact last legal bank-end boundary (`pointer 0xC0FFFE`, count=0 => local+2==65536 accepted). Pack rejection cases: wrong sector count (empty list) and packed 16-bit index overflow (offsets[-1]=65537); also accepted exact 16-bit limit (offsets[-1]==65535). PASS: `python3 -m unittest -v tools.port.test_field_maps` (12 tests, 0.076s, OK). `make` PASS. `make -C port contracts` PASS. `git diff --check` PASS. Limitation: synthetic/unit coverage only, no real ROM inputs, no generated artifacts, no build integration (Astra to wire module into build), no hardware/emulator claims.
-
-### Previous flint assignment — hardware staging
-
-**Status:** DONE
-
-**Goal:** When quota permits, add ROM-free hardware staging tests in
-`tools/port/test_fidelity.py` only, plus this slot. Read `hardware_test.py`,
-`fidelity.py` and `check_launcher_art.py` under `tools/port/`. Use temporary
-files, synthetic non-game byte buffers, and mocks. No emulator, no real
-header/logo, no `build/` or `hardware-test/` access.
-
-1. Exercise `Fidelity(staged, sources, resources=...)` with the ROM outside
-   the synthetic manifest directory. Assert it hashes the staged bytes
-   and loads references only from resources. Cover changed reference bytes.
-2. Exercise `hardware_test.stage` with mocked `replay` and a synthetic
-   resources directory. Check success (bytes, checksum, report digest,
-   no leaked temp folder) and failure (replay exception and mutated staged
-   file must preserve a prior cartridge, checksum and adjacent `.sav`).
-   Use a fresh directory for each case; the failure report can change.
-3. Run `python3 -m unittest tools.port.test_fidelity` and shared gates.
-   No production edits or new dependencies. Preserve prior notes.
-
-**Result:** Added ROM-free staging coverage in `tools/port/test_fidelity.py`
-only (plus this slot): two synthetic builders (`_stage_resources` writes a
-manifest, `scene-frames.zip` and `ebbr/intro-timing.txt`; `_decoy_resources`
-writes a look-alike beside the ROM with wrong patch digests) and the new
-`HardwareStageTests` (5 tests, temporary dirs + `unittest.mock` only).
-(1) `Fidelity(staged, sources, resources=...)` runs with the staged ROM in a
-sibling directory that also holds the decoy manifest/frame cache/text
-reference: construction succeeds (the decoy would fail it), `checks.folder`
-is the resources directory, `report["sha256"]` equals the staged payload
-digest and not a neighbouring buffer's, `report["manifest_sha256"]` equals
-the resources manifest digest, and both the packed PNG and the on-disk text
-reference resolve from resources with exact bytes. Changed reference bytes
-are rejected: a frame-cache entry rewritten under its recorded digest and a
-truncated `intro-timing.txt` each raise `changed source reference`.
-(2) `hardware_test.stage` with `MENU_CART` patched to the synthetic
-resources directory and `replay` mocked: success publishes the exact bytes,
-writes `<name>.sha256` as `"<digest>  <name>\n"`, leaves only the cartridge
-and checksum in the staging folder (no leaked temp directory), hands the
-staged bytes/images/instance to `replay`, and records
-`status=passed`, `sha256`, `cartridge=TEST.gba`, `manifest_sha256` and an
-empty `frames` list in the resources report while writing no report into the
-staging folder. With a fresh directory per case, a `replay` exception and a
-`replay` that mutates the staged file each raise while a prior `TEST.gba`,
-`TEST.sha256` and adjacent `TEST.sav` stay byte-identical and no temp folder
-leaks (only the failure report differs; both asserted `status=failed`).
-PASS: `python3 -m unittest -v tools.port.test_fidelity` (27 tests, 0 skips,
-1.514s), `make`, `make -C port contracts`, `git diff --check`. Limitation:
-synthetic host-only coverage, no emulator/hardware/ROM/header runs; no
-production, Makefile, ledger, `build/` or `hardware-test/` edits (both
-directories untouched by these tests). `tools/port/test_fidelity.py` left
-unstaged: it already carries inherited uncommitted FRAME_CACHE/zip-reference,
-preview and cache-migration work, and these tests need the equally
-uncommitted `fidelity.py` frame-cache reader, so my hunks cannot be staged
-green without staging another agent's files.
-
-### Previous flint assignment — cache and mask tests
-
-**Status:** DONE
-
-**Goal:** Prevent incomplete cached asset manifests from silently dropping
-one game's reference set; guard clean-source delta checks.
-Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
-`tools/port/test_collection_source.py` and this slot. Read `scene_assets`,
-`tools/port/menu_art.py`, `tools/port/fidelity.py`. No CPU contracts.
-
-1. Factor cached output validation out of `scene_assets`. Require all three
-   existing C headers, `ebbr/intro-timing.txt`, `ebgsb/onett-palette-ref.bin`,
-   both titles' phase-zero PNGs (`ebbr/beginnings-title-0.png` and
-   `ebgsb/giygas-title-0.png`) and at least one non-title PNG in **each**
-   game directory. Preserve input digests and verify every output digest.
-   Reject absolute paths, `..`, non-canonical names and PNGs not directly
-   under one game. Invalid cache means **recapture**, not a test pass.
-2. Add synthetic temporary-directory tests for a valid cache, a missing
-   title or timing file, one game's missing scene entries, an altered byte,
-   a missing file, malformed paths and malformed output types. No real cache
-   changes in unit tests. Update the existing mock generator in
-   `test_cache_revalidates_inputs_and_generated_bytes` to provide the new
-   required structure. Do not hardcode image counts or weaken replay.
-3. In `tools/port/test_fidelity.py`, fix the existing synthetic "diagonal"
-   input (`right+left` is contradictory) to `up+right` with expected GBA
-   mask 80. Preserve separate opposing-direction coverage where present.
-   Assert the chronological mock calls for `advance`, not only their totals.
-4. Read `tools/port/collection_source.py`. Add isolated tests under the
-   existing temporary root verifying `clean_source()` requires a real input
-   even when cached patched outputs exist. Absent default is `None` only
-   with `required=False`; explicit missing path raises in both modes.
-   Invalid default size/CRC must fail in both modes, never silently fall
-   back. No real cartridge input, generated outputs or production changes
-   to the delta workflow.
-5. Add ROM-free synthetic tests in `tools/port/test_fidelity.py` for
-   `swirl_windows` / `swirl_objects` in `tools/port/beginnings_art.py`.
-   Build a minimal zero-filled mock image with 23 little-endian pointers
-   at offset `0x20a040` to synthetic mode-1 and mode-4 tables. Include
-   empty first and full last masks, clipped left/right, one-pixel spans,
-   overlapping ranges, repeated rows vs per-line updates, and a mask
-   clearing a previous bit. Independently reconstruct all 240×160 bits
-   from the emitted changes and compare to intended geometry. Reject
-   short/overlong row counts and invalid modes. No production edits here.
-6. Run `python3 -m unittest -v tools.port.test_fidelity tools.port.test_collection_source`, `make collection-check`
-   and shared gates. Report capture/reuse and both title results separately.
-
-**Result:** Factored cached scene manifest validation into `canonical_scene_output`/`valid_scene_outputs` in `tools/port/menu_probe.py`; `scene_assets` still preserves input digests and verifies every output sha256. It now requires `eb_menu_art.h`, `eb_intro_art.h`, `eb_onett.h`, `ebbr/intro-timing.txt`, `ebgsb/onett-palette-ref.bin`, `ebbr/beginnings-title-0.png`, `ebgsb/giygas-title-0.png`, and at least one non-title PNG directly under each game; rejects absolute/`..`/`.`/backslash/non-canonical/extra-directory/root-PNG names and malformed manifest/output types; invalid cache falls through to recapture. Synthetic temp-dir tests (no real cache writes) cover valid reuse, missing required files/headers, per-game missing non-title PNGs, altered byte, missing listed file, 10 malformed path shapes and 9 malformed type/manifest cases; existing mock generator updated for the required structure. `tools/port/test_fidelity.py`: route diagonal `right+left` -> `up+right` with GBA mask 80 and explicit chronological `Fidelity.replay` advance calls; `Playback.advance` mock-call chronology asserted; swirl fixture (23 mode-1/4 tables at `0x20a040` pointers, 224 rows; empty first/full last, clipped/one-pixel/overlapping spans, repeated vs per-line controls incl count 128 and varying per-line rows, cleared-bit transition) reconstructs all 240×160 bits per frame from emitted changes and rejects short/overlong/invalid-mode tables. `tools/port/test_collection_source.py`: 3 new `CleanSourceTests` verify cached outputs present still require input when default absent (raises at required=True, `None` only required=False), explicit missing path raises both modes, and invalid default size/CRC raises both modes. PASS: `python3 -m unittest -v tools.port.test_fidelity tools.port.test_collection_source` (36 tests, 0 skips, 1.372s); `make collection-check` (capture/reuse: `menu_probe --both` reported `Reusing 1267 verified scene resources`, no recapture; EBBR launcher: `beginnings: title margins and 6 phase(s) verified`, 29 source crops/835 one-step differences, 39 transition/254 bedroom, 251 door/lamp, 151 swirl/349 battle frames, 1079 captured images checked, standalone EBBR verified; EBGSB launcher: `giygas: title margins and 1 phase(s) verified`, 131 bedroom/19 sleep-impact-dismount/16 palette+24 pan-caption crops, 183 captured images checked, standalone EBGSB verified; file-menu 1094 comparisons passed, menu-probe 1265 passed, fresh-process both-choice checks passed); `make`, `make -C port contracts`, `git diff --check` PASS. Limitation: synthetic unit coverage only, no hardware claims; no production changes to `collection_source.py`, delta workflow or `beginnings_art.py`; inherited `menu_probe.py`/`QUEUED.md` hunks preserved and left unstaged.
+**Still needs doing (Astra/owner decision):** wire new test modules into build/CI as desired; decide whether to stage/commit earlier unstaged `test_fidelity.py`/`menu_probe.py`/`test_collection_source.py` hunks after isolating from inherited dirty work; no gameplay/audio/hardware claims.
 
 ## iceman
 
-**Status:** PENDING
+**Status:** DONE
 
 **Goal:** Reconcile save verification in `docs/collection-checklist.md`
 only, plus this slot. Read the save subsection of README and
@@ -570,7 +307,7 @@ health or full-game equivalence. Cite measured results only if present
 in PROGRESS or a passing save-check report. Run shared checks, no
 emulators, code, hardware, README or ledger edits.
 
-**Result:** Pending.
+**Result:** Updated `docs/collection-checklist.md` save section only (docs-only). Reconciled save verification into separate evidence classes: (1) cold SRAM startup replay `$EF:0B9E` through `$EF:0BF9` (`check_save_boot.py` via `check_save_replay`): 129 fresh SNES boots per title (blank fills + every bad-header/payload combination across 6 physical records) vs both linked `eb_save_startup` functions, comparing loss mask and every byte of the two 8 KiB partitions and surrounding SRAM; (2) synthetic linked transfer checks (`check_transfers.py`/`collection_report.py`): `$C08EED` copy 64 cases and `$C08F15` fill 68 cases per title, registers/guarded memory/overlapping buffers/descending byte-store order in isolated and linked code; (3) two-process standalone menu erase/copy replay (`check_save_replay.py`): six occupied synthetic slots, same logical menu actions as source (3 held + 57 released frames/key), all 32 KiB compared after every operation including selector preference records outside both 8 KiB game partitions, fresh process repeats using only retained SRAM bytes. Recorded scope: two 8 KiB SRAM partitions (16 KiB total) + selector preference bytes outside both; original `$C0:A11C` mirrored `$30:7FF0`/`$31:7FF0` maps to same byte at +`$1FF0` within selected 8 KiB partition on GBA flat SRAM bus, distinct from two 16-byte selector preference records at SRAM `0x7F00`/`0x0E007F00`. Measured results cited only from PROGRESS/passing local report `build/native/save-check.json` (not committed, not rerun): status passed; 129 cases/title/link; 492 source copies and 398 fills observed; lost-slot masks `0..7 -> 92/9/9/3/9/3/3/1`; 24 operations across two processes; retained SRAM carried over only. Explicit limits kept: no actual cartridge power-cycle retention, no gameplay progress saves, no battery health, no full-game equivalence. Checks: `make` PASS; `make -C port contracts` PASS; `git diff --check` PASS. No emulators/code/hardware/README/ledger edits. QUEUED.md remains dirty from inherited uncommitted rewrite (mixed worker sections); this slot edit left unstaged because it cannot be isolated against HEAD. Commit contains only `docs/collection-checklist.md`.
 
 ### Archived source and BPS instructions
 
@@ -645,7 +382,7 @@ compiler handles reset or that a new hack automatically gets a game
 cartridge. Check examples against `python3 -m tools.port.snes_to_gba --help`
 and run the shared checks. No code, ledger or release changes.
 
-**Result:** Pending.
+**Result:** Docs-only update in `docs/port-inventory.md` and `docs/collection-checklist.md` (no code/ledger/release/build-rule changes). Added shared-compiler documentation grounded in `snes_to_gba.py`/`native_calls.py`/`compile_field.py`/`check_live.py`: single-image objects vs paired development link (`--rom`/`--asm`/`--sha256`/`--require` per `python3 -m tools.port.snes_to_gba --help`; default object bundle under `build/ports/earthbound-us-dc9bb451/<input-sha256>/objects/`, host-callable not a cartridge; `--collection-dev` only for exact verified EBBR/EBGSB rebuild via `reset_contracts.verified_images()`, else fail-closed "no collection HAL for this revision; native objects only", links existing two-game dev HAL as `collection-dev/collection-dev.gba`, requires/checks generated `eb_random_draw`/`eb_bounded_roll` on actual link, replays launcher/opening in disposable save dir; not a new-hack cartridge, no reset/interrupt/indirect-call/hardware-effect handling). Explained transitive unit hash (`plan()`: `source_sha256` + `unit_sha256` over emitted code plus transitive callee `unit_sha256` values; callee/table change invalidates callers). Explained generated party binding (`compile_field.party_header()` / `snes_to_gba.collection_link()`: `$C0:8E9A/$C0:915B/$C0:9231/$C4:5F7B`, expected slots/callee set, persists `random`/`auxiliary`, both verified revisions must agree; bounded `check_party` only). Explained shared-return watch groups (`check_live.watch_batches()` reserves anchor + linked entry/return pairs under `MAXWATCH`, batches automatic probes by common epilogue/end because shared-return fallthrough does not push a new return address; linked routines take precedence over isolated probes). Distinguished automatic probes (isolated Thumb vs SNES9x, test-only/harness-supplied entry state) vs linked state checks (`field-check` synthetic/generated inputs on linked carts; `check_live` direct live JSR/JSL caller/return + persistent ring/event-state) vs end-to-end playback (mGBA exact frame/tick replay). PASS: `python3 -m tools.port.snes_to_gba --help` (examples/flags checked), `make`, `make -C port contracts`, `git diff --check`. Limitations: docs-only; no emulator/hardware rerun; no PROGRESS/ledger edits; no claim that shared compiler handles reset or that a new hack automatically gets a game cartridge.
 
 ### Archived coverage documentation assignment
 
@@ -674,279 +411,17 @@ the root Makefile and the flag ledger.
    launcher check. Use the same two docs. Avoid extrapolating timing
    rules from either initial room to other maps.
 
-**Result:** Pending.
+**Result:** Docs-only reconciliation in `docs/port-inventory.md` and `docs/collection-checklist.md` (no code/ledger/build-rule changes). (1) Added "Native-leaf compiler/probe ABI (test-only)" distinguishing private-frame `REP #$31; PHD; [PHA;] TDC; ADC #-size; TCD; [PLA]` + PLD return from frameless `REP #$31`-only entry/return (carry cleared, N/V/Z preserved, no PLD/private DP frame). Documented probe ABI (`probe_leaf`/`bind_probe`/`out[]` layout, flags/guards), generated input coverage (`input_pairs`/`probe_cases`, EDGES+compare boundaries+bounded rectangular case, per-slot scalar sweeps, frameless incoming-flag combinations), live watch limits (`check_live.watch_batches`, `MAXWATCH`, anchor+linked entry/return pairs reserved, automatic probes batched separately), and what is actually linked (field/queue/door/filter routines linked in both dev carts; automatic leaves compiled as isolated `build/native/{ebbr,ebgsb}-routines.*` test probes, `isolated_candidates` heuristic/not verified live callers). Kept synthetic reset, live caller, and mGBA evidence distinct. (2) Reconciled `eb_intro` cold launch/dequeue against `port/eb_intro.c`: both titles explicitly documented (EBBR post-roll cold queue `kind==8 script==0xF3FFA6` when started clear/scroll_y==30*32/scroll==0; EBGSB cold-map dequeue `kind==8 script==0xC5E70B` when started clear/flag 18 clear, sets flags 469/11, records `resume=scripts[slot]+6`). No EBGSB-only cold-dequeue statement remains in those docs. Historical numbers remain marked as historical (checklist). Added automatic test discovery/reproduction commands (narrow repro first, then full gate; `REFRESH=1` only for intentional capture/reference changes). No new evidence/ledger/release claims. (3) Documented generated movement and visual walk coverage separately: `walk_paths.check_paths` (64 direction-pair routes x 18 fields/game, fresh route-local SNES state, linked Thumb direction+walk state vs SNES RAM, no screen/scripts/doors/NPCs/saves) vs `check_walk_video.py` (continuous launcher-art replay first, temporary in-memory mGBA checkpoints only, restore/reload per route, exact 240x160 cropped frame comparisons). Explained continuous button replay, temporary in-memory branches, host-only checkpoints, and full gate vs shorter launcher-art check difference. Explicitly avoided extrapolating initial-room scroll/pose timing rules to other maps. Tests: `python3 -m unittest -v tools.port.test_live` PASS (6 tests), `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. Limitations: docs-only; no emulator/hardware rerun; no PROGRESS/ledger edits; no claim that isolated probes or generated walk coverage imply whole-game/runtime/hardware correctness.
 
 ### Previous iceman results
 
-**Goal:** Update only `docs/port-inventory.md`, `docs/collection-checklist.md`
-and this slot for the isolated native audio budget probe. Read
-`port/gba/eb_audio.{h,c}`, `tools/port/{audio_probe.c,check_audio.py}`,
-`Makefile`, README and the stereo budget entry in PROGRESS.
+**Latest:** Docs-only update (`docs/port-inventory.md`, `docs/collection-checklist.md`, queue slot): documented isolated native audio budget probe (`make collection-audio-check` -> `build/native/audio-probe.json`, ARM IWRAM mixer, PCM layout, DMA/timer/VCOUNT timing, continuity/stereo-mono/guard/stop/deadline checks, prior emulator-only evidence, gaps). Added AGENTS stereo/mono decision rule note (no code/settings/policy edits). Refreshed automatic-comparison coverage for `check_live`/`field-check` and failure-diagnosis (linked vs isolated probe, persistent ring/event-state, door-arg not destination). PASS: `make`, `make -C port contracts`, `git diff --check`. No hardware/audio regeneration.
 
-1. Identify the command, JSON report, ARM mixer, PCM buffer layout,
-   clocks and DMA use. Explain the synthetic isolation, continuity,
-   stereo/mono, guard, stop and deadline checks. Record previous measured
-   results only as prior emulator evidence. Keep actual game audio,
-   combined frame load, input latency and physical output unverified.
-2. Document the stereo decision rule in AGENTS.md, including testing both
-   settings paths in both games if mono ever becomes necessary. Do not
-   recommend removing stereo based on this isolated test. No edits to
-   gameplay, settings, ledger, build, hardware guide or policy. Shared
-   gates only; no need to regenerate test data.
-3. Refresh the coverage table and troubleshooting section in
-   `docs/port-inventory.md` for `check_live` and `field-check`. Use the
-   latest verified PROGRESS evidence; read `tools/port/check_live.py`,
-   `check_field.py`, `onett_art.py` and `scene_checks.py`. Separate
-   per-link synthetic inputs, direct live JSR/JSL comparisons, persistent
-   ring comparisons and mGBA images. Keep prior milestones historical.
-   Explain how to read a linked divergence vs an isolated probe mismatch,
-   and why a door argument match does not certify a destination.
+**Prior completed:** automatic-comparison diagnosis docs (commands/reports, isolated-vs-linked, failure checklist; docs only). SuperCard HT1 physical test matrix + lamp-battle DMA wording correction (EWRAM source increments, BG2VOFS fixed; docs only). HT1 battle milestone docs reconciliation. Input/preview/build doc reconciliation (`README`, checklist, intros) including EBBR/EBGSB dequeue projection distinction and patch-check docs; PROGRESS not edited by that task.
 
-**Result:** Docs-only (`docs/port-inventory.md`, `docs/collection-checklist.md`, this slot only; no code/Makefile/ledger/PROGRESS/generated files/gameplay/settings/hardware-guide/policy/AGENTS.md edits). (1) Added isolated native audio budget probe section (both docs): command `make collection-audio-check` -> `build/native/audio-probe.json` (`python3 -m tools.port.check_audio`, needs `build/test.so`/ARM toolchain). Documented ARM mixer `eb_pcm_mix` (IWRAM ARM, noinline, 8 EWRAM 16.16 voices, 304-sample frames), `eb_pcm_frame_t` layout (`left/right[304+32]` int8, 4-byte aligned, EWRAM) and static mix accumulators. Clocks/DMA: Timer 0 `-924`/start (304*924=280,896-cycle field), DMA1 FIFO A / DMA2 FIFO B (`0xb6400004`), swap clears FIFO DMA enables, start waits VCOUNT==175 (20 samples after VBlank) before Timer 0; Timer 2/3 cascade measures mix cycles. Explained synthetic isolation (deterministic LCG noise only; isolated cart, not linked), continuity (frame+1, 548/552 pairs, 64*FRAME/512 total), stereo/mono (left/right/stereo/mono modes; unused-side silence, separation, mono averages before clip + FIFO A to both speakers), guard bytes (`0x7f` after 304 samples), stop (DMA1/2 high bits, Timer 0 run bit, output silent), deadline (`late` when >=280,896 cycles, must be zero). Recorded prior emulator-only PROGRESS evidence: 64 measured fields/mode, 35,112 resampled output pairs, peak stereo 105,563 cycles (37.6%), mono 88,893 (31.6%), no missed deadlines in that isolated workload. Actual game audio/music/SFX/SPC, combined gameplay/rendering load, input latency under audio+gameplay load, and physical GBA/cart output/timing remain unverified; neither title plays audio. (2) Documented stereo decision rule per AGENTS.md in both docs (preserve stereo+mono while stereo fits budget; if measured gameplay load breaks frame pacing/input response/continuous audio use mono only for collection and update both games' initial setup + existing-file settings together, then test forward/back navigation, existing save compatibility, both output channels, timing improvement). Did not recommend removing stereo based on this isolated test; no AGENTS.md/policy/setting-code edits. (3) Refreshed `docs/port-inventory.md` automatic-comparison table/checklist (and checklist failure-diagnosis) for `check_live` + `field-check`: added `check_live` (`live-calls.json`, direct live JSR/JSL caller/return comparisons from real routes, M/X/DBR/PBR/binary mode + D/S checks) and separated per-link synthetic/generated inputs (`field-check`), direct live JSR/JSL comparisons (`check_live`), persistent ring/event-state comparisons (`OpeningEvents`/`event_trace` 36-byte field records, same ticks as pixels), and mGBA image replays. Explained linked divergence vs isolated test-only probe mismatch and that persistent-ring/event-field mismatches are queue/door/flag/trace continuity failures. Stated door/map-object argument match certifies lookup/dispatch input only, not destination/script execution. Coverage numbers kept to latest verified PROGRESS evidence (including 27,104 field cases/link, live 1,377/1,440 + 154/1,955 then 1,378/1,487 + 154/1,960 isolated probe calls, 891/595 consecutive event fields, 1,455/1,410 image comparisons) marked as prior/not rerun. Gates: `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. No hardware/emulator/audio regeneration runs.
+**Still needs doing (docs):** `docs/port-inventory.md` still had stale "EBGSB cold-map only (not EBBR)" wording noted as out-of-scope in a prior iceman result; confirm current docs are fully consistent after later edits. No code/ledger/build changes.
 
-### Previous iceman assignment — automatic comparison diagnosis
+## Archived queue — Thumb/playback QA (compact)
 
-**Status:** DONE
-
-**Goal:** Document how to diagnose a failed automatic comparison. Edit
-only `docs/port-inventory.md`, `docs/collection-checklist.md` and this slot.
-Read current `AGENTS.md`, `README.md`, `Makefile`, `tools/port/{recompile,native_leaf,compile_field,routine_probe,check_field,fidelity}.py`.
-
-1. Map the compiler, field bindings, SNES9x host harness, Thumb probes,
-   linked-cartridge checks and frame replays to their commands and local
-   reports. Separate automatically discovered test-only routines from
-   linked gameplay, and map-object lookup from destination/script execution.
-2. Give a short failure checklist covering hashes, title, routine or first
-   divergent tick, equivalent inputs, crop/timing exceptions and rerun.
-   Never suggest loosening tolerances or using GBA output as a reference.
-   Record only demonstrated coverage from PROGRESS. No new measurements,
-   release claims, generated files, code or ledger edits. Run shared gates.
-
-**Result:** Docs-only (`docs/port-inventory.md`, `docs/collection-checklist.md`, this slot only; no code/Makefile/ledger/PROGRESS/generated-file edits). (1) Added `Automatic comparison and failure diagnosis (host-only)` to `docs/port-inventory.md` mapping components to commands/reports: `make collection-recompile` / `tools/port/recompile.py` + `native_leaf.py` -> `build/native/recompile.json` (+ `*-routines.*`) for automatic M16/X16 leaf discovery/lowering/Thumb-vs-SNES9x A comparisons (361 A/X pairs per routine, harness-supplied isolated entry state; test-only, no gameplay caller contract/live flag outputs; excluded direct targets remain outside automatic selection). `compile_field.py` -> `build/native/eb_field.h` / `field-build.json` for shared normal-walk direction/collision (`$C0:404F`/`$C0:54C9`) and per-patch `$D0:0000` sector map-object packing (cartridge links use native Thumb; host baseline keeps small equivalents). `routine_probe.py` `source_calls` as SNES9x host harness (in-memory reset shim, DBR=$7E/D=$1D00, binary arithmetic, rebuilt SFC via `tools.emu.frontend.Emulator`; isolated ABI only). `make -C port field-check` / `check_field.py` + `routine_probe.Cartridge` -> `build/native/field-check.json` for linked-payload verification and Thumb `eb_walk_direction`/`eb_field_surface`/`eb_map_object` comparisons on both linked ROMs (`menu-cart`/`menu-probe`); explicitly separated map-object lookup (type/argument, door hit is lookup result) from destination/script execution. Frame replays via `fidelity.py`/`scene_checks.py`/`check_menu_probe.py`/`check_launcher_art.py` -> `menu-probe.fidelity.json`, `menu-cart.fidelity.json` (`*.fidelity.diff.png` on mismatch), `scene-assets.json` refs under `build/native/ebbr/` and `build/native/ebgsb/`; `collection-check` runs recompile/unit/host+Thumb/scene capture-reuse/field/menu-probe/launcher-art; `collection-patch-check` writes `patch-check.fidelity.json` (temp dev BPS round trip, requires actual clean US source). (2) Added short failure-diagnosis checklists (inventory + checklist) covering hashes/title, routine or first divergent tick, equivalent inputs, crop/timing exceptions (`8,32,248,192`; only Beginnings additive roll 1-step channel difference; `beginnings_roll` A on first 3 sync frames waiting for `DISPCNT==0x700` then source intro timing deltas), narrow rerun then gate rerun (`REFRESH=1` only for intentional capture/reference input changes). Explicitly forbids loosening tolerances, adjacent-frame search, or using GBA output as reference; missing/unsupported input fails closed as untested/blocked. Demonstrated coverage recorded from PROGRESS only (not rerun): automatic leaves `$C0:0434` (both) / `$F8:E29C` (EBBR only), 361 A/X pairs per routine, large excluded direct-target sets and 33 disassembly issues per game (test-only); `collection-check` passed 58 unit tests and 19,884 direct comparisons per linked cartridge (EBBR 32 pad, 4,096 ring cells, 1,870 objects/1,016 doors, 3,838 misses; EBGSB 32, 4,096, 2,080/1,072, 3,840); frame replays 1,450 standalone / 1,405 probe mGBA comparisons with all 1,219 EBBR and 183 EBGSB reference images on each link; only Beginnings additive roll color allowance. Gates: `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. Gaps/limits: docs-only; no new measurements/hardware runs; physical hardware, gameplay save/resume, audio, and full-game translation remain unverified/unimplemented per PROGRESS.
-
-### Previous iceman assignment — SuperCard test matrix
-
-**Status:** DONE
-
-**Goal:** Write a short physical SuperCard test matrix and correct the
-DMA wording in your previous inventory. Edit only `docs/collection-checklist.md`,
-`docs/port-inventory.md` and this slot. Read `hardware-test/README.md`,
-`tools/port/{hardware_test,check_launcher_art}.py`, `port/gba/eb_lamp_battle.c`
-and latest verified `PROGRESS.md`. No ROMs or new measurements.
-
-1. Include compact vs padded, auto-patch off/on, trimming off, firmware
-   version, save type, last visible boot screen, selector preference after
-   a power cycle. Mark results untested except the user-reported compact
-   auto-patching issue. Never claim padding guarantees a hardware pass.
-   Distinguish the unmodified input digest from loader-modified output.
-2. Correct any “fixed-source” description of the wave DMA: the EWRAM
-   source **increments**, the BG2VOFS destination is fixed. Document
-   only the latest verified target-window functionality, if recorded,
-   and preserve earlier milestones as historical. Keep this concise.
-   Run shared gates. Preserve prior notes.
-
-**Result:** Docs-only (`docs/collection-checklist.md`, `docs/port-inventory.md`, this slot only; no ROMs/hardware-test files/build rules/code/ledger/PROGRESS edits). (1) Added concise “SuperCard physical test matrix (HT1)” to checklist with compact vs padded unmodified-input rows (TEBC-HT1 SHA-256 `744506df...ab4d`, HT1-16M SHA-256 `cf60d856...3506` from existing `hardware-test/*.sha256`), auto-patch off/on, trimming off, firmware version, save type (SRAM 32 KiB/256 Kbit), last visible boot screen, selector preference after power cycle, and loader-modified-output-digest row. All marked NOT TESTED except user-reported compact+auto-patch-on boot failure (insufficient trailing space suspected). Explicitly states no padding/hardware-pass guarantee and distinguishes unmodified input digest from loader-modified output. (2) Corrected lamp-battle DMA wording in `port-inventory.md`: HBlank-repeat DMA0 reads an incrementing EWRAM line table (`EB_PAGE_BUFFER`) and writes the fixed BG2VOFS destination (was misworded as fixed-source). Documented latest verified target-window functionality (local mGBA/host only, not hardware): from Bash or Check, A opens single-enemy target window; B restores original command, fresh B exits; no attack resolution/Check result/full fights/scripts/actions/audio/gameplay saves. Earlier milestones preserved as historical context in PROGRESS/docs. Tests/gates: `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. Gaps/limits: no physical hardware/SuperCard boot/power-cycle/save evidence; no new measurements; no ROMs inspected; target-window/audio/fight outcomes still unimplemented.
-
-### Previous iceman assignment — HT1 battle documentation
-
-**Status:** DONE
-
-**Goal:** Bring the detailed test guides up to date with HT1. Docs only.
-Read `hardware-test/README.md`, the latest verified `PROGRESS.md`,
-`tools/port/{hardware_test,lamp_battle,scene_checks,check_file_menu}.py`
-and `port/gba/{eb_intro_video,eb_lamp_battle}.c`. Edit only this slot,
-`docs/collection-intros.md`, `docs/port-inventory.md` and
-`docs/collection-checklist.md`. Preserve the previous result below.
-
-1. Replace stale current claims that the swirl returns directly to preview.
-   Explain the GBA viewport, live player name and counters, animated wave,
-   six-command D-pad navigation and B exit. Command execution, full fights,
-   audio and gameplay saves remain gaps. Cite only recorded results; do not
-   imply a test on physical hardware. Link the local hardware test guide.
-2. Correct the inventory's EBGSB-only dequeue wording and `eb_intro_video`
-   signature. Include the new battle source, DMA0 lifetime and shared color
-   helper. Keep the +200 and +220 traces and per-game coverage distinct.
-3. Check links and examples against `Makefile`. Run shared gates only.
-   No ROMs, hardware-test files, build rules, code, ledger or progress edits.
-
-**Result:** Docs-only (no code/ledger/Makefile/hardware-test files/ROMs/generated files). Updated `docs/collection-intros.md`, `docs/port-inventory.md`, `docs/collection-checklist.md` and this slot; preserved the previous result below.
-- Task 1: replaced stale "swirl returns directly to preview after black load interval / no battle UI/logic" claims. Documented current recorded HT1/collection-check milestone boundary: Haunted Lamp swirl leads into the first battle command window (local mGBA/host evidence only, not physical hardware). Notes now state the GBA viewport keeps 1:1 text/enemy/counter pixels (48 source lines at y=7, 48 at y=95, 64 at y=151, 143 on command entry; cropped 8 px left), live player name + HP/PP counters, animated wave, six-command D-pad navigation (source command graph, not 3x2), and `B` exit to the development preview. Command execution, full fights, battle scripts/actions, audio, and gameplay saves remain gaps. Linked local hardware test guide (`../hardware-test/README.md`).
-- Task 2: corrected `eb_intro_video` signature to `void eb_intro_video(eb_intro_t *intro, const uint8_t *name, const eb_member_t *leader);`. Replaced stale "EBGSB cold-map only (not EBBR)" dequeue wording with both verified intro projections: EBBR post-roll kind-8/`$F3:FFA6` cold queue projection and EBGSB cold-map kind-8/`$C5:E70B` projection (guards/no-write behavior unchanged). Kept +220 naming/RNG vs +200 artwork review clocks distinct (+705/+706 traced schedule evidence, not a general timer model) and kept per-game coverage distinct. Added `port/gba/eb_lamp_battle.c` inventory section (`eb_lamp_battle`, `$C0:AF24` `ebbr_lamp_wave` lifted), documented DMA0 lifetime (HBlank-repeat fixed-source BG2VOFS from EWRAM line table, `IO(0xba)` cleared after VBlank each frame) and shared `rounded_color` helper in `eb_video.h`.
-- Task 3: checked doc links/CLI examples against existing targets (`make collection-hardware-test`, `make -C port contracts/menu-check/reset-thumb-check/menu-probe-check`, `make collection-check`/`collection-patch-check` present in Makefile); no ROMs/hardware-test files/build rules/code/ledger/PROGRESS edits.
-- Tests/gates: `make` PASS. `make -C port contracts` PASS. `git diff --check` PASS.
-- Gaps/limits: docs reflect recorded local mGBA/host milestones only; no physical hardware boot/timing/audio/power-cycle/save claim. No gameplay-save, command-execution, full-fight, or general script-engine claim added.
-
-### Previous iceman assignment — input and preview docs
-
-**Status:** DONE
-
-**Goal:** Reconcile current user-facing build and gameplay documentation.
-Edit only `README.md`, `docs/collection-checklist.md`, `docs/collection-intros.md`
-and this slot. Read latest `PROGRESS.md`, `tools/port/collection_source.py`,
-`tools/port/{scene_checks,check_launcher_art,check_menu_probe}.py`,
-`port/gba/eb_intro_video.c`, `Makefile` and `port/Makefile`.
-
-1. Distinguish the now-verified clean US **input** → two patches → two
-   byte-exact Asar rebuilds from reuse of cached patch outputs and the
-   still-unreleased single BPS. Include size/CRC, local default paths and
-   override syntax. No archive passwords, download instructions or ROMs.
-2. Refresh manual smoke steps, coverage counts and remaining gameplay
-   limits for both titles using the latest verified milestones. Keep earlier
-   evidence historical. Distinguish field movement from scripts, exits and
-   gameplay saves. Do not credit pending work or assume mirrored rooms.
-   Check `$F3:FFA6` vs `$C5:E70B` in `port/eb_intro.c` and
-   `tools/port/check_file_menu.py`. Correct the now-stale "EBGSB only"
-   dequeue description, including the new EBBR post-roll guards and the
-   +220 vs +200 review clocks; distinguish verified projection from script
-   interpretation. Include the EBBR room preview file and any subsequently
-   verified door work in the appropriate manual steps. Cover the verified
-   swirl and explain what happens after the blackout in the latest build.
-3. Read `tools/port/collection_delta.py`; document `make collection-patch-check`,
-   its temporary output and `build/native/patch-check.fidelity.json`.
-   The existing reader is separate from the new encoder, not an external
-   clean-room patcher. Do not publish any generated data or claim release.
-4. Check links and CLI examples. Run `python3 -m unittest tools.port.test_collection_source
-   tools.port.test_fidelity` plus shared gates. No ledger or code edits.
-
-**Result:** Docs-only (no code/ledger/Makefile/generated files). Updated `README.md`, `docs/collection-checklist.md`, `docs/collection-intros.md`.
-- Task 1: clarified clean US input `EarthBound (USA).sfc` (3,145,728 B, CRC32 `DC9BB451`) + `build/Patches070326.zip` (overrides `EARTHBOUND`, `TEBC_PATCHES`) → two BPS patches → two byte-exact Asar rebuilds (`build/01 EBBR.sfc` `51BC901B`, `build/02 EBGSB.sfc` `F096A9AD`); distinguished explicit-source rebuild/write from checksum-verified cached-output reuse when source absent; kept final single BPS unreleased/separate from dev flow.
-- Task 2: checked `port/eb_intro.c` (EBBR post-roll guard takes kind 8/script `0xF3FFA6` at `scroll_y==30*32`/`scroll==0`; EBGSB cold-map takes kind 8/script `0xC5E70B` before `1F EB FF 06`) and `tools/port/check_file_menu.py` (no `$F3:FFA6`/`$C5:E70B` string; no stale claim added). Replaced stale "EBGSB only dequeue" with both verified dequeue projections, +220 naming/RNG vs +200 artwork review clocks (+705/+706 dequeue schedule evidence), and projection-vs-script interpretation. Refreshed manual smoke/limits: EBBR now reaches roll/time caption/room preview, specialized door/lamp approach + verified swirl display transition then returns to development preview after black load interval (no battle UI/logic/audio/gameplay save); EBGSB remains specialized bedroom/upstairs movement (not general exits/scripts/saves). Kept earlier milestones historical.
-- Task 3: documented `make collection-patch-check` (requires actual clean US source), temporary dev-only BPS/applied-file round trip via `tools/port/collection_delta.py`, existing `collection.prepare.apply` reader separate from new encoder (not external clean-room patcher), and report `build/native/patch-check.fidelity.json`; no release artifact/published data claimed.
-- Task 4: relative links resolved in edited docs (quick local check: missing=0). CLI examples kept to existing targets/names.
-- Tests/gates: `python3 -m unittest tools.port.test_collection_source tools.port.test_fidelity` PASS (25 tests, 0.228s; expected "Using previously prepared US patch outputs..." lines). `make` PASS. `make -C port contracts` PASS. `git diff --check` PASS.
-- Gaps/limits: QUEUED.md left unstaged because inherited uncommitted QUEUED.md change (deepseek section marked IN PROGRESS) is mixed with this slot; staging only my hunk is not safely isolatable here. `docs/port-inventory.md` still contains stale "EBGSB cold-map only (not EBBR)" dequeue wording but was out of scope for this assignment (edit boundary). No hardware/power-cycle/whole-game/audio/gameplay-save claims added.
-
-## Previous queue — Thumb and playback QA (archived)
-
-### deepseek
-
-**Status:** DONE
-
-**Goal:** Verify your guarded EBGSB queue helper directly on compiled Thumb,
-not just indirectly via `eb_intro_loaded`. Edit only `tools/port/check_reset_thumb.py`
-and this slot. Read `port/eb_intro.[ch]`, `tools/port/hal_smoke.c` (`check_queue_take`),
-`Queue` in `tools/port/check_file_menu.py` and ledger `$C0:75DD` M16/X16
-DBR=$7E PBR=$C0. No new CPU contract or game behavior.
-
-1. Before the existing walking tests, use `cpu`, `call` and `RAM` to exercise
-   `eb_queue_take` in isolation for all four read slots and pending=0/1.
-   Seed distinct banked scripts and kinds. Compare the full 32-byte queue
-   and sentinel bytes either side on each success, including slot 3 wrap.
-2. Exercise read>=4 (4 and $FFFF), null, empty ring, wrong kind and full
-   script mismatch including bank only and top byte only. Assert native 0
-   and zero queue/canary mutations; check no SRAM writes across the matrix.
-   Include one valid dequeue after a rejection without resetting the queue.
-3. Keep the existing reset/intro coverage. Run `make -C port reset-thumb-check
-   menu-check` and shared gates. Report case counts and limits.
-
-**Result:** Added an isolated compiled-Thumb `eb_queue_take` matrix at the start of `main()` in `tools/port/check_reset_thumb.py` (only source file edited). 9 successes: all four read slots × pending 0/1 with distinct kinds and full banked scripts, including read=3→0 wrap, plus one valid dequeue after a rejection without reseeding the ring. 32 rejections: read=4 and `$FFFF` with distinct/equal write, null pointer, empty ring at each read, wrong kind at each read, low/mid/bank/top script byte mismatches at each read, explicit `$C5:E70B`→`$C6:E70B` bank-only change, and the pre-recovery wrong kind. Every case compared the full 32-byte queue plus 8-byte canaries either side; rejections asserted native 0 and zero queue/canary mutation; no SRAM writes observed across the matrix. Existing reset/intro/walking coverage preserved. PASS: `make -C port reset-thumb-check menu-check` (eb_queue_take 9 success/32 rejection; existing menu-check outputs, including 696 map decisions), `make`, `make -C port contracts`, `git diff --check`. Limit: synthetic Unicorn-hosted Thumb coverage only; no hardware or new CPU contract/game behavior.
-
-### flint
-
-**Status:** DONE
-
-**Goal:** Guard the new playback interface with ROM-free tests. Edit only
-`tools/port/test_fidelity.py` and this slot. Read `tools/port/scene_checks.py`,
-`tools/port/fidelity.py` and the two callers `check_launcher_art.py` and
-`check_menu_probe.py`. No emulator runs, production edits or CPU contracts.
-
-1. Use `unittest.mock` to assert `Playback.advance(keys, frames)` sends
-   keys once before exactly N frame calls (A for 3 then idle for 10).
-   `advance(10, 0)` and negative frame counts must raise before any bus call.
-2. Stub `gba_read` to stay out of Mode 0. Verify `beginnings_roll()` times
-   out after 12 frames, with A only on the first three, and reads no source
-   file before synchronization. No real images, ROMs or build outputs.
-3. Add a synthetic route with idle, held and diagonal segments; compare the
-   input order/ticks reported by `Route.capture` and `Fidelity.replay`
-   using mocks + temporary images. Cover wrong title folder on capture.
-   Run `python3 -m unittest -v tools.port.test_fidelity` and shared gates.
-
-**Result:** Added ROM-free mock coverage in `tools/port/test_fidelity.py` (only file edited plus this slot). New `PlaybackTests`: `advance(1, 3)` sends A once (`gba_keys` called once with 1) before exactly 3 `gba_frame` calls, then `advance(0, 10)` sends idle (keys 0) before 10 frame calls; `advance(10, 0)` and negative frame counts raise `ValueError` before any bus call. `beginnings_roll()` with `gba_read` stubbed to stay out of Mode 0 (returns 0) times out after 12 frames (12 frame calls; keys 1,1,1 then 0×9) with `ValueError: Beginnings intro did not start` and no `checks.reference` call (no source file read before synchronization). New `SceneTests.test_route_capture_and_replay_agreement`: synthetic route `((2,"a"),(4,""),(1,"right+left"),(2,"b"))` with samples (2,6); wrong title folder on capture raises `wrong source title`; `Route.capture` with a mocked emulator steps through the route order (a,a,idle×4,right+left,b,b) and saves mock crop images only at sample ticks (rect (8,32,248,192)); `Fidelity.replay` advance args match `(keys, 1)` per step; temporary black 240×160 reference images registered in the manifest and compared via mocks (black vs black). Tests: `python3 -m unittest -v tools.port.test_fidelity` PASS (10 tests, 0 skips). Shared gates: `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. Limitation: synthetic mock coverage only; no emulator/hardware/ROM runs, no production, ledger or Makefile edits.
-
-### iceman
-
-**Status:** DONE
-
-**Goal:** Reconcile the test coverage inventory after the standalone repair.
-Edit only `docs/collection-intros.md`, `docs/port-inventory.md`,
-`docs/collection-checklist.md` and this slot. Read latest `PROGRESS.md`,
-`tools/port/{scene_checks,check_launcher_art,check_menu_probe,onett_art}.py`
-and `port/eb_intro.[ch]`. No code, policy, ledger or generated-file edits.
-
-1. Document `eb_queue_take` under `$C0:75DD` M16/X16 DBR=$7E PBR=$C0,
-   including its native guards and EBGSB cold-only scope. Do not claim
-   EBBR uses that path. Keep historical results clearly historical.
-2. Correct current scripted room count from the actual `len(ROOM_SAMPLES)`
-   (19, not 18). Distinguish standalone vs synthetic, comparisons vs
-   unique PNGs, and B-cancellation vs saving. Describe the shared
-   `Playback.advance(keys, frames)` order and current standalone coverage
-   from the recorded milestone, not the old aborted run.
-3. Verify relative links, check current CLI examples and run
-   `python3 -m unittest tools.port.test_fidelity` plus shared gates.
-   If any code has advanced since this assignment, use verified evidence.
-
-**Result:** Docs-only reconciliation in `docs/collection-intros.md`, `docs/port-inventory.md`, `docs/collection-checklist.md` (only these docs + this slot edited). Documented `eb_queue_take` at `$C0:75DD` M16/X16 DBR=$7E PBR=$C0 (EBGSB cold-map only, not EBBR): native guards reject null/`read>=4`/empty `read==write`/kind or full-32-bit-script mismatch (including bank byte) with no writes; success clears `pending`, sets `current=kinds[read]`, advances `read=(read+1)&3`, leaves slots/write unchanged and does not test pending; `eb_intro_loaded` uses it only for the verified cold-map `kind==8`/`script==0xC5E70B`/flag-18-clear case before setting flags 469/11 and resume. Corrected scripted room count to 19 (`len(ROOM_SAMPLES)`) and kept 131 walk/return (93+38) + 8 door samples. Distinguished synthetic `menu-probe.gba` fixture (injected SRAM/seed/growth; restart carries SRAM bus snapshot only) vs standalone `menu-cart` button-only check (no overlay/injected save), frame comparisons vs unique PNGs, and B navigation/cancellation vs save-affecting copy/erase/setup confirmation. Described shared `Playback.advance(keys, frames)` order (press keys once, then advance exactly N frames; `frames<=0` raises) and `beginnings_roll()` sync (A on first 3 frames only, wait for `DISPCNT==0x700` within 12). Recorded standalone milestone (not earlier aborted standalone EBBR run): EBBR six globe phases/loop, 29 roll refs (835 one-step pixels), unchanged review SRAM, B-back selector return, 18-frame swap, EBGSB setup without touching EBBR partition, EBGSB title/bedroom/landing/return, unchanged SRAM from review through return; 50 standalone frame comparisons. Probe recorded milestone: 221 comparisons covering all 218 generated PNGs plus live EBGSB name substitution; both synthetic restart checks passed. Historical partial `efc3eb7` smoke kept as historical. Verified relative links/CLI names unchanged (`python3 -m unittest tools.port.test_fidelity`, `make -C port menu-probe-check`/`launcher-art-check`/`menu-cart`/`contracts`). Tests: `python3 -m unittest tools.port.test_fidelity` PASS (10 tests). Shared gates: `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. No code/policy/ledger/generated-file edits; no hardware claims.
-
-## Previous queue — standalone QA (archived)
-
-### deepseek
-
-**Status:** DONE
-
-Read `port/eb_intro.[ch]`, `tools/port/check_file_menu.py` (`trace_foreground`), ledger and smoke tests. Edit only `port/eb_intro.[ch]`, `tools/port/hal_smoke.c` and this slot.
-1. Extract `uint32_t eb_queue_take(eb_event_queue_t *queue, uint16_t kind, uint32_t script)` from existing **EBGSB cold path only** (`$C0:75DD`, M16/X16 DBR=$7E PBR=$C0). Keep SRC and flag comments. Native guard: reject null, read>=4, read==write or kind/script mismatch with no writes. On success clear pending, set current=kinds[read], read=(read+1)&3, return native status 1. Don't clear slots, test pending or advance write.
-2. Use in `eb_intro_loaded` after phase/flag-18 checks for kind 8, script `$C5:E70B`; preserve flag updates and continuation. No struct, enum or ledger changes.
-3. ROM-free tests: four read positions including wrap, script bank mismatch, kind mismatch, empty, invalid read, null; check all unaffected fields. Run `make -C port menu-check reset-thumb-check menu-probe-check` and shared gates.
-
-**Result:** Added `eb_queue_take` (`$C0:75DD` M16/X16 DBR=$7E PBR=$C0) in `port/eb_intro.{c,h}` with guards for null, read>=4, read==write, kind mismatch and full script (including bank byte) mismatch and no writes on reject; success clears pending, sets current=kinds[read], advances read=(slot+1)&3, leaves slots/write unchanged and returns native status 1 (pending not tested). `eb_intro_loaded` keeps phase/flag-18 checks, calls `eb_queue_take(q, 8, 0xc5e70b)`, preserves flags 469/11 and the `scripts[slot]+6` resume; no struct, enum or ledger change. `tools/port/hal_smoke.c` `check_queue_take`: 8 successes across all four read positions with wrap and pending 0/1, kind/low/bank/extra-high script mismatches (incl. explicit `$C6:E70B` vs `$C5:E70B`), empty ring at each read, invalid reads 4/5/$FFFF with distinct and equal write, and null; every success and rejection compares the full queue byte-for-byte. PASS: `make`, `make -C port contracts`, `git diff --check`, `make -C port menu-check reset-thumb-check menu-probe-check` (menu-probe 221 comparisons, EBBR 35/35, EBGSB 183/183). Limitation: synthetic host/Thumb coverage only; EBGSB cold-map path only, no general event handler or new entry contract. Commit `fad8cf3` (code/tests only). QUEUED.md left unstaged: inherited uncommitted rewrite mixes all worker sections, so only this slot's hunk cannot be staged against HEAD.
-
-### flint
-
-**Status:** DONE
-
-Add standalone **EBBR** button-only replay. Edit only `tools/port/check_launcher_art.py` and this slot. Read `tools/port/{fidelity,check_menu_probe}.py`, `port/gba/eb_{launcher,menu_probe}.c`, `port/eb_file_menu.c`. Host-only.
-1. Before swapping to EBGSB, confirm cartridge 0, `checks.select("ebbr")`, verify six animated title phases, enter first empty slot/default setup and Up/A/Start for five Don't Care fields (0,1,2,3,5).
-2. Match probe `intro()` synchronization to DISPCNT=0x700. Use `checks.reference("intro-timing.txt")`, `picture` and `checks.check("ebbr-roll", ...)` for all 29 lines. Check unchanged full SRAM from review through preview. B back through review/naming (probe cancellation), file menu and selector; release keys. Preserve original swap, EBGSB selection, route and report. No injection, ROM edits, second gba_open, relaxed tests or shared title oracles.
-3. Run `make -C port launcher-art-check`, `make collection-check` and shared gates. Report each title separately.
-
-**Result:** Added a standalone EBBR button-only replay to `tools/port/check_launcher_art.py` (only file edited plus this slot). It runs before the EBGSB swap: after the cartridge-0 choice checks, it presses the confirm key, calls `checks.select("ebbr")`, verifies the title via the probe `title_screen` pattern (six `beginnings-title-*` phase images at ticks 0,10,...,60), then `press(8)`+`advance(40)`, four `press(1)` (first empty slot/default setup), five `(Up, Don't Care, accept)` cycles for the Don't Care fields (0,1,2,3,5), snapshots full SRAM, matches the probe `intro()` synchronization to DISPCNT=0x700 and checks all 29 `ebbr-roll` lines against `intro-ref-1..29` from `intro-timing.txt`; the EBGSB swap block is preserved verbatim. PASS: `make`, `make -C port contracts`, `git diff --check`. FAIL: `make -C port launcher-art-check` and `make collection-check` abort at `ebbr-title frame 10: pixel mismatch` (box (126,28,174,73)): the standalone cartridge's EBBR title stays on `beginnings-title-0` for 0..60 frames (phase probe: k=0,10,...,60 all match phase 0), so the six-phase sequence cannot be verified there; the intro was never reached (no `intro-ref-*` matched within 4000 frames after the sync), so the roll lines and the EBBR setup/intro frame accounting are unverified. Open gaps: EBBR six title phases, roll 29 lines, B back through review/naming, file menu and selector; EBGSB route unverified because the run aborts earlier.
-
-### iceman
-
-**Status:** DONE
-
-Edit only `docs/port-inventory.md`, `docs/collection-intros.md` and this slot. Read `port/gba/eb_video.h`, its three callers, `tools/port/{menu_probe,fidelity,check_menu_probe,onett_art,test_fidelity}.py`.
-1. Map shared DMA3 widths/guards, RAM-backed fill, VBlank/scratch, IWRAM glyph loop and Onett display gates; no hardware claims.
-2. Document adding a route from matching state, input segments/relative ticks, per-title patch hashes and reference directories, `checks.select`, cross-game rejection, diagnostics and cache refresh. Update stale counts; don't assume pending changes.
-3. Check links and CLI names; run `python3 -m unittest tools.port.test_fidelity` and shared gates.
-
-**Result:** Docs only (`docs/port-inventory.md`, `docs/collection-intros.md`). Mapped `port/gba/eb_video.h` shared helpers (DMA3 immediate write/2 nops, `copy16` zero-count/16-bit-halfword guard, `fill16` RAM-backed volatile fixed-source + `0x01000000|count` zero-count guard, VCOUNT `eb_vblank`, `eb_blackout`) and the three callers: `eb_launcher.c` (LOAD/copy16 + vblank/blackout only), `eb_menu_probe.c` (EWRAM `EB_PAGE_BUFFER` Mode 4 byte composition + 9600-word DMA3 page publish/flip, fill16/copy16), `eb_intro_video.c` (`EB_PAGE_BUFFER` caption scratch, IWRAM `noinline,long_call` `caption_char` glyph loop clipped to 240-wide scratch, B/wait_frame and DISPCNT/phase/bg-id/room-door display gates). Added host-only fidelity route/tooling notes: `Route` segments/ticks/samples, matching-state route addition, per-title reference dirs + patch SHA-256 manifest binding, `checks.select`, cross-game/live-reference rejection, `verify_coverage` stale/uncompared detection, diff/JSON diagnostics (EBBR roll-only 1-step tolerance), scene-assets cache refresh inputs, and CLI names (`python3 -m unittest tools.port.test_fidelity`, `make -C port menu-probe-check`/`launcher-art-check`/`menu-cart`/`contracts`, internal `check_menu_probe.py --restart`). Fixed stale room counts to code-evidenced `ROOM_SAMPLES`/`WALK`/`RETURN`/`DOORS` (18 scripted room + 131 walking/return + 8 door samples). No hardware claims, no ledger/PROGRESS/Makefile/code/media changes. Tests: `python3 -m unittest tools.port.test_fidelity` PASS (6 tests). Shared gates: `make` PASS, `make -C port contracts` PASS, `git diff --check` PASS. Gap: QUEUED.md left unstaged because inherited uncommitted QUEUED.md rewrite mixes other worker sections; only my slot/docs were edited.
-
-## Prior results (consolidated; do not rerun)
-
-### deepseek
-
-**Status:** DONE
-
-**Goal (done):** ROM-free queue/event/walking regressions in `tools/port/hal_smoke.c` only.
-**Result:** Added `check_event_queue` (9 calls: suppressions, ring wrap/overwrite, pending/read/current/bytes verified), `check_walk_direction` (192 mask cases), `check_walk_step_clear` (76 cases incl. carry/borrow), `check_walk_guards` (39 cases). `make`, `make -C port menu-check reset-thumb-check`, `make -C port contracts`, `git diff --check` PASS. No impl/ledger/Makefile/media changes. Gap: blocked-case uniform 0xc0 ring not covered; synthetic host checks only.
-
-### flint
-
-**Status:** DONE
-
-**Goal (done):** Host `unittest` guard for collection source/cache inputs (`tools/port/test_collection_source.py` only).
-**Result:** 15 tests (wrong length/CRC/headered source, missing EARTHBOUND, malformed BPS header/checksum/source/target metadata, wrong cached output, second-patch failure leaves first output unchanged, selector cache truncation/same-size corruption/no-donor/missing, optional verified-cache slices+CRC `0x80198ff0`). `python3 -m unittest -v tools.port.test_collection_source` PASS (15, 0 skips); `make -C port launcher-art-check`, `make`, `make -C port contracts`, `git diff --check` PASS.
-
-### iceman
-
-**Status:** DONE
-
-**Goal (done):** Bring preview docs in line with independent standalone link (`docs/collection-intros.md`, `docs/collection-checklist.md`, `docs/port-inventory.md`, this slot only).
-**Result:** Documented standalone flow (3 auto timed cards, selector Up/Down+A/Start, direct title+A/Start, B return paths), mapped CRT/linker/startup/art-cache/preferences/test-only probe fixture, distinguished Mother 1+2 graphics import from ROM/runtime base, documented US source vs cached outputs and final BPS outstanding. Reconciled gaps (hardware/timing/audio/SRAM/power-cycle unverified). No new pass claims; dirty-rebase `menu-probe-check` Onett timing blocker remains per PROGRESS. `make`, `make -C port contracts`, `git diff --check` PASS. Commit `7989098`.
-
-## Archived assignments (completed; do not rerun)
-
-- deepseek `cb606df`: extracted `eb_intro_set_flag` (`$C2:165E` M16/X16 DBR=$7E PBR=$C2), replaced prepare/start/loaded 11/383/469/11 writes, added hal_smoke guards. PASS: make/contracts/menu-check/reset-thumb-check/menu-probe-check.
-- flint (verified by Astra): Onett base-palette packing (`onett_brightness` integer scaling), 140 colors (280 B), `menu-cart.bin` 233290->225466 B, `menu-probe.bin` 232790->224958 B (-7824/-7832). Visual checks unchanged.
-- iceman (doc pass): added `docs/collection-checklist.md`; linked port-inventory + `23ccb85` font-pack note in intros. PASS: make/contracts/git diff --check.
+- **deepseek DONE:** isolated compiled-Thumb `eb_queue_take` (`$C0:75DD` M16/X16 DBR=$7E PBR=$C0) matrix in `check_reset_thumb.py` — 9 successes + 32 rejections, full 32-byte queue/canary comparisons, no SRAM writes. PASS: `make -C port reset-thumb-check menu-check`, `make`, contracts, `git diff --check`. Synthetic only.
+- **flint DONE:** ROM-free playback interface tests in `tools/port/test_fidelity.py` (Playback.advance key/frame order, timeout, no-read-before-sync; synthetic Route.capture/Fidelity.replay order/ticks; wrong title capture). PASS: `python3 -m unittest -v tools.port.test_fidelity` (then 21 tests), `make`, contracts, `git diff --check`. No emulator/production/CPU-contract changes.

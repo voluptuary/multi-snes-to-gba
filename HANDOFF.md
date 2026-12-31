@@ -46,8 +46,91 @@ mixed-width joins rejected. Run the commands in PROGRESS.md plus
   before following this dispatch. The foreground specialization in
   docs/collection-intros.md covers only selected scripts.
 
-Standalone rebase resolved: caption drawing now fits the original schedule
-at conservative Game Pak timing. No active manual handoff.
+## Astra continuation, 2026-12-30
+
+The growth and tracked pipeline work below landed in `6c24213` and
+`7b46bad`. Archive removals landed in `80c9156`. Only BPS patches are
+intended for distribution, with the clean US SNES image as source.
+Queue assignments are manual. Check the current slots and git log.
+Preserve uncommitted queue and worker edits, local prototype and policy.
+
+Current work is native descending transfers at $C0:8EED / $C0:8F15.
+The compiler, save HAL, host and link probes are in the working tree.
+First run `export PATH="$PWD/build/usr/bin:$PATH"`. Check for running
+jobs and `build/astra-transfers-gate.log` before using build/native.
+The gate is `make collection-dev-patch collection-hardware-test`.
+Object runs add `C08EED C08F15` to the four required addresses below.
+Isolated probes matched 64 copy and 68 fill cases for each title,
+including descending byte-store order. The 8 KiB fill requires a longer
+bounded host execution budget to reach the same return watch. No game
+timing rule changed. Verify fresh links, both CLI Asar builds, and the
+full suite before recording a milestone and committing only owned work.
+
+## Main engineer continuity — 2026-12-30, outside cover during cooldown
+
+`IDLE` means no `Finish your tasks.` worker assignment. The user has
+asked an outside engineer to cover the **main engineer** role. Read
+AGENTS.md, PROGRESS.md (especially the last three milestones), the
+flag ledger, QUEUED.md, README.md and Makefile first. Do not take worker
+tasks or modify routing. Three workers were running concurrently; check
+their current slots and commits, not this snapshot. Preserve inherited
+AGENTS.md, QUEUED.md, port/game.zip and port/games.zip deletions, untracked
+collection/, staged changes and the unrelated downstairs stash. No push,
+ROMs, zips, captures or generated files in commits.
+
+**Priority:** reusable whole-program Asar/patched HiROM → native ARM7TDMI
+compiler, not more hand-built scenes. No emulation or prerecorded playback
+on cartridge. `snes-native` is single-image objects; `snes-to-gba` still
+uses the paired development HAL. Neither is a complete game. Each patch
+is its own reference. Keep automatic source/Thumb and real-link checks.
+
+**Checkpoint:** `9af82f0` committed interprocedural widths, multiple RTL
+exits, $C0:8FF7/$C0:9032 and live checks. `8c9a8f3` and `86b6a11` are
+Iceman/DeepSeek work. Next milestone: incoming-D arguments, packed private
+locals and native $C1:D08B stat growth. Its scoped files are README.md,
+port/eb_party.c, tools/port/{check_field,check_live,collection_report,
+compile_field,menu_probe,native_calls,native_leaf,recompile,routine_probe,
+snes_to_gba,test_collection_report,test_native_calls}.py. Check git status
+and recent log before editing: do not discard an uncommitted milestone.
+
+**Resume in this order:**
+
+1. `export PATH="$PWD/build/usr/bin:$PATH"; git status --short; git diff --stat; git diff --cached --stat; make`
+2. A full `make collection-hardware-test collection-patch-check` was
+   launched with output in `build/astra-growth-gate.log` (initial PID
+   446830). Never run another job against build/native while it is live.
+   Check completion and the first failure, if any. If interrupted, rerun
+   that exact gate. Do not loosen comparisons or change frame schedules.
+3. After green, exercise the changed CLI link for each patch separately:
+   ```sh
+   set -eo pipefail
+   export PATH="$PWD/build/usr/bin:$PATH"
+   for pair in 'ebbr:01 EBBR' 'ebgsb:02 EBGSB'; do
+     rom="build/${pair#*:}.sfc"
+     make snes-to-gba ASM="build/collection/${pair%%:*}/main.asm" ROM="$rom" REQUIRE='C08FF7 C09032 C1D08B C45F7B'
+     dir="build/ports/earthbound-us-dc9bb451/$(sha256sum "$rom" | cut -d' ' -f1)"
+     cmp "$dir/collection-dev/collection-dev.gba" hardware-test/TEBC-HT1.gba
+     cmp "$dir/collection-dev/native.o" "$dir/objects/native.o"
+   done
+   ```
+   The single-image objects were already regenerated for EBBR/EBGSB/US
+   with this REQUIRE list: 57/926, 51/858, 49/835 direct targets and
+   77,608/68,397/66,592 SNES9x comparisons. Isolated Thumb party ABI
+   passed 4,730 per title. `make`, 63 targeted tests and 16 focused
+   graph/report tests passed (overlapping suites).
+4. If not already committed, record verified results in PROGRESS.md and
+   ledger, run `make`, `make -C port contracts`, `git diff --check`,
+   and commit only the scoped changes. $C1:D08B is M16/X16 DBR=$7E
+   PBR=$C1, A=level, incoming D+$0E/$0F=rate/current. D shrinks by 19;
+   odd local word +17, max nested depth 35. Full probes retain scratch,
+   flags and caller bytes. Native specialization only publishes A and
+   two RNG words, with a checked four-byte weight window. Require 164/80
+   live calls on **each** cartridge. Early vitality/IQ bypass it in source.
+5. Continue compiler work from `report.json` (`blocked_calls`, `issues`,
+   `uncompiled_vectors`). Prioritize entrypoint reachability from reset
+   $00:8141 → $C0:8000, NMI/IRQ, bounded memory transfers and HAL effect
+   binding. Use tools/port/reset_contracts.py as evidence, not as a
+   substitute for compilation. Do not claim a complete or release ROM.
 
 ## Completed Tasks — upstairs documentation only (iceman)
 

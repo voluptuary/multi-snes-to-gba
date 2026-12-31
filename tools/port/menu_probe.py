@@ -141,7 +141,7 @@ def package(elf, engine, logo, output):
     if "08000000 T _start" not in symbols or not {
             "main", "eb_open_game", "eb_menu_keys", "eb_save_startup", "eb_load_slot",
             "eb_party_init", "eb_random_draw", "eb_bounded_roll", "eb_stat_growth",
-            "transfer_c08eed", "transfer_c08f15",
+            "transfer_c08eed", "transfer_c08f15", "eb_reset_seed",
             "eb_intro_prepare", "eb_intro_video", "eb_intro_scroll"} <= names:
         raise ValueError("missing native menu handoff")
     if names & {"opening", "pictures", "probe", "interpret", "mem_read", "apu_run_to", "video_write", "cart_rom", "checkpoints"}:
@@ -259,7 +259,7 @@ def link(cart, logo, *, party=None):
          "-nostdlib", "-fno-jump-tables", "-Wall", "-Wextra", "-Werror", "-Ibuild/native",
          "-DEB_COMPILED_FIELD",
          "-Wl,-T,port/gba/gba.ld", "port/gba/crt0.s", "port/gba/eb_launcher.c",
-         "port/gba/eb_menu_probe.c", "port/eb_file_menu.c",
+         "port/gba/eb_menu_probe.c", "port/eb_file_menu.c", "port/eb_reset_state.c",
          "port/eb_save.c", "port/eb_party.c", "port/eb_intro.c", "port/gba/eb_intro_video.c",
          "port/gba/eb_lamp_battle.c", "-lgcc", "-o", elf],
         cwd=ROOT, check=True)

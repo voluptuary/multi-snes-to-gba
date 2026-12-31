@@ -67,6 +67,11 @@ def summarize(report, folder, images, links):
         binary = sha256((folder / f"{game}-routines.bin").read_bytes()).hexdigest()
         require(f"{game} compiled Thumb", compiled["thumb_sha256"], binary)
         require(f"{game} live Thumb", observed["thumb_sha256"], binary)
+        projection = compiled.get("reset_projection", {})
+        require(f"{game} reset projection", tested.get("reset_projection"), projection)
+        require(f"{game} reset coverage",
+                [projection.get(key) for key in ("entry", "next_call", "checkpoints", "fields")],
+                ["$008141", "$C088B1", 4, 9])
         require(f"{game} transfer links", tested.get("transfers"), compiled.get("transfers"))
         counts = {name: row["cases"] for name, row in compiled.get("transfers", {}).items()}
         require(f"{game} transfer coverage", counts, {"$C08EED": 64, "$C08F15": 68})
@@ -98,6 +103,7 @@ def summarize(report, folder, images, links):
             automatic_routines=len(compiled["automatic"]),
             automatic_cases=sum(compiled["automatic"].values()),
             transfer_cases=counts,
+            reset_projection=projection,
             save_startups=boot["links"][outputs["standalone"]],
             save_actions=sum(len(step[game]) for step in replay["launches"]),
             excluded_direct_targets=len(compiled["excluded"].keys()-counts.keys()),

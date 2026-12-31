@@ -5,10 +5,12 @@ from struct import pack, unpack_from
 from tools.port.check_destinations import check_destinations
 from tools.port.compile_field import BUILD, map_sectors
 from tools.port.check_transfers import check_transfers
+from tools.port.check_reset_prefix import check_prefix
 from tools.port.earthbound_profile import analyze
 from tools.port.native_transfer import discover_transfers, save_bindings
+from tools.port.native_reset import project_reset
 from tools.port.menu_probe import MENU_CART, PROBE_CART
-from tools.port.reset_contracts import verified_images
+from tools.port.reset_contracts import ROOT, verified_images
 from tools.port.routine_probe import PROBE_D, Cartridge, ProbeError, RAM, Thumb, comparison_report, source_calls
 
 
@@ -342,7 +344,10 @@ def check_links(report) -> None:
     for game, image in verified_images():
         result = dict(patch_sha256=sha256(image).hexdigest())
         report["games"][game] = result
-        transfers = discover_transfers(image, analyze(image))
+        graph = analyze(image)
+        result["reset_projection"] = check_prefix(game, ROOT / "build/collection" / game / "rebuilt.sfc",
+                                                  project_reset(image, graph), links)
+        transfers = discover_transfers(image, graph)
         save_bindings(transfers)
         result["transfers"] = check_transfers(game, image, transfers, links)
         directions = check_direction(game, links)
