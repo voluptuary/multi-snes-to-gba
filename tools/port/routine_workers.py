@@ -406,8 +406,9 @@ def stats(db):
 
 def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, report, engineering=None,
              refresh=None):
+    polish = os.getenv("EB_POLISH") == "1"
     with db:
-        for game, addr in db.execute("select game,address from routines where status='verified'"):
+        for game, addr in db.execute("select game,address from routines where status='verified'") if polish else ():
             unit = plans[game][0].get(f"leaf_{addr:06x}")
             if unit and eligible(unit):
                 db.execute("insert or ignore into jobs(game,address) values(?,?)", (game, addr))
@@ -427,7 +428,8 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
             if until:
                 wake.append(until)
         jobs = db.execute("select j.game,j.address,j.diagnostic from jobs j join routines r "
-                          "using(game,address) where j.status='pending' order by size,address,game").fetchall()
+                          "using(game,address) where j.status='pending' and r.status='verified' "
+                          "order by size,address,game").fetchall() if polish else []
         for game, addr, diagnostic in jobs:
             unit = plans[game][0][f"leaf_{addr:06x}"]
             key = sha256(unit[1].encode()).hexdigest()

@@ -98,6 +98,15 @@ class Routing(TestCase):
         self.assertIn("$000050 -> $000099: unresolved callee", keys)
         self.assertIn("$000060 -> $000001: unresolved callee", keys)
 
+    @patch.dict("os.environ", {"EB_POLISH": "0"})
+    def test_pending_polish_is_dormant(self):
+        with patch.object(workers, "discover_routes"):
+            workers.setup(self.db, None)
+        self.db.execute("insert into jobs(game,address) values('ebbr',1)")
+        workers.dispatch(self.db, "ref", {}, {}, None, None, None, None, None, None)
+        self.assertEqual(self.db.execute("select status from jobs").fetchall(), [("pending",)])
+
+    @patch.dict("os.environ", {"EB_POLISH": "1"})
     def test_blocked_routine_does_not_stop_unrelated_agent_dispatch(self):
         self.db.executescript("""
             create table routines(game text,address integer,size integer,callers text,callees text,

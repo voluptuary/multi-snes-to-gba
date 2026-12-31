@@ -3,7 +3,9 @@
 Purpose: run the local routine inventory and isolated compiler checks. The
 current summary is generated in [STATUS.md](../STATUS.md). Per-entry state is
 in `build/routine-batch/routines.tsv`, and the durable scheduler is
-`build/routine-batch/inventory.sqlite`.
+`build/routine-batch/manifest.sqlite`. Inventory-only runs use `inventory.sqlite`.
+Set `EB_POLISH=1` to simplify verified leaves. Otherwise existing jobs stay
+pending and engineering can still run.
 
 ## Inventory and workers
 

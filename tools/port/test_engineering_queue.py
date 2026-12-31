@@ -176,6 +176,7 @@ class Scheduler(TestCase):
         self.assertEqual(self.db.execute("select distinct outcome from calls").fetchall(),
                          [("interrupted",)])
 
+    @patch.dict("os.environ", {"EB_POLISH": "1"})
     def test_dispatch_interleaves_engineering_and_scalar_work(self):
         self.db.execute("create table routines(game text,address integer,status text,size integer)")
         self.db.execute("insert into routines values('ebbr',1,'verified',1)")
