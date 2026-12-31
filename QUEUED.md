@@ -32,6 +32,24 @@ No hardware runs or ledger edits from these queue items.
 
 **Status:** PENDING
 
+**Goal:** Add ROM-free tests in new `tools/port/test_shift_flags.py`
+and this slot only. Read `native_leaf.py`, `native_calls.py` and
+`test_native_calls.py` under tools/port. Use a synthetic bare M16/X16
+DBR=$7E PBR=$C0 RTL routine and strict host cc/ctypes. Exercise ROL and
+ROR in accumulator and absolute scalar ($2000) forms, all 16 incoming
+N/V/Z/C combinations, at least eight words including 0, 1, $7FFF,
+$8000, $FFFF, and distinct X/Y and output guards. Derive the outgoing
+carry, N/Z and retained V independently. Confirm the scalar form leaves
+A unchanged. Reject a byte-width memory rotate if unsupported, with no
+production edits. Run `python3 -m unittest -v tools.port.test_shift_flags`
+and shared checks. Report cases and limits.
+
+**Result:** Pending.
+
+### Archived caller argument tests
+
+**Archived status:** DONE
+
 **Goal:** Exercise multiple caller words and nested packed frames in a
 new `tools/port/test_dp_arguments.py` only, plus this slot. Read
 `tools/port/{native_calls,native_leaf,test_native_calls,test_call_abi}.py`.
@@ -49,7 +67,7 @@ Use synthetic M16/X16 binary DBR=$7E PBR=$C0 routines and strict host cc.
    Run `python3 -m unittest -v tools.port.test_dp_arguments` and shared
    checks. Report measured cases and any unsupported forms.
 
-**Result:** Pending.
+**Result:** `tools/port/test_dp_arguments.py` only (plus this slot). Synthetic 64 KiB images with an explicit `$C0:0100` JSL root; strict host `cc -std=c11 -Wall -Wextra -Werror -fPIC -shared` and ctypes (no game bytes). Child `$C0:0110`/`$C0:0150` is a 2-byte PHA private-frame M16/X16 routine that reads incoming D+$0E first (DP `$10`) then D+$00 (DP `$02`), computes caller D+$00 - caller D+$0E with `SEC; SBC`, stores the result to the single absolute scalar `$2000`, sets X=`$1234`/Y=`$5678`, then PLD/RTL. Reported layout: child `words=["$7E:2000"]`, `caller_words=["D+$00","D+$0E"]`, `max_dp_bytes=2`, `caller_dp=[0,14]`. Standalone matrix: 3 safe D pages (`$0180/$1D00/$1FE0`) x 5 low words x 5 high words (`$0000/$0001/$7FFF/$8000/$FFFF`) = 75 cases; checks return A and scalar result, X/Y, PLD C/V with N/Z clear, both caller words unchanged in `out[]`, and guards before/after. Parent `$C0:0110` is a 16-byte PHA private frame storing A at `$00` and X at `$0E`, JSL `$C0:0150`, then reuses both locals with `LDA $0E; SEC; SBC $00`; reported parent `words=["$7E:2000"]`, `caller_words=[]`, `max_dp_bytes=18`, callees `["$C00150"]`, shared child caller words `[0,14]`. Parent matrix: 3 D x 5 x 5 = 75 cases; checks parent A = X - A, parent X/Y, PLD C/V, shared scalar = child A - X, and guards. Rejections (5 configurations, all `UnsupportedLeaf`): parent initializing only `$00` or only `$0E` (`unbound local_14`/`unbound local_0` at JSL), `BEQ` branch bypassing either initialization then joining at JSL (same unbound-local errors), and child reading incoming D+`$10` (DP `$12`, rejected as `overlapping or external DP word`; both nodes blocked, compiled/discovered empty). PASS: `python3 -m unittest -v tools.port.test_dp_arguments` (3 tests, 0.177s), `make`, `make -C port contracts`, `git diff --check`. Unsupported forms: partial or branch-merged parent initialization of any needed caller word; child DP argument outside the 16-byte incoming-D window (`D+$10`). Limitations: synthetic host-only compiler/ABI coverage; no production, ledger, cartridge, emulator, hardware or gameplay claims. `QUEUED.md` edit left unstaged because inherited uncommitted/concurrent queue rewrites mix all worker sections and this slot's hunk cannot be isolated against HEAD; the test module is committed separately (`99f99b2`).
 
 ### Archived M8 scalar tests
 
@@ -248,6 +266,24 @@ M16/X16 DBR=$7E PBR=$C2. No new CPU or script claims.
 
 **Status:** PENDING
 
+**Goal:** Exercise the shared banked and flat HiROM emitter in new
+`tools/port/test_hirom_emitter.py` and this slot only. Read
+`tools/disasm/hirom.py` and `tools/port/test_hirom_frontend.py`.
+Use synthetic two-bank bytes and explicit trace roots only. Include a
+bank-end instruction, a branch with a label, an all-data bank and
+nonzero gaps. Rebuild both layouts with the installed tools/bin/asar
+in separate temporary folders, compare complete bytes and the ordered
+unclassified streams. Check that a preexisting longer rebuilt.sfc is
+truncated. These tests run under the full gate with Asar installed.
+Run `python3 -m unittest -v tools.port.test_hirom_emitter` and shared
+checks. No edits to compiler, Makefile, real outputs or ledger.
+
+**Result:** Pending.
+
+### Archived BPS reader tests
+
+**Archived status:** DONE
+
 **Goal:** Cover the tracked BPS reader with malformed but correctly
 checksummed synthetic streams. Edit only new `tools/port/test_bps.py`
 and this slot. Read `tools/port/{bps,collection_delta,test_collection_delta}.py`.
@@ -261,7 +297,7 @@ outputs, production edits or ledger changes. Run
 `python3 -m unittest -v tools.port.test_bps tools.port.test_collection_delta`
 and shared checks. Record the cases and remaining limits here.
 
-**Result:** Pending.
+**Result:** New `tools/port/test_bps.py` only (plus this slot). Synthetic tiny BPS1 fixtures built from `number` (biased integers), source/target CRC32s and recomputed patch CRC (source CRC at `[-12:-8]`, target CRC at `[-8:-4]`, patch CRC at `[-4:]`). Valid controls: mode 0 sequential source copy, mode 1 literal, mode 2 source copy at offset, mode 3 target copy at offset and backward, plus a self-overlapping TargetCopy (count 8 from a 1-byte output) with nonempty metadata `\x01\x02`. Malformed cases assert the exact reader messages: truncated metadata (declared 4 with none / declared 2 with one byte), truncated literal, unterminated integer, target overflow, source-copy overrun (offset+count > source), target-copy before any output (mode 3 first), negative copy offset, and bad final target CRC (target CRC byte flipped, patch CRC recomputed). PASS: `python3 -m unittest -v tools.port.test_bps tools.port.test_collection_delta` (16 tests: 11 new + 5 collection_delta), `python3 -m unittest discover -s tools/port -t . -p 'test_bps.py'` (11 tests), `make`, `make -C port contracts`, `git diff --check`. Limitations: synthetic host-only; no ROMs, shared outputs, production edits, ledger or emulator/hardware claims. QUEUED.md edit left unstaged because the inherited uncommitted rewrite mixes all worker sections and this slot's hunk cannot be isolated against HEAD.
 
 ### Archived return-width limits
 
@@ -502,6 +538,25 @@ Edit only `tools/port/menu_probe.py`, `tools/port/test_fidelity.py`,
 
 **Status:** PENDING
 
+**Goal:** Reconcile the source and patch instructions in
+`docs/port-inventory.md` only, plus this slot. First ensure your prior
+`docs/native-compiler.md` task is committed separately if still outstanding.
+Read README.md, Makefile, tools/port/{collection_source,collection_delta,
+bps,collection_report}.py and tools/disasm/hirom.py. Describe banked
+versus flat Asar products, fresh rebuilds, which local inputs are needed
+to build versus apply the development BPS, and when the patch is cleared.
+Keep the clean North American SNES EarthBound source and final single
+BPS requirement explicit. Remove stale claims requiring the untracked
+prototype for native targets. Check `make -n collection-dev-patch` and
+`python3 -I tools/port/bps.py --help`, plus shared checks. No media,
+emulators, code, ledger or new runtime claims.
+
+**Result:** Pending.
+
+### Archived growth ABI documentation
+
+**Archived status:** DONE
+
 **Goal:** Update only `docs/native-compiler.md` and this slot for the
 verified incoming-D and stat-growth milestone. Read the latest PROGRESS
 section and `tools/port/{native_calls,compile_field,check_live,check_field,
@@ -514,7 +569,7 @@ each link versus the isolated probe. Verify the example REQUIRE syntax
 with `make -n snes-to-gba ASM=demo.asm ROM=demo.sfc REQUIRE="C1D08B C45F7B"`
 and the shared checks. No emulators, new evidence, ledger or code changes.
 
-**Result:** Pending.
+**Result:** Updated `docs/native-compiler.md` only (docs-only; no code/ledger/build-rule/emulator changes). Added two factual sections from the verified incoming-D/stat-growth milestone and current compiler code: (1) packed DP frames/caller args — `words` (absolute scalar slots, address order) vs `caller_words` (incoming-D-relative `D+$..` offsets, read-only after scalar slots), incoming D vs adjusted D (`TDC;ADC #-size;TCD`, locals below incoming D), byte-packing rules (exact same-span reuse; odd word allowed only after a byte when immediately masked by `AND #$00FF`; unaligned word view only over two adjacent aligned scalar words), `max_dp_bytes`/nested-depth limit (`>$100` rejected), and why partial initialization blocks lowering (unbound reads / join keeps only facts initialized on all edges / nested call args must be initialized). (2) `$C1:D08B` stat-growth specialization — ledger contract M16/X16 DBR=$7E PBR=$C1 JSR, A=level, rate/current packed at incoming D+`$0E/$0F`, narrow native party binding (checked 4-byte `$C3:F2B1` weight window, levels 1..26 else `UINT16_MAX`, only A + two RNG words escape; caller D/flags/scratch not gameplay ABI), and test split: each linked cartridge (`menu-cart`/`menu-probe`, `check_field`) compares return A + two persisted RNG words vs SNES9x for valid cases and checks invalid levels return `UINT16_MAX` with guarded state unchanged; isolated Thumb party probe covers stateful growth + draw/roll routine-level comparisons (not reset/interrupt/audio/save/hardware/whole-game certification). Verified: `make -n snes-to-gba ASM=demo.asm ROM=demo.sfc REQUIRE="C1D08B C45F7B"` expands to `python3 -m tools.port.snes_to_gba --rom "demo.sfc" --asm "demo.asm" --require C1D08B --require C45F7B --collection-dev`; `python3 -m tools.port.snes_to_gba --help` OK. PASS: `make`, `make -C port contracts`, `git diff --check`. No emulators run. QUEUED.md left unstaged (inherited uncommitted rewrite mixes other worker sections; this slot hunk cannot be isolated safely); docs commit contains only `docs/native-compiler.md`.
 
 ### Archived compiler operator guide
 
