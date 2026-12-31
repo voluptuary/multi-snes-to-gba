@@ -1,29 +1,71 @@
 """Persistent OpenCode dispatch for bounded scalar leaf simplification."""
 import json
+from hashlib import sha256
+import math
 import os
 import re
+import selectors
 import shutil
 import signal
 import subprocess
 from tempfile import TemporaryDirectory
 import time
+from tools.port import routine_codex as codex
 
 
 FREE = ("opencode/deepseek-v4.1-flash-free", "opencode/flint-v1.1-free", "opencode/iceman-free")
 GPT = ("openai/gpt-6-luna#low", "openai/gpt-6.1-terra#medium", "openai/gpt-6.3-astra#medium")
+CODEX = tuple(model.replace("openai/", "codex/") for model in GPT)
 CLI = shutil.which("opencode")
 
 
+class TemporaryFailure(Exception):
+    """Transport/CLI failure, not a functional failure of a worker proposal."""
+
+
 def launch(folder, env, args, timeout=30):
-    proc = subprocess.Popen([CLI, "--standalone", *args], cwd=folder, env=env,
+    return run_cli(folder, env, [CLI, "--standalone", *args], timeout)
+
+
+def run_cli(folder, env, command, timeout):
+    if not command[0]:
+        raise RuntimeError("missing worker executable")
+    proc = subprocess.Popen(command, cwd=folder, env=env,
                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, start_new_session=True)
+                            stderr=subprocess.STDOUT, start_new_session=True)
     try:
-        return proc.communicate(timeout=timeout)[0]
+        deadline = time.monotonic()+timeout
+        data = bytearray()
+        with selectors.DefaultSelector() as events:
+            events.register(proc.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline-time.monotonic()
+                if remaining <= 0 or not events.select(remaining):
+                    raise subprocess.TimeoutExpired(command[0], timeout)
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                data.extend(chunk)
+                if len(data) > 2*1024*1024:
+                    raise TemporaryFailure("excessive CLI output")
+        code = proc.wait(timeout=max(0, deadline-time.monotonic()))
+        output = data.decode(errors="replace")
+        if code:
+            # Still honor provider reset/login errors on an unsuccessful exit,
+            # but never accept a partial answer or diagnostic as C.
+            if "run" not in command and "exec" not in command:
+                raise TemporaryFailure("CLI discovery failed")
+            state, _ = codex.classify(output) if "exec" in command else classify(output)
+            if state not in ("disabled", "limit", "refused"):
+                raise TemporaryFailure("worker process failed")
+        return output
     finally:
-        if proc.poll() is None:
+        proc.stdout.close()
+        try:
             os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
+        except ProcessLookupError:
+            pass
+        proc.wait()
 
 
 def environment(home, *, plus=False):
@@ -44,13 +86,16 @@ def subscription(folder, env):
             return set(), "OpenAI requires exactly one ChatGPT OAuth login"
         catalog = set(launch(folder, env, ["models"]).splitlines())
         return {model for model in GPT if model.split("#")[0] in catalog}, ""
-    except (ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
-        return set(), "cannot verify OpenAI login or catalog"
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise TemporaryFailure("cannot read OpenAI login or catalog") from error
 
 
 def permissions(folder, env):
     expected = json.loads((folder / "opencode.json").read_text())["permissions"]
-    agents = json.loads(launch(folder, env, ["debug", "agents"]))
+    try:
+        agents = json.loads(launch(folder, env, ["debug", "agents"]))
+    except ValueError as error:
+        raise TemporaryFailure("malformed permissions response") from error
     rules = next(a for a in agents if a["id"] == "build")["permissions"]
     start = max(i for i, rule in enumerate(rules) if rule == expected[0])
     if rules[start:start+4] != expected or any(r["effect"] != "deny" for r in rules[start+4:]):
@@ -64,27 +109,38 @@ def classify(output):
             event = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(event, dict):
+            continue
         if event.get("type") == "text":
-            text.append(event["part"]["text"])
+            part = event.get("part")
+            if not isinstance(part, dict) or not isinstance(part.get("text"), str):
+                return "transient", 30
+            text.append(part["text"])
         if event.get("type") != "error":
             continue
-        error = event["error"]
+        error = event.get("error")
+        if not isinstance(error, dict):
+            error = {"message": str(error)}
         message = str(error).lower()
-        status = error.get("status")
-        if status == 429 or re.search(r"quota|rate.limit|usage.limit|free.limit", message):
+        status = str(error.get("status"))
+        if status == "429" or re.search(r"quota|rate.limit|usage.limit|free.limit", message):
             delay = error.get("retryAfterMs")
-            if isinstance(delay, (int, float)) and delay > 0:
+            if isinstance(delay, (int, float)) and 0 < delay <= 31536000000:
                 return "limit", max(1, delay/1000)
             reset = re.search(r"""resets_at['"]?\s*:\s*(\d{10})\b""", message.replace("\\", ""))
             return "limit", max(1, int(reset[1])-time.time()) if reset else 900
         if re.search(r"refus|blocked|safety|content.filter", message):
             return "refused", "provider refused"
-        if status in (401, 403, 404) or re.search(r"unauthorized|login|model.not.found|api.key|variant", message):
+        if status in ("401", "403", "404") or re.search(r"unauthorized|login|model.not.found|api.key|variant", message):
             return "disabled", f"login, permission or unavailable model/variant ({status})"
-        return "transient", 300
+        return "transient", 30
     answer = "\n".join(text).strip()
     if not answer and re.search(r"(?i)model not found|unknown variant|not logged in|invalid api key", output):
         return "disabled", "CLI rejected model, variant or login"
+    if not answer and re.search(r"(?i)429|rate.limit|usage.limit", output):
+        return "limit", 900
+    if not answer and re.search(r"(?i)network|connection|timed out|unreachable|socket|dns|50[0234]", output):
+        return "transient", 30
     if re.search(r"(?i)\b(i cannot|i can't|unable to|i refuse|i won't)\b", answer):
         return "refused", "worker refused"
     return "answer", answer
@@ -109,7 +165,7 @@ def clean(unit, source):
 
 
 def request(folder, model, unit, diagnostic):
-    if model not in FREE+GPT:
+    if model not in FREE+GPT+CODEX:
         raise ValueError("unapproved route")
     leaf, code, _ = unit
     target = folder / "routine.c"
@@ -119,28 +175,41 @@ def request(folder, model, unit, diagnostic):
         "as plain text, no tools or explanation. Preserve the exact signature, every observable out "
         "word (including NVZC) and 16-bit wrap. M16 X16 DBR=7E. Only stdint.h types, straight-line "
         "arithmetic, literal indices; no calls, comments, loops, pointer arithmetic or nested braces. "
+        "Build flags include -Wall -Wextra -Werror. Explicitly discard unused inputs with (void)first; etc. "
         "Example: uint16_t example(uint16_t a, uint16_t *out) { out[3] = a; return a; }\n"
         f"Entry ${leaf.start:06X}. Prior diagnostic: {diagnostic[:500]}\n{code}")
     with TemporaryDirectory(prefix="eb-home-") as home:
         env = environment(home, plus=model in GPT)
-        permissions(folder, env)
+        if model in CODEX:
+            routes, reason = codex.routes(folder, env, CODEX)
+            if model not in routes:
+                return "disabled", reason or "missing from Codex catalog"
+        else:
+            permissions(folder, env)
         if model in GPT:
             routes, reason = subscription(folder, env)
             if model not in routes:
                 return "disabled", reason or "missing from ChatGPT catalog"
         before = snapshot(folder)
         try:
-            output = launch(folder, env, ["run", "--agent", "build", "--format", "json",
-                                          "--title", f"Scalar ${leaf.start:06X}", "--archived",
-                                          "--model", model, prompt], 150)
+            if model in CODEX:
+                output = run_cli(folder, env, codex.command(model, prompt), 150)
+            else:
+                output = launch(folder, env, ["run", "--agent", "build", "--format", "json",
+                                             "--title", f"Scalar ${leaf.start:06X}", "--archived",
+                                             "--model", model, prompt], 150)
         except subprocess.TimeoutExpired:
             return "timeout", 120
         if before != snapshot(folder) or target.is_symlink() or not target.is_file():
             raise RuntimeError("worker changed files outside routine.c")
-        state, answer = classify(output)
+        state, answer = codex.classify(output) if model in CODEX else classify(output)
         if state != "answer":
             return state, answer
-        edited = target.read_text()
+        if target.stat().st_size > 16000:
+            return "failed", "routine.c exceeds the output limit"
+        edited = target.read_text(errors="replace")
+        if edited != code and model in CODEX:
+            raise RuntimeError("text-only Codex worker modified routine.c")
         if edited != code:
             answer = edited
         if not answer:
@@ -163,22 +232,41 @@ def setup(db, worktree):
         create table if not exists calls(model text, game text, address integer, started real, outcome text);
         create table if not exists jobs(game text,address integer,status text default 'pending',
             diagnostic text default '',primary key(game,address));
+        create table if not exists simplified(source text primary key, body text not null);
     """)
+    with db:
+        db.execute("update calls set outcome='interrupted' where outcome='running'")
+    delay = 15
+    while True:
+        try:
+            discover_routes(db, worktree)
+            return
+        except (TemporaryFailure, subprocess.TimeoutExpired, ConnectionError):
+            print(f"Worker discovery unavailable; retry in {delay}s", flush=True)
+            time.sleep(delay)
+            delay = min(900, delay*2)
+
+
+def discover_routes(db, worktree):
     with worktree("HEAD") as folder, TemporaryDirectory() as home:
         env = environment(home)
         permissions(folder, env)
         available = launch(folder, env, ["models"]).splitlines()
+        if not any("/" in line for line in available):
+            raise TemporaryFailure("empty provider catalog")
         plus = environment(home, plus=True)
         permissions(folder, plus)
         routes, auth_error = subscription(folder, plus)
+        device, device_error = codex.routes(folder, environment(home), CODEX)
     with db:
-        for model in FREE+GPT:
+        for model in FREE+GPT+CODEX:
             reason = "" if model in available else "not listed in isolated profile"
             if model in GPT:
                 reason = "" if model in routes else auth_error or "missing from ChatGPT catalog"
+            if model in CODEX:
+                reason = "" if model in device else device_error or "missing from Codex catalog"
             db.execute("insert into models(model,disabled) values(?,?) on conflict(model) "
                        "do update set disabled=excluded.disabled", (model, reason))
-        db.execute("update calls set outcome='interrupted' where outcome='running'")
 
 
 def eligible(unit):
@@ -193,6 +281,8 @@ def budget(db, model, now):
     for window, default in ((18000, 2), (604800, 10)):
         name = model.split("-")[-1].split("#")[0].upper()
         cap = int(os.getenv(f"EB_{name}_{window}", default))
+        if model in CODEX:
+            cap = int(os.getenv(f"EB_CODEX_{name}_{window}", cap))
         if cap <= 0:
             return None
         times = [t for t, in db.execute("select started from calls where model=? and started>? "
@@ -210,17 +300,19 @@ def choose(db, game, addr, now):
     free = [m for m in FREE if m in routes]
     if not attempts:
         free.sort(key=lambda m: db.execute("select count(*) from calls where model=?", (m,)).fetchone()[0])
-    elif any(m in GPT for m in attempts) or len(set(attempts)) >= 2:
+    elif any(m in GPT+CODEX for m in attempts) or len(set(attempts)) >= 2:
         free = []
     else:
         first = attempts[0]
         free = [m for m in free if m != first]
         if len(attempts) == 1 and first in routes and (first, "failed") in history:
             free.insert(0, first)
-    options = free or [m for m in GPT if m in routes and m not in attempts]
+    # Predetermine account by title, never by quota or failure state.
+    escalation = CODEX if game == "ebgsb" else GPT
+    options = free or [m for m in escalation if m in routes and m not in attempts]
     wake = []
     for model in options:
-        if model in GPT:
+        if model in GPT+CODEX:
             due = budget(db, model, now)
             if due is None:
                 continue
@@ -233,8 +325,20 @@ def choose(db, game, addr, now):
 
 def cooldown(db, model, state, seconds):
     # A subscription quota applies to the account; a hung CLI is route-local.
+    if state in ("transient", "timeout"):
+        failures = 0
+        for outcome, in db.execute("select outcome from calls where model=? order by rowid desc limit 7",
+                                   (model,)):
+            if outcome not in ("transient", "timeout"):
+                break
+            failures += 1
+        seconds = min(1800, seconds*2**max(0, failures-1))
+    if not math.isfinite(seconds) or seconds <= 0:
+        seconds = 900
     until = time.time()+seconds
-    affected = GPT if state == "limit" and model in GPT else (model,)
+    affected = (model,)
+    if state == "limit" and model in GPT+CODEX:
+        affected = CODEX if model in CODEX else GPT
     db.executemany("update models set until=max(until,?) where model=?",
                    [(until, route) for route in affected])
 
@@ -246,7 +350,7 @@ def stats(db):
     for status, count in db.execute("select status,count(*) from jobs group by status"):
         lines.append(f"- {status}: {count}")
     for model, until, disabled in db.execute("select * from models"):
-        if model in GPT:
+        if model in GPT+CODEX:
             due = budget(db, model, time.time())
             if due is None:
                 disabled = "disabled by cap"
@@ -273,6 +377,12 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
         jobs = db.execute("select j.game,j.address,j.diagnostic from jobs j join routines r "
                           "using(game,address) where j.status='pending' order by size,address,game").fetchall()
         for game, addr, diagnostic in jobs:
+            unit = plans[game][0][f"leaf_{addr:06x}"]
+            key = sha256(unit[1].encode()).hexdigest()
+            cached = db.execute("select body from simplified where source=?", (key,)).fetchone()
+            if cached:
+                model = "local-cache"
+                break
             model, until = choose(db, game, addr, time.time())
             if model:
                 break
@@ -286,29 +396,44 @@ def dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, rep
             if not wake:
                 return
             report(db, "Waiting for worker cooldown. Automatic resume enabled.")
-            time.sleep(max(1, min(wake)-time.time()))
+            time.sleep(min(300, max(1, min(wake)-time.time())))
             continue
         name = f"leaf_{addr:06x}"
-        unit = plans[game][0][name]
         parent = git("rev-parse", ref)
         with worktree(parent) as folder:
             with db:
                 row = db.execute("insert into calls values(?,?,?,?,'running')",
                                  (model, game, addr, time.time())).lastrowid
             report(db, f"Running {model} on {game} ${addr:06X}")
-            state, value = request(folder, model, unit, diagnostic)
+            if cached:
+                state, value = "candidate", clean(unit, cached[0])
+            else:
+                try:
+                    state, value = request(folder, model, unit, diagnostic)
+                except (TemporaryFailure, ConnectionError, subprocess.TimeoutExpired):
+                    state, value = "transient", 30
             if state == "candidate":
                 candidate = unit[0], value, unit[2]
                 state, value = bounded(120, probe, folder, game, images[game], {name: candidate}, name)
                 if state == "verified":
+                    # Journal before the Git ref transaction. After a crash the
+                    # cached body is reverified and publication is idempotent.
+                    with db:
+                        db.execute("insert or replace into simplified values(?,?)", (key, candidate[1]))
                     value = publish(folder, ref, parent, game, candidate, *value)
                 elif state == "timeout":
                     value = 120
+                elif state == "cooldown":
+                    state, value = "transient", 30
                 elif not str(value).startswith(("ProbeError:", "CalledProcessError:", "UcError:")):
                     raise RuntimeError(value)
         print(game, name, model, state, value, flush=True)
         with db:
             db.execute("update calls set outcome=? where rowid=?", (state, row))
+            if state != "verified" and cached:
+                db.execute("delete from simplified where source=?", (key,))
+                db.execute("update jobs set diagnostic=? where game=? and address=?", (value, game, addr))
+                continue
             if state in ("limit", "timeout", "transient"):
                 cooldown(db, model, state, value)
             elif state == "disabled":

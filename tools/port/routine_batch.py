@@ -11,6 +11,7 @@ from pathlib import Path
 import signal
 import sqlite3
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 
@@ -116,7 +117,17 @@ def probe(folder, game, image, units, name, broken=False):
 def child(pipe, operation, args):
     os.setsid()
     try:
-        result = operation(*args)
+        if operation is probe:
+            # Preserve GCC's actual error for the retry, not just its argv.
+            with (args[0] / "compiler.log").open("w") as log:
+                os.dup2(log.fileno(), 2)
+                result = operation(*args)
+        else:
+            result = operation(*args)
+    except subprocess.CalledProcessError as error:
+        path = args[0] / "compiler.log" if operation is probe else None
+        diagnostic = path.read_text(errors="replace")[:1500] if path and path.exists() else ""
+        pipe.send(("failed", f"CalledProcessError: {diagnostic or error}"))
     except BlockingIOError as error:
         pipe.send(("cooldown", str(error)))
     except Exception as error:
@@ -168,7 +179,7 @@ def preflight(game, image, units):
 
 
 def git(*args, cwd=ROOT, data=None):
-    return subprocess.check_output(["git", *args], cwd=cwd, input=data, text=True).strip()
+    return subprocess.check_output(["git", *args], cwd=cwd, input=data, text=True, timeout=60).strip()
 
 
 @contextmanager
@@ -288,18 +299,64 @@ def process(db, ref, game, image, units):
             del pending[addr]
 
 
+def watch_key():
+    """Wake only on new patched input or committed compiler/discovery changes."""
+    paths = ("tools/disasm", "tools/port/earthbound_profile.py", "tools/port/native_leaf.py",
+             "tools/port/native_calls.py", "tools/port/recompile.py", "tools/port/snes_to_gba.py")
+    digest = sha256(git("ls-tree", "-r", "HEAD", "--", *paths).encode())
+    for name in ("01 EBBR.sfc", "02 EBGSB.sfc", "collection/ebbr/rebuilt.sfc",
+                 "collection/ebgsb/rebuilt.sfc"):
+        digest.update((ROOT / "build" / name).read_bytes())
+    return digest.hexdigest()
+
+
+def watch(db, initial, failed):
+    report(db, f"Continuous mode: idle, {failed} agent failures. Watching compiler commits and "
+           "patched inputs every 60 seconds. No model requests while idle.")
+    while True:
+        time.sleep(60)
+        current = watch_key()
+        if current != initial:
+            time.sleep(10)
+            if current == watch_key():
+                # Preserve the previous audit trail. A new interpreter reloads
+                # the compiler and runs both reference gates before dispatch.
+                with sqlite3.connect(OUT / f"completed-{initial}.sqlite") as backup:
+                    db.backup(backup)
+                os.execv(sys.executable, [sys.executable, "-u", "-m", "tools.port.routine_batch",
+                                          "--run", "--agents", "--continuous"])
+
+
+def checkpoint(db):
+    """Keep the last consistent snapshot; never roll quotas back automatically."""
+    stage = OUT / "checkpoint.tmp"
+    stage.unlink(missing_ok=True)
+    backup = sqlite3.connect(stage)
+    try:
+        db.backup(backup)
+        if backup.execute("pragma quick_check").fetchone() != ("ok",):
+            raise RuntimeError("manifest checkpoint integrity failure")
+    finally:
+        backup.close()
+    stage.replace(OUT / "checkpoint.sqlite")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--agents", action="store_true")
+    parser.add_argument("--continuous", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)
     for option in ("preflight", "inventory", "run", "resume"):
         mode.add_argument("--"+option, action="store_true")
     args = parser.parse_args()
+    if args.continuous and not (args.agents and (args.run or args.resume)):
+        parser.error("--continuous requires --agents and either --run or --resume")
     OUT.mkdir(parents=True, exist_ok=True)
     lock = (OUT / "lock").open("a")
     flock(lock, LOCK_EX | LOCK_NB)
     db = None
     try:
+        initial = watch_key() if args.continuous else None
         images = dict(verified_images())
         plans = {}
         for game, image in images.items():
@@ -324,7 +381,10 @@ def main():
         path = OUT / ("inventory.sqlite" if args.inventory else "manifest.sqlite")
         if args.resume and not path.exists():
             raise RuntimeError("no manifest to resume")
-        db = sqlite3.connect(path)
+        db = sqlite3.connect(path, timeout=30)
+        db.execute("pragma synchronous=FULL")
+        if db.execute("pragma quick_check").fetchone() != ("ok",):
+            raise RuntimeError("manifest integrity failure; inspect checkpoint before recovery")
         db.execute("create table if not exists metadata(key text primary key,value text)")
         db.execute("""create table if not exists routines(
             game text,address integer,size integer,callers text,callees text,hardware text,
@@ -356,19 +416,48 @@ def main():
                    "Local capacity and hang simulations passed. No model jobs started.")
             return
         if args.agents:
+            checkpoint(db)
             workers.setup(db, worker_worktree)
+            hold = OUT / "codex-not-before"
+            if hold.exists():
+                with db:
+                    until = int(hold.read_text())
+                    db.executemany("update models set until=max(until,?) where model=?",
+                                   [(until, model) for model in workers.CODEX])
+        if args.continuous:
+            db.execute("create table if not exists watch_state(initial text)")
+            if args.resume:
+                row = db.execute("select initial from watch_state").fetchone()
+                if row:
+                    initial = row[0]
+            with db:
+                db.execute("delete from watch_state")
+                db.execute("insert into watch_state values(?)", (initial,))
         for game, image in images.items():
             process(db, ref, game, image, plans[game][0])
         failed = db.execute("select count(*) from routines where status in ('failed','blocked')").fetchone()[0]
         if args.agents:
             if failed:
                 raise RuntimeError("compiler checks failed; no agent dispatch")
+            checkpoint(db)
             workers.dispatch(db, ref, images, plans, worker_worktree, bounded, probe, publish, git, report)
+            checkpoint(db)
             failed += db.execute("select count(*) from jobs where status='failed'").fetchone()[0]
+        if args.continuous:
+            watch(db, initial, failed)
         report(db, f"Eligible queue finished; {failed} failed or blocked. See `build/routine-batch/manifest.sqlite`.")
         return bool(failed)
     except (Exception, KeyboardInterrupt) as error:
-        report(db, f"Stopped: {type(error).__name__}: {error}")
+        note = f"Stopped: {type(error).__name__}: {error}"
+        try:
+            report(db, note)
+        except sqlite3.Error:
+            report(None, note)
+        if isinstance(error, KeyboardInterrupt):
+            return 130
+        if isinstance(error, (RuntimeError, ValueError, OSError, sqlite3.DatabaseError, subprocess.SubprocessError)):
+            print(note, file=sys.stderr)
+            return 2  # Never restart through a failed gate or storage error.
         raise
 
 

@@ -60,6 +60,31 @@
   DBR $7E, PBR by entry, A/X/Y, NVZC, scalar and incoming-D words plus
   frame guards. This cannot certify gameplay or a cartridge. No ROM tables
   in published C. The local branch is separate from the shared checkout.
-- Follow `tail -f build/routine-batch/run.log` or read `STATUS.md`.
-  Stop with `tmux send-keys -t eb-routines C-c`. Resume from the repo root:
-  `tmux new-session -d -s eb-routines 'export PATH="$PWD/build/usr/bin:$PATH"; exec python3 -u -m tools.port.routine_batch --resume --agents >>build/routine-batch/run.log 2>&1'`.
+- Continuous service: follow `tail -f build/routine-batch/run.log` or read
+  `STATUS.md`. Stop with `tmux send-keys -t eb-routines C-c`. To start or
+  resume from the repo root, including after a WSL restart:
+  `tmux new-session -d -s eb-routines 'mkdir -p build/routine-batch; exec python3 -u -m tools.port.routine_service >>build/routine-batch/run.log 2>&1'`.
+  This is a tmux process, not a Windows startup service. It idles after
+  completion and watches for changed compiler commits and patched rebuilds.
+  Cache hits still have to pass the title's current compiler and emulator.
+- The user's second ChatGPT device login stays in Codex. Route by title,
+  never by quota: EBGSB escalations use Codex, EBBR uses OpenCode. Both
+  retain the free-first order. Codex checks `login status`, model/effort
+  catalog and disabled features, forces ChatGPT, denies sandbox filesystem
+  and network access, ignores user config and accepts only a text result.
+  `EB_CODEX_LUNA_18000`, etc. override per-model caps for this account.
+  `build/routine-batch/codex-not-before` is a Unix timestamp lower bound;
+  the initial 40-minute hold expires 2026-12-31 06:35:32 UTC. Later
+  provider cooldowns take precedence. No device tokens are copied.
+- A second checkpoint preserved the 108 compiler results and nine
+  simplifications when moving to the supervisor. The compiler and emulator
+  comparison routines were unchanged. Previous branch tip: `0ebc1579`.
+  `pre-service.sqlite` is the historical snapshot. Do not blindly restore
+  it: that would roll back quota reservations. Use SQLite's durable live
+  manifest and integrity checks; `checkpoint.sqlite` is for manual recovery.
+- Unexpected exits get three restarts per half-hour (15/30/60 seconds).
+  Verification, permission and storage errors and explicit stops are final.
+  Provider failures use persisted backoff; CLI output and wall time are
+  bounded. Interrupted calls count toward rolling budgets but not functional
+  failures. The scheduler cannot guarantee exactly-once remote inference
+  when a connection breaks after the provider accepted a request.
