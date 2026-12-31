@@ -32,6 +32,26 @@ No hardware runs or ledger edits from these queue items.
 
 **Status:** PENDING
 
+**Goal:** Exercise the signed DEY loop boundary in new
+`tools/port/test_transfer_limits.py` only, plus this slot. Read
+`native_transfer.py` and `test_native_transfer.py` under tools/port.
+Use synthetic relocated code, generated C from `lower_transfer`, strict
+host cc and ctypes, no game images or shared outputs. For both copy
+and fill cover counts 0, 1, $7FFF, $8000, $8001 and $FFFF. DEY tests
+bit 15 of the decremented Y before the body. Exactly $8000 writes
+32768 bytes, larger counts write none. Check packed Y:A including
+the copy's preserved high byte, untouched guards and source bytes.
+Include overlapping copy in both directions and derive expected
+bytes by a descending reference loop. Run
+`python3 -m unittest -v tools.port.test_transfer_limits` and shared
+checks. No production or ledger edits.
+
+**Result:** Pending.
+
+### Archived rotate flag tests
+
+**Archived status:** DONE (`8b64c7b`)
+
 **Goal:** Add ROM-free tests in new `tools/port/test_shift_flags.py`
 and this slot only. Read `native_leaf.py`, `native_calls.py` and
 `test_native_calls.py` under tools/port. Use a synthetic bare M16/X16
@@ -44,7 +64,7 @@ A unchanged. Reject a byte-width memory rotate if unsupported, with no
 production edits. Run `python3 -m unittest -v tools.port.test_shift_flags`
 and shared checks. Report cases and limits.
 
-**Result:** Pending.
+**Result:** `tools/port/test_shift_flags.py` only (plus this slot). Synthetic 64 KiB HiROM image with explicit `$C0:0100` JSL root and bare M16/X16 DBR=$7E PBR=$C0 RTL routine at `$C0:0110`, compiled through `CallGraph`/`plan` with strict host `cc -std=c11 -Wall -Wextra -Werror -fPIC -shared` and ctypes (no game bytes). Accumulator forms `ROL A` (`2a 6b`) and `ROR A` (`6a 6b`), reported `words=[]`; absolute scalar forms `ROL $2000` (`2e 00 20 6b`) and `ROR $2000` (`6e 00 20 6b`), reported `words=["$7E:2000"]`, `caller_words=[]`, `max_dp_bytes=0`. Matrix: 2 ops x 2 forms x 10 words (`0`, `1`, `2`, `$4000`, `$7FFF`, `$8000`, `$8001`, `$C000`, `$AA55`, `$FFFF`) x 2 distinct X/Y pairs x all 16 incoming N/V/Z/C = 640 cases per form, 1,280 total. Independent oracle derives rotated word and outgoing carry; expected flags are outgoing C at bit 0, retained incoming V at bit 6, N from result bit 15 and Z from result == 0. Checks return A (rotated for accumulator; unchanged incoming A `$A5C3` for scalar), X/Y, full status word, scalar `$2000` result at out[3], and `GUARD_BEFORE=$A55A`/`GUARD_AFTER=$5AA5` sentinels bracket every out[] buffer; accumulator also checks the next word beyond out[2] remains `$DEAD`. Byte-width memory rotates (`SEP #$20; ROL/ROR $2000; REP #$20; RTL`) rejected for both ops via `UnsupportedLeaf` "unsupported M8 operation"; node blocked, not compiled. PASS: `python3 -m unittest -v tools.port.test_shift_flags` (3 tests, 0.271s), `make`, `make -C port contracts`, `git diff --check`. Limitations: synthetic host-only compiler/C coverage; no production, ledger, cartridge, emulator, hardware or gameplay claims. `QUEUED.md` edit left unstaged because the inherited uncommitted rewrite mixes all worker sections and this slot's hunk cannot be isolated against HEAD; test module committed separately.
 
 ### Archived caller argument tests
 
