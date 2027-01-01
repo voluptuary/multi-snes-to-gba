@@ -253,6 +253,8 @@ def publish(folder, ref, parent, game, unit, cases, digest):
     leaf, code, _ = unit
     if "rom_" in code or "static const" in code:
         return "local only: embedded table"
+    if isinstance(leaf, engineering_rules.Rule):
+        return "published by engineering with ABI and controls"
     widths = ((8 if leaf.m8 else 16),) if isinstance(leaf, Transfer) else leaf.entry_m
     header = "".join(f"// SRC: ${leaf.start >> 16:02X}:{leaf.start & 65535:04X} | ENTRY M={width} X=16"
                      f" | DBR=$7E PBR=${leaf.start >> 16:02X}\n" for width in widths)
@@ -808,6 +810,7 @@ def main():
         # Run both controls and one request per lane before long scalar sweeps.
         # Further work is multiplexed with the ordinary simplification queue.
         if engineering:
+            engineering.replay()
             for _ in range(8):
                 if not engineering.turn()[0]:
                     break
@@ -822,6 +825,8 @@ def main():
                                     git, report, engineering, refresh)
         else:
             failed = db.execute("select count(*) from routines where status='failed'").fetchone()[0]
+        if engineering:
+            engineering.refresh_once(refresh)
         if args.continuous:
             watch(db, initial, failed)
         report(db, f"Eligible queue finished; {failed} failed or blocked; "

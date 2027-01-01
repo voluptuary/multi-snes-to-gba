@@ -3,7 +3,7 @@ Baseline main d42bd27, no running service. SQLite snapshot build/routine-batch/a
 STATUS reported 23/1929 isolated, 38 linked. Recount before accepting changes.
 
 - [x] 1 Bound discovery and run python3 -m tools.port.routine_service --self-test
-- [ ] 2 Replay recipes before sweep and consume new acceptance once
+- [x] 2 Replay recipes before sweep and consume new acceptance once
 - [ ] 3 Recover stale manifest, integrate verified output, guard handoffs
 - [ ] 4 Cache probes and parallelize independent checks
 - [ ] 5 Read live limits with reserve and fallback

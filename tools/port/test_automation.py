@@ -21,3 +21,25 @@ class Automation(unittest.TestCase):
                     patch.object(workers, "subscription", return_value=(workers.GPT, "")):
                 workers.discover_routes(db, lambda _: nullcontext(Path(".")))
             self.assertEqual(db.execute("select count(*) from models where disabled!=''").fetchone(), (0,))
+
+    def test_replay_all_without_dispatch_or_restart_loop(self):
+        from tools.port.engineering_queue import Engineering
+        from unittest.mock import Mock
+        run = Engineering.__new__(Engineering)
+        run.db = sqlite3.connect(":memory:")
+        run.db.executescript("create table recipes(id,answer); create table engineering(status);")
+        run.tasks = {i: (None, []) for i in range(18)}
+        run.db.executemany("insert into recipes values(?, 'answer')", [(i,) for i in run.tasks])
+        run.verify = Mock()
+        run.turn = Mock(side_effect=AssertionError)
+        refresh = Mock()
+        run.accepted = False
+        run.replay()
+        self.assertEqual(run.verify.call_count, 18)
+        run.refresh_once(refresh)
+        refresh.assert_not_called()
+        run.accepted = True
+        run.refresh_once(refresh)
+        run.replay()
+        run.refresh_once(refresh)
+        refresh.assert_called_once_with(force=True)

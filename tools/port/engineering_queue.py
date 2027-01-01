@@ -211,3 +211,15 @@ class Engineering:
                             0 if error else sum(v["cases"] for v in evidence.values()),
                             json.dumps(evidence), revision, key))
         print(title, model, outcome, error or revision, flush=True)
+
+    def replay(self):
+        self.settle_verification()
+        rows = self.db.execute("select id,answer from recipes order by id").fetchall()
+        for key, answer in rows:
+            if key in self.tasks:
+                self.verify(key, *self.tasks[key], answer, "recipe-cache", None)
+
+    def refresh_once(self, refresh):
+        if self.accepted and refresh:
+            self.accepted = False
+            refresh(force=True)
