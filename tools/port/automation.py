@@ -379,18 +379,19 @@ def budget(db, lane, model, home):
     if model in workers.FREE:
         return 0
     fallback = 0
-    for window, cap, _ in workers.usage(db, model, now):
+    for window, cap, times in workers.usage(db, model, now):
         if cap <= 0:
             return now+900
-        row = db.execute("select started from calls where game=? and model=? and outcome!='refused' "
-                         "and started>? order by started desc limit 1 offset ?",
-                         (lane, model, now-window, cap-1)).fetchone()
-        if row:
-            fallback = max(fallback, row[0]+window)
+        # OpenCode ChatGPT is one subscription, not a separate allowance
+        # for each model or reasoning variant. Count interrupted calls too.
+        if len(times) >= cap:
+            fallback = max(fallback, times[-cap]+window)
     if home:
         live = routine_limits.live(workers.codex.CLI, home, now)
         if live is not None:
-            return max(live, fallback)
+            # A live window can reset early. Re-read it before dispatching,
+            # without shortening rolling caps or a provider's retry-after.
+            return max(min(live, now+300), fallback)
     return fallback
 
 
@@ -409,9 +410,30 @@ def call(db, lane, model, prompt, home):
     return state, detail
 
 
+def free_route(db, ready, now, contract):
+    """Reserve stronger models for longer derivations and wider state changes."""
+    deepseek, flint, iceman = workers.FREE
+    instructions = sum(line.startswith("$") for line in contract["prompt"].splitlines())
+    outputs = len(contract["outputs"])
+    if instructions >= 20 or outputs >= 10:
+        return next(m for m in (deepseek, flint, iceman) if m in ready)
+    if instructions >= 13 or outputs >= 8:
+        return next(m for m in (flint, deepseek, iceman) if m in ready)
+    weight = int(os.getenv("EB_ICEMAN_WEIGHT", "4"))
+    if weight < 1:
+        raise ValueError("EB_ICEMAN_WEIGHT must be positive")
+    counts = dict(db.execute("select model,count(*) from calls where game='free' and started>? "
+                             "group by model", (now-18000,)))
+    return min(ready, key=lambda m: (counts.get(m, 0)+1) / (weight if m == iceman else 1))
+
+
 def attempt(db, lane, item, home, models):
     card, failures, diagnostic = item
     blocker = card["blocker"]
+    contract = json.loads((OUT / "contracts.json").read_text()).get(blocker)
+    if not contract:
+        finish(db, blocker, "contract unavailable", delay=900)
+        return
     if lane == "free":
         now = time.time()
         cooling = dict(db.execute("select lane,due from accounts where due>?", (now,)))
@@ -421,22 +443,18 @@ def attempt(db, lane, item, home, models):
             pause(db, lane, due, "free routes unavailable")
             finish(db, blocker, "free routes unavailable", max(1, due-now))
             return
-        model = min(ready, key=lambda m: db.execute(
-            "select count(*) from calls where model=?", (m,)).fetchone()[0])
+        model = free_route(db, ready, now, contract)
     else:
-        model = models[2 if failures >= 2 else 1]
+        model = models[min(failures, len(models)-1)]
     due = budget(db, lane, model, home)
-    if due > time.time():
+    if due:
         pause(db, lane, due, "reserve or fallback cap")
         finish(db, blocker, "waiting for quota", max(1, due-time.time()))
         return
+    print(lane, "dispatching", model, flush=True)
     with LOCK:
         base = git("rev-parse", BRANCH)
         before = verified(ROOT)
-        contract = json.loads((OUT / "contracts.json").read_text()).get(blocker)
-    if not contract:
-        finish(db, blocker, "contract unavailable", delay=900)
-        return
     prompt = contract["prompt"]
     if diagnostic:
         prompt += "\nPrevious result: "+diagnostic
@@ -444,9 +462,10 @@ def attempt(db, lane, item, home, models):
     state, detail = call(db, lane, model, prompt, home)
     if state in ("limit", "timeout", "transient", "disabled"):
         delay = float(detail) if state != "disabled" else 900
-        route = model if lane == "free" and state != "limit" else lane
+        route = model if lane == "free" else lane
         pause(db, route, time.time()+delay, state)
-        finish(db, blocker, state, delay)
+        # A throttled free model does not own the other free models' quota.
+        finish(db, blocker, state, 1 if lane == "free" and state == "limit" else delay)
         return
     if state != "answer":
         finish(db, blocker, state)
@@ -502,7 +521,7 @@ def recover(db):
         db.execute("update calls set outcome='interrupted' where outcome='running'")
 
 
-def import_history(db, path):
+def import_history(db, path, confirmed=None):
     """Bring forward rolling reservations without opening the old manifest for writing."""
     if not path.is_file():
         return
@@ -517,9 +536,12 @@ def import_history(db, path):
                        (model, lane, started, outcome, model, started))
         if old.execute("select 1 from sqlite_master where name='models'").fetchone():
             for model, due in old.execute("select model,until from models where until>?", (time.time(),)):
-                lane = "codex" if model in workers.CODEX else "opencode" if model in workers.GPT else "free"
+                lane = "codex" if model in workers.CODEX else "opencode" if model in workers.GPT else model
+                if lane == "opencode" and due == confirmed:
+                    continue
                 db.execute("insert into accounts values(?,?,'prior cooldown') on conflict(lane) "
-                           "do update set due=max(due,excluded.due)", (lane, due))
+                           "do update set due=excluded.due,reason=excluded.reason where due<excluded.due",
+                           (lane, due))
 
 
 def pending_contracts(gaps=None):
@@ -595,10 +617,31 @@ def audit_contracts(*, publish=False):
     return known
 
 
+def confirm_opencode_reset():
+    """A user has seen ChatGPT working again. Acknowledge just the old import."""
+    with (OUT / "service.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with sqlite3.connect((OUT / "lanes.sqlite").as_uri()+"?mode=ro", uri=True) as db:
+            row = db.execute("select due from accounts where lane='opencode' "
+                             "and reason='prior cooldown' and due>?", (time.time(),)).fetchone()
+        if not row:
+            raise RuntimeError("no active imported OpenCode cooldown")
+        tmp = OUT / "opencode-reset.tmp"
+        tmp.write_text(str(row[0]))
+        tmp.replace(OUT / "opencode-reset")
+        print("Confirmed early reset for the imported OpenCode hold only. Resume to apply.")
+
+
 def migrate(db):
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+    marker = OUT / "opencode-reset"
+    confirmed = float(marker.read_text()) if marker.is_file() else None
+    if confirmed is not None:
+        with db:
+            db.execute("update accounts set due=0, reason='confirmed early reset' "
+                       "where lane='opencode' and reason='prior cooldown' and due=?", (confirmed,))
     for folder in {OUT, common / "build/routine-batch"}:
-        import_history(db, folder / "manifest.sqlite")
+        import_history(db, folder / "manifest.sqlite", confirmed)
         hold = folder / "codex-not-before"
         if hold.exists():
             with db:
@@ -808,7 +851,8 @@ def supervise():
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("start", "resume", "stop", "status", "once", "run",
-                                           "service", "dry-run", "doctor", "audit", "setup"))
+                                           "service", "dry-run", "doctor", "audit", "setup",
+                                           "confirm-opencode-reset"))
     action = parser.parse_args(argv).action
     dedicated = ROOT.with_name(ROOT.name+"-automation")
     if ("worktree "+str(dedicated)) in git("worktree", "list", "--porcelain").splitlines():
@@ -823,7 +867,9 @@ def main(argv=None):
         lib = ROOT / "build/usr/lib" / subprocess.check_output(["cc", "-dumpmachine"], text=True).strip()
         if lib.is_dir():
             os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(lib), os.getenv("LD_LIBRARY_PATH")]))
-    if action == "setup":
+    if action == "confirm-opencode-reset":
+        confirm_opencode_reset()
+    elif action == "setup":
         setup()
     elif action == "audit":
         audit_contracts()

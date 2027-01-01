@@ -11,6 +11,57 @@ from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
+    @patch.dict("os.environ", EB_ICEMAN_WEIGHT="4")
+    def test_free_weighted_share_and_independent_provider_limits(self):
+        models = lanes.workers.FREE
+        now = 100000
+        def route(n, outputs, ready=models):
+            return lanes.free_route(self.db, ready, now, dict(prompt="$C00000 op\n"*n, outputs=range(outputs)))
+        self.assertEqual(route(12, 7), models[2])
+        self.assertEqual(route(13, 7), models[1])
+        self.assertEqual(route(6, 8), models[1])
+        self.assertEqual(route(20, 7), models[0])
+        self.assertEqual(route(5, 10), models[0])
+        self.assertEqual(route(20, 7, models[1:]), models[1])
+        self.assertEqual(route(20, 7, models[2:]), models[2])
+        for _ in range(12):
+            model = route(6, 4)
+            self.db.execute("insert into calls values(?,'free',0,?,'answer')", (model, now))
+        self.assertEqual(dict(self.db.execute("select model,count(*) from calls group by model")),
+                         dict(zip(models, (2,2,8))))
+        self.db.commit()
+        with patch.object(lanes.time, "time", return_value=now), patch.object(lanes, "git"), \
+                patch.object(lanes, "verified"), patch.object(lanes, "request",
+                    return_value=("limit", 600)) as request:
+            for i in range(3):
+                item = lanes.claim(self.db, "free", self.cards, now)
+                lanes.attempt(self.db, "free", item, None, models)
+                self.assertEqual(request.call_count, i+1)
+                self.assertIsNone(self.db.execute("select due from accounts where lane='free'").fetchone())
+        self.assertEqual([call.args[1] for call in request.call_args_list], [models[2], *models[:2]])
+        self.assertEqual(dict(self.db.execute("select lane,due from accounts")),
+                         dict.fromkeys(models, now+600))
+
+    def test_confirm_only_one_import_not_provider_limits_or_call_history(self):
+        now = 100000
+        with sqlite3.connect(self.root/"manifest.sqlite") as old:
+            old.executescript("create table calls(model,started,outcome);create table models(model,until);")
+            old.execute("insert into models values(?,?)", (lanes.workers.GPT[1], now+9000))
+            old.execute("insert into calls values(?,?,'limit')", (lanes.workers.GPT[1], now-70))
+        with patch.object(lanes.time, "time", return_value=now), \
+                patch.object(lanes, "git", return_value=str(self.root/".git")):
+            lanes.migrate(self.db)
+            lanes.confirm_opencode_reset()
+            lanes.migrate(self.db)
+            self.assertEqual(lanes.budget(self.db,"opencode",lanes.workers.GPT[2],None),0)
+            lanes.pause(self.db, "opencode", now+9000, "limit")
+            lanes.migrate(self.db)
+            with self.assertRaisesRegex(RuntimeError, "no active imported"):
+                lanes.confirm_opencode_reset()
+            for model in lanes.workers.GPT:
+                self.assertEqual(lanes.budget(self.db,"opencode",model,None),now+9000)
+        self.assertEqual(self.db.execute("select count(*) from calls").fetchone(),(1,))
+
     def test_publish_only_verified_additions_without_private_history(self):
         remote = self.root / "remote.git"
         work = self.root / "repo"
@@ -222,7 +273,7 @@ class LaneTest(unittest.TestCase):
         for _ in range(2):
             lanes.import_history(self.db, path)
         self.assertEqual(self.db.execute("select count(*) from calls").fetchone(), (1,))
-        with patch.object(lanes.workers, "usage", return_value=[(18000, 1, [])]), \
+        with patch.dict("os.environ", EB_CODEX_LUNA_18000="1"), \
                 patch.object(lanes.routine_limits, "live", return_value=0):
             self.assertEqual(lanes.budget(self.db, "codex", model, self.root), now+18000)
 

@@ -320,18 +320,37 @@ applicable source image, including a corrupted caller return control. The
 ordinary dependency sweep and cartridge gates still apply. No gameplay
 binding or transitive caller coverage is inferred.
 
-Free OpenCode models rotate
-by reservation count. OpenCode ChatGPT OAuth and Codex ChatGPT device login
-use distinct lanes. No alternate Codex home or API keys. Unsupported cards
+DeepSeek, Flint and Iceman have independent cooldowns. Prefer DeepSeek for
+at least 20 instructions or 10 outputs, Flint for at least 13 instructions
+or 8 outputs below that tier, and weight routine work 4:1:1 in favor of
+Iceman (`EB_ICEMAN_WEIGHT`, reservations in the last five hours). These
+are scheduling preferences, not estimates of provider quotas. Cooldowns
+exclude the affected free model before selection.
+
+OpenCode ChatGPT OAuth and Codex ChatGPT device login use distinct lanes.
+No alternate Codex home or API keys. Unsupported cards
 wait for a tested ABI. Free proposals go through the same verification as
 premium proposals. Functional failures can escalate; quota waits do not
-transfer ownership. Premium retries use Terra then Astra.
+transfer ownership. Premium proposals start with Luna and escalate to
+Terra then Astra on functional failures, not on quota errors.
 
-Per-account five-hour/weekly caps default to Luna 50/500, Terra 10/50 and
-Astra 2/10. `EB_LUNA_18000` and `EB_LUNA_604800` configure OpenCode;
-`EB_CODEX_LUNA_18000` and `EB_CODEX_LUNA_604800` configure Codex. Substitute
-TERRA or ASTRA as needed. Zero disables a route. Codex live limits and the
+All OpenCode ChatGPT models draw on **one** five-hour/weekly reservation
+pool (`EB_OPENCODE_18000`, `EB_OPENCODE_604800`, default 50/500).
+Any older explicit `EB_LUNA_*`, `EB_TERRA_*` or `EB_ASTRA_*` caps can
+only tighten the shared limits. These are scheduler call counts, not
+live account utilization; interactive usage is not measured. A provider
+limit pauses the entire ChatGPT lane. If interactive ChatGPT works after
+an early reset but a **prior cooldown** from an old manifest is still
+active, stop the scheduler, run `python3 -m tools.port.automation
+confirm-opencode-reset` and resume. This acknowledges only that imported
+deadline, not live throttles, manual holds, reservations or future resets.
+
+Codex fallback caps default to Luna 50/500, Terra 10/50 and Astra 2/10
+(`EB_CODEX_LUNA_18000`, `EB_CODEX_LUNA_604800`; substitute TERRA or
+ASTRA as needed). Zero disables a route. Live Codex limits and the
 15% reserve (`EB_RESERVE_PERCENT`) can delay but never raise these caps.
+The scheduler rechecks a low live balance after five minutes, without
+shortening explicit provider retry delays.
 
 Workers supply bounded expressions, not executable patches or tests.
 The trusted renderer and replay compare native Thumb with patched SNES

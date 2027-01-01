@@ -278,10 +278,18 @@ def snapshot(folder):
 
 def usage(db, model, now):
     name = model.split("-")[-1].split("#")[0].upper()
-    prefix = "EB_CODEX_" if model in CODEX else "EB_"
     defaults = {"LUNA": (50, 500), "TERRA": (10, 50), "ASTRA": (2, 10)}
-    for window, default in zip((18000, 604800), defaults[name]):
-        cap = int(os.getenv(f"{prefix}{name}_{window}", default))
-        times = [t for t, in db.execute("select started from calls where model=? and outcome!='refused' and started>? "
-                                       "order by started", (model, now-window))]
+    for window, default in zip((18000, 604800), defaults["LUNA" if model in GPT else name]):
+        if model in GPT:
+            # Old explicit caps may tighten but never multiply the shared pool.
+            cap = int(os.getenv(f"EB_OPENCODE_{window}", default))
+            for key in defaults:
+                cap = min(cap, int(os.getenv(f"EB_{key}_{window}", cap)))
+            lane = "opencode"
+        else:
+            cap = int(os.getenv(f"EB_CODEX_{name}_{window}", default))
+            lane = "codex"
+        times = [t for t, in db.execute("select started from calls where game=? and (? or model=?) "
+                                       "and outcome!='refused' and started>? order by started",
+                                       (lane, lane=="opencode", model, now-window))]
         yield window, cap, times

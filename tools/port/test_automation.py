@@ -72,7 +72,8 @@ class Automation(unittest.TestCase):
         db.execute("create table calls(model,game,address,started,outcome)")
         self.addCleanup(db.close)
         for model, caps in ((workers.GPT[0], (50, 500)), (workers.CODEX[0], (50, 500)),
-                            (workers.GPT[1], (10, 50)), (workers.CODEX[2], (2, 10))):
+                            (workers.GPT[1], (50, 500)), (workers.GPT[2], (50, 500)),
+                            (workers.CODEX[1], (10, 50)), (workers.CODEX[2], (2, 10))):
             self.assertEqual(tuple(cap for _, cap, _ in workers.usage(db, model, 100)), caps)
 
     @patch.dict("os.environ", {"EB_LUNA_18000": "2", "EB_LUNA_604800": "3"})
@@ -82,10 +83,11 @@ class Automation(unittest.TestCase):
         model = workers.GPT[0]
         db.executemany("insert into calls values(?,?,0,?,?)", [
             (model, "opencode", 990000, "verified"),
-            (model, "opencode", 999999, "interrupted"),
-            (model, "codex", 999999, "verified"),
+            (workers.GPT[1], "opencode", 999999, "interrupted"),
+            (workers.CODEX[0], "codex", 999999, "verified"),
         ])
         with patch.object(automation.time, "time", return_value=1_000_000):
-            self.assertEqual(automation.budget(db, "opencode", model, None), 1_008_000)
-            self.assertEqual(automation.budget(db, "codex", model, None), 0)
+            for route in workers.GPT:
+                self.assertEqual(automation.budget(db, "opencode", route, None), 1_008_000)
+            self.assertEqual(automation.budget(db, "codex", workers.CODEX[0], None), 0)
             self.assertEqual(automation.budget(db, "opencode", workers.FREE[0], None), 0)
