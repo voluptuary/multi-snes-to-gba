@@ -2,6 +2,7 @@ import json
 from contextlib import nullcontext
 from pathlib import Path
 import subprocess
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -23,6 +24,32 @@ class LaneTest(unittest.TestCase):
         self.cards = [dict(blocker=str(i), routines=i) for i in range(1, 4)]
         (self.root / "contracts.json").write_text(json.dumps({
             str(i): dict(id=str(i), inputs=["a"], outputs=["a"], prompt="derive") for i in range(1, 4)}))
+
+    def test_premium_lanes_skip_unsupported_even_if_higher_ranked(self):
+        unsupported = dict(blocker="unknown", routines=1000)
+        for lane in ("codex", "opencode"):
+            item = lanes.claim(self.db, lane, [unsupported, *self.cards], 0)
+            self.assertIn(item[0], self.cards)
+            self.assertIsNone(lanes.claim(self.db, lane, [unsupported], 0))
+        self.assertEqual(self.db.execute("select count(*) from cards").fetchone(), (2,))
+        with patch.object(lanes, "call") as cli, patch.object(lanes, "verified"), patch.object(lanes, "git"):
+            (self.root / "contracts.json").write_text("{}")
+            lanes.attempt(self.db, "opencode", item, None, lanes.workers.GPT)
+            cli.assert_not_called()
+
+    def test_preview_respects_ownership_without_reserving_work(self):
+        cards = [dict(blocker="analysis", routines=99), *self.cards]
+        (self.root / "task-cards.jsonl").write_text("\n".join(map(json.dumps, cards)))
+        lanes.claim(self.db, "opencode", cards, 0)
+        lanes.finish(self.db, "3", "retry")
+        known = json.loads((self.root / "contracts.json").read_text())
+        with patch.object(lanes, "pending_contracts", return_value=known), \
+                patch.object(lanes, "request") as cli, patch("builtins.print") as output:
+            lanes.dry_run()
+            cli.assert_not_called()
+            output.assert_any_call("codex", "2")
+            output.assert_any_call("opencode", "3")
+        self.assertEqual(self.db.execute("select id,state from cards").fetchall(), [("3", "ready")])
 
     def test_distinct_claim_crash_cooldown_and_park(self):
         first = lanes.claim(self.db, "codex", self.cards, 0)
@@ -47,8 +74,10 @@ class LaneTest(unittest.TestCase):
         path.parent.mkdir()
         evidence = self.root / "build/routine-batch"
         evidence.mkdir(parents=True)
-        for name in ("replay.sqlite", "task-cards.jsonl"):
-            (evidence / name).write_text("fixture")
+        with sqlite3.connect(evidence / "replay.sqlite") as replay:
+            replay.execute("create table engineering(id,diagnostic)")
+            replay.execute("insert into engineering values('k','expected 2, got 0')")
+        (evidence / "task-cards.jsonl").write_text("fixture")
         before = {("ebbr", 1)}
         more = before | {("ebgsb", 2)}
         for failure in ("gate", "conflict", "loss", "equal", "pass"):
@@ -69,8 +98,10 @@ class LaneTest(unittest.TestCase):
                 if failure == "pass":
                     self.assertEqual(lanes.integrate("base", "k", {}, before, None), "hash")
                 else:
-                    with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                    with self.assertRaises((ValueError, subprocess.CalledProcessError)) as failure_info:
                         lanes.integrate("base", "k", {}, before, None)
+                    if failure == "equal":
+                        self.assertIn("expected 2, got 0", str(failure_info.exception))
                 self.assertEqual(any(c.args[0] == "update-ref" for c in cli.call_args_list), failure == "pass")
 
     def test_both_fake_routes_reject_gate_edits(self):

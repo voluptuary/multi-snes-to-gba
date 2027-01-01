@@ -16,6 +16,15 @@ from tools.port import routine_workers as workers
 
 
 class Expressions(TestCase):
+    def test_direct_page_and_indexed_contracts(self):
+        rule = rules.recognize(0, ((0, "REP", "imm8", 16), (2, "LDA", "dp", 14),
+                                   (4, "STA", "abs", 133), (7, "RTL", "imp", 0)), False)
+        self.assertEqual(rule.words, ((rules.PROBE_D+14, False), (133, False)))
+        code = ((0, "LDA", "absx", 0x9000), (3, "STA", "absx", 0x9002), (6, "RTL", "imp", 0))
+        self.assertEqual(len(rules.recognize(0, code, False).words), 2)
+        self.assertIsNone(rules.recognize(0, (code[0], (3, "STA", "absx", 0x9001), code[2]), False))
+        self.assertIsNone(rules.recognize(0, ((0, "LDA", "dpindl", 14), code[2]), False))
+
     def test_countdown_requires_exact_direct_page_and_return_edge(self):
         code = ((0, "REP", "imm8", 48), (2, "LDA", "dp", 123), (4, "BEQ", "rel8", 42),
                 (6, "AND", "immm", 16384), (9, "BEQ", "rel8", 37), (11, "DEC", "dp", 129),

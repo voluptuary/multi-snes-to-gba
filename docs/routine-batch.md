@@ -74,6 +74,17 @@ claim. Repeating identical content will not dispatch again, even after a crash.
 
 ## Account lanes
 
+From the main checkout the commands below use its registered sibling
+worktree ending in `-automation` when present. Run
+`python3 -m tools.port.agent_lane dry-run` to preview the highest ranked
+eligible cards without model calls or new reservations. The preview uses
+local cooldowns and does not query the provider. Premium lanes skip cards
+without a verification contract before claiming them. Free workers may
+still analyze those cards.
+
+For continuous runs follow `build/routine-batch/lanes.log` in the automation
+checkout. The old `run.log` belongs to the separate routine service.
+
 Use a clean automation checkout with no other batch active, local inputs as
 listed in README, and a local `auto/integration` branch. Keep that branch
 free of checkouts so Git can advance it safely. From a detached checkout

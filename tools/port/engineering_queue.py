@@ -16,7 +16,7 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
                scope="isolated Thumb; not linked gameplay", entry_m=8 if rule.m8 else 16,
                x=16, dbr="$7E", pbr=f"${rule.start >> 16:02X}", ret=rule.ret,
                words=rule.words, index=rule.index, index_max=rule.index_limit,
-               index_offset_max=(2 if rule.index == "a*2" else 1)*rule.index_limit
+               index_offset_max={"a*2": 2, "a*4": 4}.get(rule.index, 1)*rule.index_limit
                if rule.index else None,
                fill=rule.fill, writes=rule.effects, comparisons=evidence)
     if rule.countdown:

@@ -73,7 +73,7 @@ class Rule:
         """Largest admitted raw index; verification covers the entire range."""
         if not self.index:
             return None
-        return 15 if self.index == "a*2" else 31
+        return {"a*4": 7, "a*2": 15}.get(self.index, 31)
 
     @property
     def signature(self):
@@ -107,6 +107,10 @@ class Rule:
             lines.append("Only the early RTS with w0 bit 14 set and w1 != 1. D+$7B and D+$81.")
         for j, (address, indexed) in enumerate(self.words):
             lines.append(f"w{j}: WRAM word at ${address:04X}" + (f" + ({self.index})" if indexed else ""))
+        if any(mode == "dp" for _, _, mode, _ in self.instructions):
+            lines.append(f"Direct page D=${PROBE_D:04X}. Add D to dp operands.")
+        if any(op == "BIT" and mode == "immm" for _, op, mode, _ in self.instructions):
+            lines.append("Immediate BIT changes only Z. Z is set when the masked value is zero.")
         for j, (pc, addr) in enumerate(self.effects):
             lines.append(f"e{j}: ordered output byte to ${addr:04X} by ${pc:06X}.")
         if self.fill:
@@ -187,6 +191,8 @@ def recognize(address, code, m8):
     index = "x"
     saved = False
     for j, (pc, op, mode, value) in enumerate(code[:-1]):
+        if op == "REP" and value == 0x10:
+            continue
         if op in ("SEP", "REP") and value in (0x20, 0x30, 0x31):
             if op == "SEP" and value != 0x20:
                 return None
@@ -197,13 +203,20 @@ def recognize(address, code, m8):
             m8, saved = entry, False
         elif op == "TAX" and (not j or (j == 1 and code[0][1] == "ASL" and not entry)):
             index = "a" if not j else "a*2"
-        elif mode in ("abs", "absx") and op in ("LDA", "ORA", "AND", "STA", "STX", "STZ", "SBC", "EOR"):
-            if not (8 <= value <= 0x1bdd or 0x2000 <= value <= 0xffde):
+        elif op == "TAX" and not entry and j == 4 and tuple(ins[1:] for ins in code[:4]) == (
+                ("REP", "imm8", 49), ("LDY", "immx", 0), ("ASL", "imp", 0), ("ASL", "imp", 0)):
+            index = "a*4"
+        elif mode in ("abs", "absx", "dp") and op in (
+                "LDA", "ORA", "AND", "STA", "STX", "STY", "STZ", "SBC", "EOR", "ADC", "CMP", "BIT"):
+            if mode == "dp" and 0 <= value <= 255:
+                value += PROBE_D
+            elif mode == "dp" or not (8 <= value <= 0x1bdd or 0x2000 <= value <= 0xffde):
                 return None
             key = (value, mode == "absx")
             if key not in words:
                 # Prove disjointness over the entire admitted index range.
-                if any(value <= old+1+31*idx and old <= value+1+31*key[1] for old, idx in words):
+                if any(abs(value-old) <= 1 if idx == key[1] else
+                       value <= old+1+31*idx and old <= value+1+31*key[1] for old, idx in words):
                     return None
                 words.append(key)
         elif mode == "absl" and op == "STA" and 0x2100 <= value <= 0x2143-int(not m8):
@@ -214,10 +227,12 @@ def recognize(address, code, m8):
             target = pc+2+value
             if not 0 < value < 128 or target not in {ins[0] for ins in code[j+1:]}:
                 return None
-            if any(ins[2] not in ("immm", "imp") or ins[1] in ("PHP", "PLP", "TAX")
+            if any(ins[2] not in ("immm", "imp", "immx", "abs", "absx", "dp", "rel8")
+                   or ins[1] in ("PHP", "PLP", "TAX")
                    for ins in code[j+1:] if ins[0] < target):
                 return None
-        elif not ((mode == "immm" and op in ("LDA", "AND", "ORA", "EOR", "SBC", "BIT", "CMP", "ADC"))
+        elif not ((mode == "immx" and op in ("LDY", "CPX", "CPY"))
+                  or (mode == "immm" and op in ("LDA", "AND", "ORA", "EOR", "SBC", "BIT", "CMP", "ADC"))
                   or (mode == "imp" and op in ("ASL", "XBA", "TXA", "TYA", "SEC", "DEC", "INC",
                                                 "CLC", "LSR", "ROL", "ROR", "CLV"))):
             return None
@@ -282,7 +297,7 @@ def verify(folder, game, image, rule, code):
                 x = (n // 16) % (rule.index_limit + 1)
             elif rule.index:
                 a = (n // 16) % (rule.index_limit + 1)
-            offset = {"x": x, "a": a, "a*2": a*2, "": 0}[rule.index]
+            offset = {"x": x, "a": a, "a*2": a*2, "a*4": a*4, "": 0}[rule.index]
             locations = [base+idx*offset for base, idx in rule.words]
             if rule.fill:
                 base, length, _ = rule.fill

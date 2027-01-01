@@ -45,8 +45,8 @@ def contracts():
     return result
 
 
-def connect():
-    db = sqlite3.connect(OUT / "lanes.sqlite", timeout=30)
+def connect(memory=False):
+    db = sqlite3.connect(":memory:" if memory else OUT / "lanes.sqlite", timeout=30)
     db.executescript("""
         create table if not exists cards(id text primary key, lane text, failures integer default 0,
             state text, reason text, due real default 0, revision text);
@@ -56,11 +56,15 @@ def connect():
     return db
 
 
-def claim(db, lane, cards, now):
+def claim(db, lane, cards, now, known=None):
+    if known is None:
+        known = json.loads((OUT / "contracts.json").read_text())
     with db:
         db.execute("begin immediate")
         for card in sorted(cards, key=lambda c: (-c["routines"], c["blocker"])):
             key = card["blocker"]
+            if key not in known:
+                continue
             db.execute("insert or ignore into cards(id,lane,state) values(?,?,'ready')", (key, lane))
             row = db.execute("update cards set state='running' where id=? and lane=? and state='ready' "
                              "and due<=? returning failures,reason", (key, lane, now)).fetchone()
@@ -76,11 +80,18 @@ def finish(db, key, reason, delay=0, revision=None):
                                   revision, revision, int(not delay and not revision), key))
 
 
-def status(db):
+def status(db, known=None):
     with LOCK:
         path = ROOT / "STATUS.md"
         head = path.read_text().split("## Account lanes")[0] if path.exists() else "# Routine batch"
         lines = [head.rstrip(), "", "## Account lanes"]
+        if known is None and (OUT / "contracts.json").exists():
+            known = json.loads((OUT / "contracts.json").read_text())
+        if known is not None and (OUT / "task-cards.jsonl").exists():
+            cards = (OUT / "task-cards.jsonl").read_text().splitlines()
+            supported = sum(json.loads(line)["blocker"] in known for line in cards)
+            lines += ["", f"{supported} cards with verification contracts, "
+                      f"{len(cards)-supported} analysis-only cards excluded from premium lanes."]
         for lane in ("codex", "opencode"):
             lines += ["", "### "+lane, ""]
             account = db.execute("select due,reason from accounts where lane=?", (lane,)).fetchone()
@@ -88,6 +99,8 @@ def status(db):
                 lines.append(account[1]+" until "+time.ctime(account[0]))
             for key, state, failures, reason in db.execute(
                     "select id,state,failures,reason from cards where lane=? order by rowid desc limit 3", (lane,)):
+                if state == "ready" and known is not None and key not in known:
+                    state = "excluded from premium queue"
                 lines.append(f"- {key} | {state} | {failures} failures | {reason or ''}")
         tmp = path.with_suffix(".lanes.tmp")
         tmp.write_text("\n".join(lines)+"\n")
@@ -170,6 +183,11 @@ def integrate(base, key, answer, before, log):
         path.write_text(json.dumps(recipes, indent=2, sort_keys=True)+"\n")
         after = gates(tree, log)
         if not before < after:
+            replay = tree / "build/routine-batch/replay.sqlite"
+            with sqlite3.connect(replay.as_uri()+"?mode=ro", uri=True) as evidence:
+                row = evidence.execute("select diagnostic from engineering where id=?", (key,)).fetchone()
+                if row and row[0]:
+                    raise ValueError(row[0][:400])
             raise ValueError("coverage did not strictly increase")
         if git("status", "--porcelain", cwd=tree) != "M "+RECIPES:
             raise ValueError("unexpected diff")
@@ -262,9 +280,10 @@ def attempt(db, lane, item, home, models):
         base = git("rev-parse", BRANCH)
         before = verified(ROOT)
         contract = json.loads((OUT / "contracts.json").read_text()).get(blocker)
-    prompt = (contract["prompt"] if contract else
-              "Analyze this compiler blocker. Give a bounded lowering proposal, preconditions and "
-              "a negative control in under 150 words. No commands or tools. "+json.dumps(card))
+    if not contract:
+        finish(db, blocker, "contract unavailable", delay=900)
+        return
+    prompt = contract["prompt"]
     if diagnostic:
         prompt += "\nPrevious result: "+diagnostic
     with checkout(base) as tree:
@@ -278,13 +297,6 @@ def attempt(db, lane, item, home, models):
         return
     if state != "answer":
         finish(db, blocker, state)
-        return
-    if not contract:
-        notes = ROOT / "build/notes"
-        notes.mkdir(exist_ok=True)
-        name = sha256(blocker.encode()).hexdigest()[:16]
-        (notes / f"{lane}-{name}-{failures}.txt").write_text(detail[:8192])
-        finish(db, blocker, "no verified ABI for this blocker, analysis saved")
         return
     answer = json.loads(detail.strip().removeprefix("```json").removesuffix("```"))
     if not isinstance(answer, dict) or set(answer) != set(contract["outputs"]):
@@ -340,6 +352,7 @@ def loop(lane, once, stop):
             item = None if delay else claim(db, lane, cards, time.time())
         if item:
             status(db)
+            print(lane, "claimed", item[0]["blocker"], flush=True)
             try:
                 attempt(db, lane, item, home, models)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,
@@ -348,8 +361,11 @@ def loop(lane, once, stop):
                 if isinstance(exc, subprocess.CalledProcessError):
                     reason = "merge conflict" if "cherry-pick" in exc.cmd else "failed gate: "+str(exc.cmd[0])
                 elif isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
-                    reason = str(exc)[:100]
+                    reason = str(exc)[:400]
                 finish(db, item[0]["blocker"], reason)
+            state, reason = db.execute("select state,reason from cards where id=?",
+                                       (item[0]["blocker"],)).fetchone()
+            print(lane, state, reason, flush=True)
         if item and not once:
             row = db.execute("select reason from cards where id=? and state='parked'",
                              (item[0]["blocker"],)).fetchone()
@@ -377,6 +393,30 @@ def recover(db):
         db.execute("update calls set outcome='interrupted' where outcome='running'")
 
 
+def pending_contracts():
+    accepted = json.loads(git("show", BRANCH+":"+RECIPES))
+    return {k: row for k, row in contracts().items() if row["id"] not in accepted}
+
+
+def dry_run():
+    db = connect(memory=True)
+    path = OUT / "lanes.sqlite"
+    if path.exists():
+        with sqlite3.connect(path.as_uri()+"?mode=ro", uri=True) as source:
+            source.backup(db)
+    known = pending_contracts()
+    cards = [json.loads(line) for line in (OUT / "task-cards.jsonl").read_text().splitlines()]
+    count = sum(card["blocker"] in known for card in cards)
+    print(f"{count}/{len(cards)} supported, {len(cards)-count} excluded from premium lanes")
+    now = time.time()
+    for lane in ("codex", "opencode"):
+        if db.execute("select 1 from accounts where lane=? and due>?", (lane, now)).fetchone():
+            print(lane, "cooling down")
+            continue
+        item = claim(db, lane, cards, now, known)
+        print(lane, item[0]["blocker"] if item else "no eligible card")
+
+
 def run(once):
     with (OUT / "service.lock").open("a") as lock, (OUT / "lock").open("a") as batch_lock:
         for handle in (lock, batch_lock):
@@ -385,7 +425,10 @@ def run(once):
         if "branch refs/heads/"+BRANCH in git("worktree", "list", "--porcelain"):
             raise RuntimeError("detach the integration checkout before starting lanes")
         verified(ROOT)
-        (OUT / "contracts.json").write_text(json.dumps(contracts()))
+        pending = pending_contracts()
+        tmp = OUT / "contracts.tmp"
+        tmp.write_text(json.dumps(pending))
+        tmp.replace(OUT / "contracts.json")
         db = connect()
         recover(db)
         stop = threading.Event()
@@ -407,22 +450,38 @@ def run(once):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("start", "stop", "status", "once", "run"))
+    parser.add_argument("action", choices=("start", "stop", "status", "once", "run", "dry-run"))
     action = parser.parse_args().action
+    dedicated = ROOT.with_name(ROOT.name+"-automation")
+    if ("worktree "+str(dedicated)) in git("worktree", "list", "--porcelain").splitlines():
+        print(f"Using lane state in {dedicated}", flush=True)
+        os.chdir(dedicated)
+        os.execv(sys.executable, [sys.executable, "-m", "tools.port.agent_lane", action])
     OUT.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = str(ROOT / "build/usr/bin")+os.pathsep+os.environ["PATH"]
-    if action == "start":
+    if action == "dry-run":
+        dry_run()
+    elif action == "start":
         subprocess.run(["tmux", "new-session", "-d", "-s", SESSION, "-c", str(ROOT),
                         sys.executable, "-m", "tools.port.agent_lane", "run"], check=True)
+        print("Lane log:", OUT / "lanes.log")
     elif action == "stop":
         subprocess.run(["tmux", "send-keys", "-t", SESSION, "C-c"], check=True)
     elif action == "status":
         running = subprocess.run(["tmux", "has-session", "-t", SESSION], stderr=subprocess.DEVNULL)
         print("running" if not running.returncode else "stopped")
-        status(connect())
+        status(connect(), pending_contracts() if running.returncode else None)
         print((ROOT / "STATUS.md").read_text().split("## Account lanes")[-1])
     else:
-        run(action == "once")
+        if action == "run":
+            with (OUT / "lanes.log").open("a") as log:
+                os.dup2(log.fileno(), 1)
+                os.dup2(log.fileno(), 2)
+            print(time.ctime(), "starting account lanes", flush=True)
+        try:
+            run(action == "once")
+        except KeyboardInterrupt:
+            print(time.ctime(), "account lanes stopped", flush=True)
 
 
 if __name__ == "__main__":

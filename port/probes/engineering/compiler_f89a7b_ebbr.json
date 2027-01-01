@@ -1,0 +1,33 @@
+{
+  "entry": "$F89A7B",
+  "lane": "compiler",
+  "games": [
+    "ebbr"
+  ],
+  "scope": "isolated Thumb; not linked gameplay",
+  "entry_m": 16,
+  "x": 16,
+  "dbr": "$7E",
+  "pbr": "$F8",
+  "ret": "RTL",
+  "words": [
+    [
+      35044,
+      true
+    ]
+  ],
+  "index": "a",
+  "index_max": 31,
+  "index_offset_max": 31,
+  "fill": [],
+  "writes": [],
+  "comparisons": {
+    "ebbr": {
+      "input": "e878b83e9b00b51f8da6d038a5cbaf31cb9dccff5e11f0a7014048f4511f582c",
+      "thumb": "82cc2e77a606c12dba5b266fa8b9ebe09180e8a23d1c4dfb7fdff28a3beeaec8",
+      "cases": 512,
+      "adapter_links": [],
+      "negative_control": "ebbr rule_f89a7b case=0 a=0 x=34381 y=43253 p=0 inputs=(63081,) output[0] expected 105, got 65430"
+    }
+  }
+}

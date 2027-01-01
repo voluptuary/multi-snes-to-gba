@@ -1,4 +1,10 @@
 # Automation recovery
+
+- [x] Verify premium dispatch skips unsupported cards and preserves failure diagnostics.
+  Replay added EBBR $F89A7B to the 185-pair baseline without losses. Both broken
+  probes failed. The collection check and 313 tests passed.
+  Preview current assignments with `python3 -m tools.port.agent_lane dry-run`.
+  Use `python3 -m tools.port.agent_lane status` to inspect the dedicated checkout.
 Baseline main d42bd27, no running service. SQLite snapshot build/routine-batch/automation-1798768807.sqlite.
 STATUS reported 23/1929 isolated, 38 linked. Recount before accepting changes.
 
