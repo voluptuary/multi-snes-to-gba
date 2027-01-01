@@ -1,1 +1,1 @@
-"""Tools for the native port (docs/ports.md)."""
+"""Native EarthBound Collection build, comparison and automation tools."""

@@ -39,8 +39,8 @@ certify linked gameplay.
 
 ## Build and use
 
-The repository is intended for WSL2 Ubuntu 24.04. A plain `make` without ROM
-inputs runs the ROM-free baseline. It checks native port contracts, builds a
+The repository is intended for WSL2 Ubuntu 24.04. A plain `make` always
+runs the ROM-free baseline. It checks native port contracts, builds a
 host HAL smoke test, syntax-checks selected GBA sources, and compiles the
 generator. It does not build a cartridge or prove gameplay.
 
@@ -64,7 +64,6 @@ System dependencies (WSL2 Ubuntu 24.04):
   `libnewlib-arm-none-eabi` (provides `arm-none-eabi-gcc`/`objcopy`).
 - mGBA development libraries/headers (`libmgba-dev`, providing
   `mgba/core/core.h` and `libmgba`) for `build/test.so` and mGBA harnesses.
-- SDL2 development files for the optional desktop port app (`libsdl2-dev`).
 - The instrumented SNES9x libretro core at `tools/bin/snes9x_libretro.so`
   for source-side comparisons.
 
@@ -133,9 +132,10 @@ reports, and limits.
   and the unified automation runner.
 - `port/` contains native GBA code and HAL bindings.
 - `docs/` contains focused workflow, compiler, hardware, and fidelity guides.
-- `src/`, `config/`, and `tools/disasm/` retain legacy framework files.
-- `docs/historical/` contains archived framework progress notes that no
-  longer drive this port.
+- `tools/disasm/` contains the HiROM frontend and instruction formatter.
+- `tools/emu/` provides the host-only source comparison harness.
+- [Historical material](docs/historical/README.md) includes the old Mario
+  sources, regional configs, tools and build rules. They are not build inputs.
 
 Tools and documentation are CC0 under [LICENSE](LICENSE). The games and
 derived game data belong to their respective owners. The repository does not

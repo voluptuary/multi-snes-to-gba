@@ -1,7 +1,7 @@
 # EarthBound Collection GBA acceptance checklist
 
 What must be right for *The EarthBound Collection* native GBA build to meet the repository's acceptance bar, and what has actually been verified so far.
-This follows the structure of [docs/gba-hardware.md](gba-hardware.md) (upstream Mario hardware checklist) but **does not copy Mario test results as EarthBound results**.
+This follows the structure of the [archived hardware checklist](historical/smas/docs/gba-hardware.md) but **does not copy Mario test results as EarthBound results**.
 
 Status values used here: `HOST PASS`, `mGBA PASS` (development evidence only), `DEV ONLY`, `NOT IMPLEMENTED`, `NOT TESTED`.
 Do not read any `PASS` row as real-hardware or gameplay-complete acceptance.
@@ -158,4 +158,4 @@ When an automatic check fails, diagnose before changing code. Never loosen toler
 - [docs/collection-intros.md](collection-intros.md) — manual smoke checklist, viewport/layout, source-to-native notes, gaps.
 - [docs/port-inventory.md](port-inventory.md) — module-by-module exported functions and verified `// SRC:` ledger entries.
 - [../hardware-test/README.md](../hardware-test/README.md) — local HT1 flashcart build/boot notes (development artifact; no physical-hardware pass recorded).
-- [docs/gba-hardware.md](gba-hardware.md) — upstream Mario GBA hardware checklist (structural reference; results are Mario-only).
+- [Archived hardware checklist](historical/smas/docs/gba-hardware.md) — structural reference; results are Mario-only.

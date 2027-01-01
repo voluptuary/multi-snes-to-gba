@@ -5,9 +5,8 @@
     .global _start
 _start:
     b   start
-    .space 156                  @ boot logo and, below, the checksum: tools/port/gba.py fills them in
-    .ascii "SMAS SMW"
-    .space 4
+    .space 156                  @ collection packaging supplies the logo and header checksum
+    .ascii "EARTHBOUND  "
     .ascii "TEST00"
     .byte 0x96
     .space 13

@@ -1,4 +1,4 @@
-/* mGBA as a small library for tools/port/gba_levels.py: a GBA without a window. */
+/* Headless mGBA library for the collection's cartridge checks. */
 #include <mgba/core/blip_buf.h>
 #include <mgba/core/core.h>
 #include <mgba/core/log.h>

@@ -1,6 +1,6 @@
 """Command line front end for tools.emu.
 
-    python3 -m tools.emu baserom_usa.sfc --frames 600 --press start@300 --shot out.png
+    python3 -m tools.emu build/collection/ebbr/rebuilt.sfc --frames 600 --press start@300 --shot out.png
 
 Events with an @FRAME suffix happen after that many frames have run
 (before frame FRAME+1); without one, pokes happen at frame 0 and dumps and

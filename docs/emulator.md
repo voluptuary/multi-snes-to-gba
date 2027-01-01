@@ -1,6 +1,6 @@
 # Emulator harness
 
-`tools/emu` runs the base ROMs headless in the snes9x libretro core so findings can be checked
+`tools/emu` runs verified patch rebuilds headless in the snes9x libretro core so findings can be checked
 from scripts: feed joypad input frame by frame, read and write WRAM/SRAM, stop on execute, read
 or write watchpoints, save states, and take PNG screenshots.
 
@@ -20,21 +20,22 @@ the CPU core (`s9xhooks.h`); with no watch or coverage active it costs one branc
 ```python
 from tools.emu import Emulator
 
-emu = Emulator("baserom_usa.sfc")        # one Emulator per process
-emu.run(600)                             # title screen
-emu.press("start", 4); emu.run(300)      # game select
-emu.screenshot("/tmp/select.png")
-state = emu.save_state()                 # bytes (or save_state(path))
-
-emu.write(0x700007, 1)                   # SNES addresses: SRAM $70:xxxx, WRAM $7E/$7F
-emu.u8(0x7E0100), emu.read(0x0C8000, 16) # ROM reads too (LoROM)
-emu.wram[0x100], emu.sram[7]             # raw writable memoryviews (also emu.vram)
-
-emu.load_state(state)
-emu.watch(0x700007, kind="r")            # stop when any instruction reads $70:0007
-hit = emu.run(600, buttons="right+b")    # -> Hit or None
-print(hit, hex(emu.regs()["pbpc"]))      # read $70:0007 by $03:81DF ...
+emu = Emulator("build/collection/ebbr/rebuilt.sfc")  # one Emulator per process
+try:
+    emu.watch(0xC08000)                  # native reset entry
+    hit = emu.run(3)
+    print(hit, hex(emu.regs()["pbpc"]))
+    state = emu.save_state()
+    emu.unwatch()
+    emu.run(600)
+    emu.load_state(state)
+finally:
+    emu.close()
 ```
+
+For these HiROM images, use `emu.rom` with file offsets and `emu.sram`
+with physical save offsets. The frontend's `read()` and `write()` shortcuts
+outside WRAM assume LoROM.
 
 * `run(n, buttons=None, until=None)` runs `n` frames holding `buttons` (`"a+start"`, a list,
   or a bit mask). It returns early with a `Hit` when a breaking watch fires, or `True` when
@@ -69,12 +70,10 @@ Right 7, A 8, X 9, L 10, R 11 (`tools.emu.BUTTONS`). `buttons2` is joypad 2.
 ## Command line
 
 ```bash
-python3 -m tools.emu baserom_usa.sfc --frames 1000 --press start@600 --press start@900 \
-    --shot 750:/tmp/select.png --shot /tmp/end.png --dump 7E0100:16 --dump-sram 0:16
-python3 -m tools.emu baserom_usa.sfc --break w:700007    # first write to SRAM $70:0007
-python3 -m tools.emu baserom_usa.sfc --poke-sram 7:01@700 --reset 700 --dump-sram 0:16@760
-python3 -m tools.emu baserom_usa.sfc --frames 1200 --press start@600 --watch r:0C8000-0C80FF \
-    --coverage /tmp/cov.npy
+rom=build/collection/ebbr/rebuilt.sfc
+python3 -m tools.emu "$rom" --frames 3 --break x:C08000
+python3 -m tools.emu "$rom" --frames 1000 --press start@600 \
+    --shot build/end.png --dump 7E0100:16 --dump-sram 0:16
 ```
 
 `--press BTN@F` holds for 2 frames (`@F+N` for N frames, `@F-G` for a range). Events with
@@ -86,7 +85,6 @@ stops at the first hit and prints the registers. `-h` lists everything.
 ## Limitations
 
 * Frames run at roughly 1400 per second (rendering on, one core); coverage costs about 30 %.
-* The USA ROM runs at 60 Hz, EUR at 50 Hz (picked from the header).
 * Watches do not see HDMA table reads from direct memory pointers, writes to WRAM through
   `$2180` or DMA into WRAM, or SPC700 / APU activity. Instructions that cross a 4 KB block
   fetch their operands through the read path and are then also flagged `READ`.
@@ -95,22 +93,6 @@ stops at the first hit and prints the registers. `-h` lists everything.
   the sound ports with their times. Save states from this build are ordinary snes9x states, but the watch,
   log and coverage settings are not part of them.
 
-## Checking the static trace against execution
-
-`tools/emu_coverage.py <region> [frames]` runs the game (by default 40,000 frames of
-the attract demos, no input), records which ROM bytes execute, and prints `code`
-lines for executed code that `build/<region>/trace.pkl` does not cover, with the
-register widths the CPU used. Those lines live in `config/<region>/61_emu_coverage.cfg`;
-append new output there, regenerate, and repeat until it prints nothing. It also
-flags immediate operands the trace decoded at a different width from the one the
-CPU used. After this round, every byte the attract demos execute is traced in both
-regions, and the roughly 3,900 executed immediate operands per region all have the
-width the CPU used.
-
-## Looking at graphics
-
-`tools/gfx_render.py` renders ROM tile graphics (2bpp or 4bpp) to a PNG, with a grey ramp, a
-palette from the ROM, or a CGRAM dump taken from the emulator while the game shows the matching
-character (`python3 tools/gfx_render.py --help`). `tools/checks/unused_gfx_reads.py` puts read
-and DMA watches on the unused graphics ranges during scripted play of each game and prints the
-reading address of any hit. Images are for checking only and are not committed.
+For the port's live-call and linked comparisons, use `make collection-check`
+and see the [acceptance checklist](collection-checklist.md). The regional
+LoROM coverage and graphics tools are [archived](historical/smas/tools/).

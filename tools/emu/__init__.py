@@ -1,7 +1,7 @@
 """Headless SNES emulator harness (snes9x libretro core + ctypes frontend).
 
     from tools.emu import Emulator
-    emu = Emulator("baserom_usa.sfc")
+    emu = Emulator("build/collection/ebbr/rebuilt.sfc")
     emu.run(600)
     emu.screenshot("select.png")
 
