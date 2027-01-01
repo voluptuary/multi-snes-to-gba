@@ -25,3 +25,9 @@ Composed caller probes: $C269EF on both titles, EBBR $F89A2E, $F8CBB4,
 $F8CBC2 and EBGSB $F3B890, $F3B89E passed 512 isolated comparisons each.
 All seven corrupted caller returns were rejected. Fixed-D probes only;
 no linked caller or gameplay gain claimed.
+
+Bounded record callers on both patches: $C10301, $C104B5, $C11383 and
+$C3E7E3 passed 1,040 isolated comparisons per title; $C104D8 passed 1,024
+per title. All ten corrupted X controls failed. The chain and its wrapper
+cover zero through eight nodes, not arbitrary gameplay lists. No new
+linked coverage is inferred.

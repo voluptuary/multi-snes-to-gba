@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from tools.disasm.hirom import offset, trace
 from tools.port import engineering_rules as rules
+from tools.port import record_contracts as records
 from tools.port.native_calls import CallGraph
 from tools.port.native_leaf import UnsupportedLeaf
 from tools.port.routine_probe import ProbeError
@@ -26,6 +27,57 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_record_lookup_rejects_changed_branches_and_aliases(self):
+        from types import SimpleNamespace
+        leaf = SimpleNamespace(frameless=True, bare=False, ret="RTS")
+        ops = [("LDA","abs",0x8958), ("CMP","immm",65535), ("BNE","rel8",5),
+               ("LDA","immm",0), ("BRA","rel8",19), ("LDA","abs",0x8958),
+               ("ASL","imp",0), ("TAX","imp",0), ("LDA","absx",0x88e4),
+               ("LDY","immx",82), ("JSL","absl",0xc00100), ("TAX","imp",0),
+               ("LDA","absx",0x865e), ("RTS","imp",0)]
+        code = [(i,*op) for i,op in enumerate(ops)]
+        with patch.object(records, "product"):
+            layout = records.recognize(None, leaf, code)
+            self.assertTrue(layout.guarded)
+            self.assertEqual(layout.slots[layout.records+7], 0x865e+7*82)
+            for i in (1,2,3,4,5,8,9):
+                bad = list(code)
+                bad[i] = (*code[i][:3], code[i][3]+1)
+                self.assertIsNone(records.recognize(None, leaf, bad))
+            for base in (0x88e3, 0x88e4, 0x8959):
+                bad = list(code)
+                bad[12] = (*code[12][:3], base)
+                with self.assertRaisesRegex(UnsupportedLeaf, "alias"):
+                    records.recognize(None, leaf, bad)
+
+    def test_chain_guards_preserve_frame_even_on_late_failure(self):
+        for packed in (False, True):
+            count = (4 if packed else 8)+40+16+1
+            layout = records.Layout(packed, "chain", False, 0x89d4, tuple(range(count)))
+            code = layout.emit("uint16_t probe(uint16_t first, uint16_t second, uint16_t third, uint16_t *out)")
+            with TemporaryDirectory() as tmp:
+                so = Path(tmp)/"test.so"
+                run(["cc", "-shared", "-fPIC", "-Werror", "-Wall", "-Wextra", "-x", "c",
+                     "-o", so, "-"], input="#include <stdint.h>\n"+code, text=True, check=True)
+                call = CDLL(str(so)).probe
+                call.restype = c_uint16
+                call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+                for a, words in layout.invalid():
+                    initial = [0x1d00, 0xbeef, 0xc3, *words]
+                    out = (c_uint16*len(initial))(*initial)
+                    self.assertEqual(call(a, 2, 3, out), 65535)
+                    self.assertEqual(list(out), initial)
+                # Eight nodes and an odd selector exercise the upper packed byte.
+                words = [0xffff]*count
+                words[3 if packed else 7] = 0x07ff if packed else 7
+                words[layout.records+35] = 0
+                for i in range(7):
+                    words[layout.nodes+2*i+1] = i+1
+                out = (c_uint16*(count+3))(0x1d00, 0xbeef, 0xc3, *words)
+                self.assertEqual(call(7, 2, 3, out), 1)
+                self.assertEqual(out[:3], [0x89d4+7*45, 0x8650+7*82, 1])
+                self.assertEqual(out[3+layout.nodes:3+layout.nodes+16:2], [0]*8)
+
     def test_composed_calls_share_slots_and_preserve_status(self):
         # LDA D+27; JSR increment-and-store; JSL add shared word; STA D+29.
         body = "a5 1b 20 30 01 22 50 01 c0 85 1d 6b"

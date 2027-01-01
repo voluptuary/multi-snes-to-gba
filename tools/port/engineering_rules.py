@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.port.native_calls import CallGraph
+from tools.port import record_contracts
 from tools.port.native_leaf import UnsupportedLeaf, lower, scalar_code
 from tools.port.routine_probe import ProbeError, PROBE_D, source_calls
 from tools.port.recompile import native_result
@@ -398,13 +399,32 @@ class ComposedRule(Rule):
                 + self.signature + "\n{\n    return "+name+"_control(first, second, third, out) ^ 65535u;\n}\n")
 
 
+@dataclass(frozen=True)
+class RecordRule(ComposedRule):
+    layout: record_contracts.Layout = None
+
+    def negative(self, answer):
+        # Corrupt the successful result only; invalid inputs must still reject atomically.
+        return self.render(answer).replace("out[0]=", "out[0]=65535u ^ ")
+
+
 def compose(calls, address, size, edges):
-    """Link a straight-line caller against the scalar compiler's checked call DAG."""
+    """Compose bounded record paths or link a straight-line caller to its scalar DAG."""
     leaf = calls.scan(address)
-    if (leaf.end != address+size or not leaf.frameless or leaf.entry_m != (16,)
+    if (leaf.end != address+size or leaf.entry_m != (16,)
             or len(leaf.exits) != 1 or not edges or set(calls.edges[address].values()) != set(edges)):
         raise UnsupportedLeaf("caller extent or ABI")
     code = scalar_code(calls.image, leaf)
+    if size in (10, 22, 35, 107):
+        layout = record_contracts.recognize(calls, leaf, code)
+        if layout:
+            body = layout.emit(leaf.signature.replace("leaf_", "rule_"))
+            return RecordRule(address, leaf.ret, False, tuple(code),
+                              tuple((v, False) for v in layout.slots),
+                              sites=tuple(sorted(calls.edges[address].items())), layout=layout,
+                              digest=sha256(body.encode()).hexdigest(), body=body)
+    if not leaf.frameless or size > 64:
+        raise UnsupportedLeaf("unsupported caller frame or size")
     slots, children, definitions = set(), {}, {}
 
     def include(child):
@@ -462,7 +482,7 @@ def discover(image, graph, rows, rejected=None):
     for address, size, _, edges, _, status, _ in rows:
         if status not in ("untested", "needs framework"):
             continue
-        if edges != "[]" and size and size <= 64 and len(calls.contracts[address]) == 1:
+        if edges != "[]" and size and (size <= 64 or size == 107) and len(calls.contracts[address]) == 1:
             try:
                 yield compose(calls, address, size, json.loads(edges))
                 continue
@@ -513,6 +533,11 @@ def verify(folder, game, image, rule, code):
     events = []
     edges = (0, 1, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x61, 0x62, 0xa55a)
     cases = 128 if rule.fill else 512
+    if isinstance(rule, RecordRule):
+        cases = 1040 if rule.layout.guarded or rule.layout.kind == "chain" else 1024
+        for a, words in rule.layout.invalid():
+            if native_result(machine, name, a, 4, 5, words, PROBE_D, 0xc3) != (65535, PROBE_D, 0xbeef, 0xc3, *words):
+                raise ProbeError(f"{game} {name}: record guard failed")
     if isinstance(rule, ListRule):
         cases = 2048
         for head, link in ((32, 65535), (32767, 65535), (0, 0), (31, 31)):
@@ -548,6 +573,8 @@ def verify(folder, game, image, rule, code):
                 base, length, _ = rule.fill
                 locations = list(range(base-2, base+length+2, 2))
             inputs = tuple(rng.randrange(65536) for _ in locations)
+            if isinstance(rule, RecordRule):
+                a, inputs = rule.layout.sample(n, a, inputs)
             if isinstance(rule, ListRule):
                 inputs = (head, a if 512 <= n < 1024 else inputs[1], inputs[2] | 32768)
             if rule.countdown:

@@ -20,6 +20,10 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
         abi["preconditions"] = rule.preconditions
     if isinstance(rule, rules.ComposedRule):
         abi.update(fixed_d=rules.PROBE_D, call_sites=rule.sites, composition=rule.digest)
+    if isinstance(rule, rules.RecordRule):
+        abi.update(layout=rule.layout.kind, packed=rule.layout.packed, forwarded=rule.layout.forwarded,
+                   sentinel=rule.layout.guarded or rule.layout.kind == "chain",
+                   preconditions="Active selector and mapped index 0..7; chains acyclic, nodes 0..7, end $FFFF.")
     stem = f"port/probes/engineering/{rule.lane}_{rule.start:06x}_{'_'.join(games)}"
     git("read-tree", parent, cwd=folder)
     for ext, content in ((".c", "#include <stdint.h>\n"+code), (".json", json.dumps(abi, indent=2)+"\n")):

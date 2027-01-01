@@ -27,7 +27,7 @@ RECIPES = "port/recipes.json"
 LANES = ("free", "codex", "opencode")
 
 
-def contracts(gaps=None):
+def contracts(gaps=None, accepted=()):
     groups = {}
     blockers = {}
     for game, image in batch.verified_images():
@@ -45,9 +45,19 @@ def contracts(gaps=None):
     result = {}
     for rule, games in groups.items():
         key = sha256(repr((rule, games)).encode()).hexdigest()
+        if key in accepted:
+            continue
         for game in games:
-            result[blockers[game, rule.start]] = dict(id=key, inputs=rule.inputs, outputs=rule.outputs,
-                                                       prompt=rule.prompt(""), local=rule.local_answer())
+            blocker = blockers[game, rule.start]
+            local = rule.local_answer()
+            if blocker in result and result[blocker]["id"] != key:
+                # The same unresolved call site can require different layouts per title.
+                if not local or not result[blocker]["local"]:
+                    raise RuntimeError("ambiguous model contract: "+blocker)
+                result[blocker].setdefault("variants", {})[key] = local
+                continue
+            result.setdefault(blocker, dict(id=key, inputs=rule.inputs, outputs=rule.outputs,
+                                            prompt="" if local else rule.prompt(""), local=local))
     return result
 
 
@@ -201,15 +211,33 @@ def gates(tree, log, collection=False):
     return verified(tree)
 
 
-def integrate(base, key, answer, before, log):
+def check_local_gains(tree, keys, gains):
+    """A successful sibling must not conceal a missing or blocked local recipe."""
+    replay = tree / "build/routine-batch/replay.sqlite"
+    with sqlite3.connect(replay.as_uri()+"?mode=ro", uri=True) as db:
+        for key in keys:
+            row = db.execute("select games,address,evidence from engineering "
+                             "where id=? and status='probe passed'", (key,)).fetchone()
+            if not row:
+                raise ValueError("missing local comparison: "+key)
+            games, address, evidence = row
+            titles = set(games.split(","))
+            if set(json.loads(evidence)) != titles or not all((g, address) in gains for g in titles):
+                raise ValueError("missing local coverage gain: "+key)
+
+
+def integrate(base, key, answer, before, log, *, local_batch=None):
+    additions = local_batch if local_batch is not None else {key: answer}
     with checkout(base) as tree:
         path = tree / RECIPES
         recipes = json.loads(path.read_text())
-        if key in recipes:
+        if recipes.keys() & additions.keys():
             raise ValueError("already integrated")
-        recipes[key] = answer
+        recipes.update(additions)
         path.write_text(json.dumps(recipes, indent=2, sort_keys=True)+"\n")
         after = gates(tree, log)
+        if local_batch is not None:
+            check_local_gains(tree, additions, after-before)
         if not before < after:
             replay = tree / "build/routine-batch/replay.sqlite"
             with sqlite3.connect(replay.as_uri()+"?mode=ro", uri=True) as evidence:
@@ -220,7 +248,8 @@ def integrate(base, key, answer, before, log):
         if git("status", "--porcelain", cwd=tree) != "M "+RECIPES:
             raise ValueError("unexpected diff")
         git("add", "--", RECIPES, cwd=tree)
-        git("commit", "-m", "Verify bounded recipe "+key, cwd=tree)
+        git("commit", "-m", "Verify bounded recipe "+key if len(additions) == 1
+            else f"Verify {len(additions)} local bounded recipes", cwd=tree)
         candidate = git("rev-parse", "HEAD", cwd=tree)
         with MERGE:
             parent = git("rev-parse", BRANCH)
@@ -230,6 +259,8 @@ def integrate(base, key, answer, before, log):
                 git("cherry-pick", candidate, cwd=merge)
                 merged = gates(merge, log, collection=True)
                 current = verified(ROOT)
+                if local_batch is not None:
+                    check_local_gains(merge, additions, merged-current)
                 if not current < merged or not after <= merged:
                     raise ValueError("coverage loss during merge")
                 revision = git("rev-parse", "HEAD", cwd=merge)
@@ -415,7 +446,7 @@ def import_history(db, path):
 
 def pending_contracts(gaps=None):
     accepted = json.loads(git("show", BRANCH+":"+RECIPES))
-    return {k: row for k, row in contracts(gaps).items() if row["id"] not in accepted}
+    return contracts(gaps, accepted)
 
 
 def audit_contracts(*, publish=False):
@@ -493,16 +524,22 @@ def doctor():
 def local_pass(db, pending):
     while True:
         cards = [json.loads(line) for line in (OUT / "task-cards.jsonl").read_text().splitlines()]
-        item = claim(db, "local", cards, time.time(), pending)
-        if not item:
+        claimed, additions = [], {}
+        while item := claim(db, "local", cards, time.time(), pending):
+            key = item[0]["blocker"]
+            contract = pending[key]
+            claimed.append(key)
+            additions[contract["id"]] = contract["local"]
+            additions.update(contract.get("variants", {}))
+            print("local verification:", key, flush=True)
+        if not claimed:
             return
-        key = item[0]["blocker"]
-        contract = pending[key]
-        print("local verification:", key, flush=True)
-        revision = integrate(git("rev-parse", BRANCH), contract["id"], contract["local"],
-                             verified(ROOT), OUT / "local.log")
-        finish(db, key, "verified", revision=revision)
-        del pending[key]
+        first = next(iter(additions))
+        revision = integrate(git("rev-parse", BRANCH), first, additions[first],
+                             verified(ROOT), OUT / "local.log", local_batch=additions)
+        for key in claimed:
+            finish(db, key, "verified", revision=revision)
+            del pending[key]
 
 
 def run(once):

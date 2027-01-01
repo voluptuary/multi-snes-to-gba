@@ -338,3 +338,12 @@ $F3:B890	eb_ebgsb_rule_f3b890_probe	16	16	$7E	$F3	verified
 # RTL M16. Final D+$24 load sets NZ, CV from previous addition.
 $F8:CBC2	eb_ebbr_rule_f8cbc2_probe	16	16	$7E	$F8	verified
 $F3:B89E	eb_ebgsb_rule_f3b89e_probe	16	16	$7E	$F3	verified
+# Both patches, isolated D=$1D00, M16/X16 exit. Active selector and record 0..7.
+# RTS pointer: N set, Z clear; CV clear except sentinel sets C and preserves V.
+$C1:0301	eb_both_rule_c10301_probe	16	16	$7E	$C1	verified
+# RTS fields: NZ from value, V preserved, C clear except guarded $FFFF bypass.
+$C1:04B5	eb_both_rule_c104b5_probe	16	16	$7E	$C1	verified
+$C1:04D8	eb_both_rule_c104d8_probe	16	16	$7E	$C1	verified
+# RTS wrapper and RTL chain: C set, V clear, PLD clears NZ at probe D.
+$C1:1383	eb_both_rule_c11383_probe	16	16	$7E	$C1	verified
+$C3:E7E3	eb_both_rule_c3e7e3_probe	16	16	$7E	$C3	verified

@@ -77,6 +77,21 @@ are visible to the next call. Recursive, unresolved, externally DP-dependent
 or incompatible children are not admitted. A short accumulator return is
 probe-only and cannot silently become an M16 callee.
 
+Record callers have a separate bounded path. The recognizer checks the
+branch displacements, selector helper or inline word lookup, low-byte
+multiply path and complete field or chain operation. EBBR uses packed
+bytes and EBGSB uses words. The probe crosses selectors and mapped records
+0..7 with all 16 NVZC inputs. The chain case also checks the private
+D-2 word, empty lists, paths up to eight nodes and the $FFFF bypass.
+The load-and-forward wrapper must resolve to the same checked framed
+operation. Cycles and invalid active indices reject before any output
+write; this guard is a probe constraint, not a gameplay behavior.
+
+Local verification batches currently claimable cards, retaining distinct
+per-title recipes for a shared blocker. Both candidate and merge replay
+must show a new verified entry for every title of every added recipe.
+After integration the scheduler rereads the cards for newly exposed work.
+
 Composed recipes store a digest, not executable code. Replay regenerates
 the caller and private helpers and compares the complete call to each
 applicable source image, including a corrupted caller return control. The

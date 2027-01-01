@@ -11,6 +11,36 @@ from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
+    def test_local_batch_keeps_distinct_layouts_and_follows_new_dependencies(self):
+        pending = {"3": dict(id="packed", local={"a": "1"}, variants={"word": {"a": "2"}}),
+                   "1": dict(id="parent", local={"a": "3"})}
+        cards = self.root/"task-cards.jsonl"
+        cards.write_text(json.dumps(self.cards[2]))
+        batches = []
+        def gate(*args, local_batch):
+            batches.append(local_batch)
+            cards.write_text(json.dumps(self.cards[0]))
+            return "revision"
+        with patch.object(lanes, "git"), patch.object(lanes, "verified"), \
+                patch.object(lanes, "integrate", side_effect=gate):
+            lanes.local_pass(self.db, pending)
+        self.assertEqual(batches, [{"packed": {"a": "1"}, "word": {"a": "2"}}, {"parent": {"a": "3"}}])
+        self.assertFalse(pending)
+
+    def test_local_batch_cannot_hide_a_missing_title_or_recipe(self):
+        directory = self.root/"build/routine-batch"
+        directory.mkdir(parents=True)
+        with sqlite3.connect(directory/"replay.sqlite") as db:
+            db.execute("create table engineering(id, games, address, evidence, status)")
+            db.execute("""insert into engineering values
+                       ('k','one,two',1,'{"one":{},"two":{}}','probe passed')""")
+        gains = {("one", 1), ("two", 1)}
+        lanes.check_local_gains(self.root, ["k"], gains)
+        with self.assertRaisesRegex(ValueError, "coverage gain"):
+            lanes.check_local_gains(self.root, ["k"], {("one", 1)})
+        with self.assertRaisesRegex(ValueError, "comparison"):
+            lanes.check_local_gains(self.root, ["k", "absent"], gains)
+
     def test_gap_audit_ranks_missing_only_without_dispatch(self):
         (self.root/"task-cards.jsonl").write_text("\n".join(map(json.dumps, self.cards)))
         def inventory(gaps):
