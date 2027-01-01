@@ -21,7 +21,7 @@ import time
 from tools.disasm.opcodes import TERMINATORS
 from tools.port.earthbound_profile import analyze
 from tools.port import engineering_rules, probe_cache
-from tools.port.engineering_queue import Engineering, commit_probe
+from tools.port.engineering_queue import Engineering, RecipeMismatch, commit_probe
 from tools.port.check_transfers import check_transfer
 from tools.port.check_sprite_source import check as check_sprite_source
 from tools.port.native_transfer import Transfer, discover_transfers, save_bindings
@@ -607,10 +607,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engineering", action="store_true",
                         help="run bounded compiler and hardware controls without model calls")
+    parser.add_argument("--candidate", help="verify this new recipe first during private replay")
     mode = parser.add_mutually_exclusive_group(required=True)
     for option in ("preflight", "inventory", "replay"):
         mode.add_argument("--"+option, action="store_true")
     args = parser.parse_args()
+    if args.candidate and not args.replay:
+        parser.error("--candidate requires --replay")
     engineering_enabled = args.engineering or args.replay
     OUT.mkdir(parents=True, exist_ok=True)
     lock = (OUT / "lock").open("a")
@@ -692,7 +695,7 @@ def main():
             print(f"Inventory status: {OUT / 'inventory-status.md'} (STATUS.md unchanged)", flush=True)
             return
         if engineering:
-            engineering.replay(workers=probe_workers())
+            engineering.replay(workers=probe_workers(), first=args.candidate)
         for game, image in images.items():
             process(db, ref, game, image, plans[game][0], plans[game][2])
         routine_blocked = db.execute("select count(*) from routines where status='blocked'").fetchone()[0]
@@ -718,6 +721,10 @@ def main():
             report(None, note)
         if isinstance(error, KeyboardInterrupt):
             return 130
+        if isinstance(error, RecipeMismatch) and error.key == args.candidate:
+            (OUT / "candidate-error.json").write_text(json.dumps([error.key, str(error)]))
+            print(note, file=sys.stderr)
+            return 3
         if isinstance(error, (RuntimeError, ValueError, OSError, sqlite3.DatabaseError, subprocess.SubprocessError)):
             print(note, file=sys.stderr)
             return 2  # Never restart through a failed gate or storage error.

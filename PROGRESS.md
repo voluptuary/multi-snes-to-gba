@@ -106,3 +106,17 @@ branch and the scheduler's completed replay. Verified 471/1,929 entries
 327 dynamic nested-call gaps including zero mixed. The linked inventory
 remains 38 entries. The history rewrite preserved all tracked file trees;
 the Mario-only archive is separate from these results.
+
+Fresh fork checkpoint: with the two local source images, two loose BPS
+files, an unrelated 240x160 RGB splash and the pinned host tools, a clean
+clone reproduced both byte-identical rebuilds. Its 471 isolated pairs,
+case counts (1,183,299 total), Thumb hashes and 38 linked IDs matched the
+deployed inventory exactly. A second clone passed `automation setup` with
+199 active recipes, 92/235 fixed cards and 327 dynamic nested gaps.
+Mode 3 matched the supplied splash at frame 360 with zero different pixels.
+The development links passed 3,760 and 1,410 frame comparisons respectively.
+No model credentials, copied queue, probe cache or scene cache were required.
+
+Private first-candidate regression: an intentionally incorrect $C09907
+recipe failed against EBBR before replaying the accepted recipes. This was
+a rejection test, not an additional verified routine.

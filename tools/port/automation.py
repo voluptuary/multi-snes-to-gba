@@ -228,17 +228,28 @@ def verified(folder):
         return {(game, address) for game, address, _ in rows}
 
 
-def gates(tree, log, collection=False):
+def gates(tree, log, collection=False, *, candidate=None):
     env = os.environ.copy()
     for key in ("EARTHBOUND", "TEBC_PATCHES"):
         env.pop(key, None)  # checkout staged the selected inputs under their canonical names
+    replay = [sys.executable, "-m", "tools.port.routine_batch", "--replay"]
+    if candidate:
+        replay.extend(["--candidate", candidate])
     with log.open("ab") as stream:
         for command in (["make"], ["make", "-C", "port", "contracts"], ["git", "diff", "--check", "HEAD"],
+                        *([replay] if candidate else []),
                         [sys.executable, "-m", "unittest", "discover", "-s", "tools/port", "-t", "."],
                         *([["make", "collection-check"]] if collection else []),
-                        [sys.executable, "-m", "tools.port.routine_batch", "--replay"]):
-            subprocess.run(command, cwd=tree, env=env, check=True, stdout=stream, stderr=subprocess.STDOUT,
-                           timeout=5400)
+                        *([] if candidate else [replay])):
+            try:
+                subprocess.run(command, cwd=tree, env=env, check=True, stdout=stream, stderr=subprocess.STDOUT,
+                               timeout=5400)
+            except subprocess.CalledProcessError as exc:
+                if command is replay and candidate and exc.returncode == 3:
+                    key, error = json.loads((tree / "build/routine-batch/candidate-error.json").read_text())
+                    if key == candidate:
+                        raise ValueError(error) from exc
+                raise
     return verified(tree)
 
 
@@ -266,7 +277,7 @@ def integrate(base, key, answer, before, log, *, local_batch=None):
             raise ValueError("already integrated")
         recipes.update(additions)
         path.write_text(json.dumps(recipes, indent=2, sort_keys=True)+"\n")
-        after = gates(tree, log)
+        after = gates(tree, log, candidate=key if local_batch is None else None)
         if local_batch is not None:
             check_local_gains(tree, additions, after-before)
         if not before < after:
@@ -401,12 +412,21 @@ def pause(db, lane, due, reason):
 
 
 def call(db, lane, model, prompt, home):
+    start = time.monotonic()
     with db:
         row = db.execute("insert into calls values(?,?,0,?,'running')",
                          (model, lane, time.time())).lastrowid
-    state, detail = request(lane, model, prompt, home)
-    with db:
-        db.execute("update calls set outcome=? where rowid=?", (state, row))
+    state = "interrupted"
+    category = ""
+    try:
+        state, detail = request(lane, model, prompt, home)
+    except workers.TemporaryFailure as error:
+        state, detail = "transport", 120
+        category = str(error)
+    finally:
+        with db:
+            db.execute("update calls set outcome=? where rowid=?", (state, row))
+        print(lane, model, state, f"{time.monotonic()-start:.1f}s", category, flush=True)
     return state, detail
 
 
@@ -460,12 +480,12 @@ def attempt(db, lane, item, home, models):
         prompt += "\nPrevious result: "+diagnostic
     # request() already creates an isolated, restricted worker worktree.
     state, detail = call(db, lane, model, prompt, home)
-    if state in ("limit", "timeout", "transient", "disabled"):
+    if state in ("limit", "timeout", "empty", "transport", "transient", "disabled"):
         delay = float(detail) if state != "disabled" else 900
         route = model if lane == "free" else lane
         pause(db, route, time.time()+delay, state)
-        # A throttled free model does not own the other free models' quota.
-        finish(db, blocker, state, 1 if lane == "free" and state == "limit" else delay)
+        # Retry through another available free model, never a second account.
+        finish(db, blocker, state, 1 if lane == "free" else delay)
         return
     if state != "answer":
         finish(db, blocker, state)
@@ -498,9 +518,6 @@ def loop(lane, once, stop):
                 stop.set()
                 finish(db, item[0]["blocker"], "infrastructure: "+type(exc).__name__, delay=60)
                 raise
-            except workers.TemporaryFailure:
-                pause(db, lane, time.time()+120, "transport error")
-                finish(db, item[0]["blocker"], "transport error", delay=120)
             except (ValueError, RuntimeError) as exc:
                 reason = type(exc).__name__
                 if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):

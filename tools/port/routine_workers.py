@@ -48,12 +48,24 @@ def opencode_caps(refresh=False):
 class TemporaryFailure(Exception):
     """Transport/CLI failure, not a functional failure of a worker proposal."""
 
+    def __init__(self, category, code=None):
+        # Never propagate raw CLI output (may include a prompt or login data).
+        if category not in {"output-limit", "discovery-exit", "worker-exit", "catalog",
+                            "permissions-json", "preflight-timeout", "network", "provider-error"}:
+            category = "transport"
+        super().__init__(category + (f" exit={code}" if type(code) is int else ""))
+
 
 def launch(folder, env, args, timeout=30):
     cmd = [CLI]
     if opencode_caps().get("standalone"):
         cmd.append("--standalone")
-    return run_cli(folder, env, cmd + list(args), timeout)
+    try:
+        return run_cli(folder, env, cmd + list(args), timeout)
+    except subprocess.TimeoutExpired as error:
+        if args[0] == "run":
+            raise
+        raise TemporaryFailure("preflight-timeout") from error
 
 
 def run_cli(folder, env, command, timeout):
@@ -76,19 +88,19 @@ def run_cli(folder, env, command, timeout):
                     break
                 data.extend(chunk)
                 if len(data) > 2*1024*1024:
-                    raise TemporaryFailure("excessive CLI output")
+                    raise TemporaryFailure("output-limit")
         code = proc.wait(timeout=max(0, deadline-time.monotonic()))
         output = data.decode(errors="replace")
         if code:
             # Still honor provider reset/login errors on an unsuccessful exit,
             # but never accept a partial answer or diagnostic as C.
             if "run" not in command and "exec" not in command:
-                detail = output.strip().splitlines()[-1] if output.strip() else f"exit {code}"
-                raise TemporaryFailure(f"CLI discovery failed: {detail[:500]}")
+                raise TemporaryFailure("discovery-exit", code)
             state, _ = codex.classify(output) if "exec" in command else classify(output)
             if state not in ("disabled", "limit", "refused"):
-                detail = output.strip().splitlines()[-1] if output.strip() else f"exit {code}"
-                raise TemporaryFailure(f"worker process failed: {detail[:500]}")
+                if re.search(r"(?i)network|connection|timed out|unreachable|socket|dns", output):
+                    raise TemporaryFailure("network", code)
+                raise TemporaryFailure("provider-error" if state == "transient" else "worker-exit", code)
         return output
     finally:
         proc.stdout.close()
@@ -126,7 +138,7 @@ def subscription(folder, env):
         catalog = set(launch(folder, env, ["models"]).splitlines())
         return {model for model in GPT if model.split("#")[0] in catalog}, ""
     except (ValueError, KeyError, TypeError, AttributeError) as error:
-        raise TemporaryFailure("cannot read OpenAI login or catalog") from error
+        raise TemporaryFailure("catalog") from error
 
 
 def permissions(folder, env):
@@ -134,7 +146,7 @@ def permissions(folder, env):
     try:
         agents = json.loads(launch(folder, env, ["debug", "agents"]))
     except ValueError as error:
-        raise TemporaryFailure("malformed permissions response") from error
+        raise TemporaryFailure("permissions-json") from error
     rules = next(a for a in agents if a["id"] == "build")["permissions"]
     start = max(i for i, rule in enumerate(rules) if rule == expected[0])
     if rules[start:start+4] != expected or any(r["effect"] != "deny" for r in rules[start+4:]):
@@ -266,7 +278,7 @@ def proposal(folder, model, title, prompt, code="", *, codex_home=None):
         if edited != code:
             answer = edited
         if not answer:
-            return "timeout", 120
+            return "empty", 120
         return "answer", answer
 
 

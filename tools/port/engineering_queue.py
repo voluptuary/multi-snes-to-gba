@@ -110,6 +110,13 @@ def compare_title(game, rule, code, answer):
                        images[game], rule, code, answer)
 
 
+class RecipeMismatch(RuntimeError):
+    """A specific recipe disagreed with a source call, not a broken harness."""
+    def __init__(self, key, title, error):
+        super().__init__(f"{title} recipe comparison failed: {error}")
+        self.key = key
+
+
 class Engineering:
     """Replay accepted bounded recipes through the source comparison only."""
     def __init__(self, db, ref, images, candidates, worktree, bounded, git, report):
@@ -174,11 +181,16 @@ class Engineering:
                             json.dumps(evidence), revision, key))
         print(title, "recipe replay", "failed" if error else "verified", error or revision, flush=True)
         if error:
-            raise RuntimeError(f"{title} recipe comparison failed: {error}")
+            raise RecipeMismatch(key, title, error)
 
-    def replay(self, workers=1):
+    def replay(self, workers=1, first=None):
         jobs = [(key, answer) for key, answer in self.db.execute("select id,answer from recipes order by id")
                 if key in self.tasks]
+        if first is not None:
+            if first not in dict(jobs):
+                raise RuntimeError("candidate missing from replay")
+            self.verify(first, *self.tasks[first], dict(jobs)[first])
+            jobs = [(key, answer) for key, answer in jobs if key != first]
         if workers == 1 or not jobs:
             for key, answer in jobs:
                 self.verify(key, *self.tasks[key], answer)

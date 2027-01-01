@@ -326,6 +326,11 @@ or 8 outputs below that tier, and weight routine work 4:1:1 in favor of
 Iceman (`EB_ICEMAN_WEIGHT`, reservations in the last five hours). These
 are scheduling preferences, not estimates of provider quotas. Cooldowns
 exclude the affected free model before selection.
+The lane log reports elapsed time and a sanitized category, never raw CLI
+output. `timeout` means the 150-second worker deadline; `empty` means no
+usable answer. `transport` covers CLI/discovery errors (see the category
+and exit code). All keep the reservation but do not count as a functional
+failure. A free model's transport error does not suspend the other two.
 
 OpenCode ChatGPT OAuth and Codex ChatGPT device login use distinct lanes.
 No alternate Codex home or API keys. Unsupported cards
@@ -353,6 +358,10 @@ The scheduler rechecks a low live balance after five minutes, without
 shortening explicit provider retry delays.
 
 Workers supply bounded expressions, not executable patches or tests.
+The private replay checks a model's new recipe first. Only a source
+mismatch attributed to that specific new key is returned for correction.
+Failures in accepted recipes, controls, builds or merge replay still stop
+the run. A passing candidate still needs the entire replay and merge gates.
 The trusted renderer and replay compare native Thumb with patched SNES
 code and reject negative controls. Integration requires a strict increase
 in verified title/address pairs without losses, then serialized rechecking

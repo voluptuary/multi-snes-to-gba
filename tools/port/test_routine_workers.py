@@ -54,8 +54,12 @@ class WorkerTransport(TestCase):
             output = '{"type":"error","error":{"status":429,"message":"usage limit"}}'
             raw = workers.run_cli(Path(tmp), {}, [sys.executable, "-c", f"print({output!r})", "run"], 5)
             self.assertEqual(workers.classify(raw), ("limit", 900))
-            with self.assertRaises(workers.TemporaryFailure):
+            with self.assertRaisesRegex(workers.TemporaryFailure, "worker-exit exit=9"):
                 workers.run_cli(Path(tmp), {}, [sys.executable, "-c", "raise SystemExit(9)", "run"], 5)
+            with self.assertRaises(workers.TemporaryFailure) as error:
+                workers.run_cli(Path(tmp), {}, [sys.executable, "-c",
+                    "print('network unavailable credential=private');raise SystemExit(2)", "run"], 5)
+            self.assertEqual(str(error.exception), "network exit=2")
             with self.assertRaises(subprocess.TimeoutExpired):
                 workers.run_cli(Path(tmp), {}, [sys.executable, "-c",
                                  "import time; time.sleep(3)", "run"], .1)

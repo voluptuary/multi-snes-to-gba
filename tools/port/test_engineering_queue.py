@@ -281,8 +281,11 @@ class RecipeReplay(TestCase):
                                     worktree, bounded, Mock(return_value="parent"), Mock())
             key = next(iter(run.tasks))
             db.execute("insert into recipes values(?,?)", (key, answer))
-            with self.assertRaisesRegex(RuntimeError, "recipe comparison failed"):
-                run.replay()
+            with self.assertRaisesRegex(RuntimeError, "candidate missing"):
+                run.replay(first="missing")
+            with self.assertRaisesRegex(queue.RecipeMismatch, "recipe comparison failed") as error:
+                run.replay(first=key)
+            self.assertEqual(error.exception.key, key)
         publish.assert_not_called()
         self.assertEqual(db.execute("select count(*) from recipes").fetchone(), (0,))
         db.close()

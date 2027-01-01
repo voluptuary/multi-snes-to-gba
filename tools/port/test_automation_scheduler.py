@@ -11,6 +11,33 @@ from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
+    def test_transport_failure_is_recorded_without_leaking_or_pausing_other_models(self):
+        item = lanes.claim(self.db, "free", self.cards, 0)
+        with patch.object(lanes, "git"), patch.object(lanes, "verified"), \
+                patch.object(lanes, "request", side_effect=lanes.workers.TemporaryFailure("secret", 8)), \
+                patch("builtins.print") as output:
+            lanes.attempt(self.db, "free", item, None, lanes.workers.FREE)
+        self.assertNotIn("secret", str(output.call_args_list))
+        self.assertIn("transport exit=8", str(output.call_args_list))
+        model, outcome = self.db.execute("select model,outcome from calls").fetchone()
+        self.assertEqual(outcome, "transport")
+        self.assertEqual(self.db.execute("select lane from accounts").fetchall(), [(model,)])
+        self.assertEqual(self.db.execute("select state,failures from cards").fetchone(), ("ready",0))
+        with patch.object(lanes, "request", side_effect=OSError), self.assertRaises(OSError):
+            lanes.call(self.db, "free", model, "prompt", None)
+        self.assertEqual(self.db.execute("select count(*) from calls where outcome='running'").fetchone(),(0,))
+
+    def test_only_new_candidate_mismatch_is_a_functional_failure(self):
+        folder = self.root/"build/routine-batch"
+        folder.mkdir(parents=True)
+        for code, key in ((3,"new"),(3,"old"),(2,"new")):
+            (folder/"candidate-error.json").write_text(json.dumps([key, "source mismatch"]))
+            failure = subprocess.CalledProcessError(code, "replay")
+            with patch.object(lanes.subprocess, "run", side_effect=[None,None,None,failure]) as run, \
+                    self.assertRaises(ValueError if (code,key)==(3,"new") else subprocess.CalledProcessError):
+                lanes.gates(self.root, self.root/"test.log", candidate="new")
+            self.assertEqual(run.call_args.args[0][-3:],["--replay","--candidate","new"])
+
     @patch.dict("os.environ", EB_ICEMAN_WEIGHT="4")
     def test_free_weighted_share_and_independent_provider_limits(self):
         models = lanes.workers.FREE
