@@ -1,9 +1,12 @@
 # Resume here
 
 ## Current blocker
-Engineering lane A is open: C01A86 / C0841B pointer and controller path.
-Engineering lane B is open: C08D92 sprite publication and C0B039 color math.
-Neither is a linked cartridge proof. Routine probes are not gameplay coverage.
+The zero nested-call target is open. At the 471-entry integration checkpoint,
+92/235 fixed cards passed and 327 dynamic nested-call gaps remained. Use
+`python3 -m tools.port.automation audit` for current counts. Start with the
+highest-impact missing callee in the sibling checkout's
+`build/routine-batch/contract-gaps.jsonl`; see [handoff](HANDOFF.md).
+Routine probes are not gameplay coverage.
 
 Exact commands (from a clean tree):
 ```sh

@@ -99,3 +99,10 @@ recursive contract. Keep dependency checks in force.
 check passed. File menu and menu probe reports matched 3,759 and 1,410
 frames respectively, including 1,486 event/state fields checked on each
 link. The new isolated probes add no linked gameplay claims.
+
+Deployment check: the 110-recipe batch reached the local integration
+branch and the scheduler's completed replay. Verified 471/1,929 entries
+(243 EBBR, 228 EBGSB), 92/235 original nested cards, 143 remaining,
+327 dynamic nested-call gaps including zero mixed. The linked inventory
+remains 38 entries. The history rewrite preserved all tracked file trees;
+the Mario-only archive is separate from these results.
