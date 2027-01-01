@@ -62,10 +62,27 @@ Each row lists the blocker, affected inventory count (not a projected gain),
 and rejected title/entry pairs with their first discovery restriction.
 Restart after changing discovery; unsupported cards never go to workers.
 
-Local packed-byte, bounded list and byte-selector rules run before model calls.
+Local packed-byte, bounded list, byte-selector and composed caller rules run
+before model calls.
 List probes accept negative heads or one node at offset 0..31 with a negative
 successor. Other shapes reject before writes. Selector probes cover all 256
 low-byte values. Neither proves that gameplay callers meet the probe ABI.
+
+For a straight-line, frameless M16/X16 caller up to 64 bytes, discovery
+checks direct JSR/JSL targets and return widths against the decoded call
+graph. It reuses scalar lowering bottom up, including the exact constant
+signed-byte helper specialization. The isolated ABI fixes D=$1D00, DBR=$7E
+and uses one shared layout for up to 32 disjoint words. A helper's updates
+are visible to the next call. Recursive, unresolved, externally DP-dependent
+or incompatible children are not admitted. A short accumulator return is
+probe-only and cannot silently become an M16 callee.
+
+Composed recipes store a digest, not executable code. Replay regenerates
+the caller and private helpers and compares the complete call to each
+applicable source image, including a corrupted caller return control. The
+ordinary dependency sweep and cartridge gates still apply. No gameplay
+binding or transitive caller coverage is inferred.
+
 Free OpenCode models rotate
 by reservation count. OpenCode ChatGPT OAuth and Codex ChatGPT device login
 use distinct lanes. No alternate Codex home or API keys. Unsupported cards

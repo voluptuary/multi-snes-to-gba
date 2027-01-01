@@ -327,3 +327,14 @@ $C0:A21C	eb_both_rule_c0a21c_probe	16	16	$7E	$C0	verified
 # N/Z from selected byte for 0..3; otherwise from final 16-bit CMP #3.
 $C2:B608	eb_both_rule_c2b608_probe	8	16	$7E	$C2	verified
 $C2:B639	eb_both_rule_c2b639_probe	8	16	$7E	$C2	verified
+# Isolated composed probes, D=$1D00, X16 exit. Both patches: short return
+# with M8 exit, NVZC from random helper, SEP changes no arithmetic flags.
+$C2:69EF	eb_both_rule_c269ef_probe	16	16	$7E	$C2	verified
+# RTL M16. EBBR constant signed byte, X=14, C/V preserved, Z iff sign clear.
+$F8:9A2E	eb_ebbr_rule_f89a2e_probe	16	16	$7E	$F8	verified
+# RTL M16. Product plus offset sets NVZC.
+$F8:CBB4	eb_ebbr_rule_f8cbb4_probe	16	16	$7E	$F8	verified
+$F3:B890	eb_ebgsb_rule_f3b890_probe	16	16	$7E	$F3	verified
+# RTL M16. Final D+$24 load sets NZ, CV from previous addition.
+$F8:CBC2	eb_ebbr_rule_f8cbc2_probe	16	16	$7E	$F8	verified
+$F3:B89E	eb_ebgsb_rule_f3b89e_probe	16	16	$7E	$F3	verified

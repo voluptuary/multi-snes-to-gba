@@ -20,3 +20,8 @@ Both patches: isolated list probes $C0943C, $C09451 and $C0A21C passed
 out-of-contract guard checks. Byte selectors $C2B608 and $C2B639 passed
 512 each per title. All ten complemented controls failed as required.
 These checks do not establish caller, multi-node or linked gameplay coverage.
+
+Composed caller probes: $C269EF on both titles, EBBR $F89A2E, $F8CBB4,
+$F8CBC2 and EBGSB $F3B890, $F3B89E passed 512 isolated comparisons each.
+All seven corrupted caller returns were rejected. Fixed-D probes only;
+no linked caller or gameplay gain claimed.

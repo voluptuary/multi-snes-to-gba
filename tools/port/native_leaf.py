@@ -338,9 +338,18 @@ def counted_loops(code):
     return loops
 
 
-def lower(image: bytes, leaf: Leaf) -> str:
+def lower(image: bytes, leaf: Leaf, *, probe_dp=None, probe_exit_m8=False) -> str:
     """Intersect initialized locals at joins, including proven counted loops."""
     code = scalar_code(image, leaf)
+    if probe_dp is not None or probe_exit_m8:
+        if not leaf.probe or not leaf.frameless or leaf.dp_args or leaf.entry_m != (16,):
+            raise UnsupportedLeaf("fixed DP composition requires a frameless M16 probe")
+        if probe_dp is not None:
+            # Only the isolated ABI equates D-relative cells with DBR=$7E slots.
+            if not 0x100 <= probe_dp <= 0x1e00:
+                raise UnsupportedLeaf("invalid fixed probe D")
+            code = [(pc, op, "abs", probe_dp+v) if mode == "dp" else (pc, op, mode, v)
+                    for pc, op, mode, v in code]
     _, frame_size, saved = frame_setup(image, leaf)
     inputs = leaf.inputs.copy()
     reads, writes = leaf.reads.copy(), leaf.writes.copy()
@@ -394,7 +403,8 @@ def lower(image: bytes, leaf: Leaf) -> str:
         if x8 and (not m8 or op not in ("REP", "PLP", "LDA", "STA", "STZ", "TYA", "TXA",
                                         "LDX", "LDY", "STX", "STY", "AND", "ORA", "EOR", "INC", "DEC")):
             reject("unsupported X8 operation")
-        if m8 and not x8 and not (leaf.probe and op in BRANCHES | {"JSR", "JSL", "BRA"}) and op not in (
+        if m8 and not x8 and not (probe_exit_m8 and op == leaf.ret) and not (
+                leaf.probe and op in BRANCHES | {"JSR", "JSL", "BRA"}) and op not in (
                              "REP", "XBA", "LDA", "STA", "STZ", "STX", "STY", "TYA", "TXA", "PHA", "PLA",
                              "PLP", "AND", "ORA", "EOR"):
             reject("unsupported M8 operation")
@@ -748,6 +758,8 @@ def lower(image: bytes, leaf: Leaf) -> str:
                 defined = {k: v for k, v in defined.items() if k.startswith("local_")}
             case ("PLD" | "RTS" | "RTL"), "imp" if index == len(code)-1 or (
                     leaf.frameless and op == leaf.ret and pc in leaf.exits):
+                if probe_exit_m8 and not m8:
+                    reject("inconsistent M8 return")
                 if stack or multiply is not None:
                     reject("unbalanced temporary stack or multiplier")
                 if leaf.probe:

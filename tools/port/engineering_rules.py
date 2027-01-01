@@ -1,12 +1,14 @@
 """Bounded proposals for previously rejected routines, never executable worker scripts."""
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from hashlib import sha256
 import json
 import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.port.native_calls import CallGraph
+from tools.port.native_leaf import UnsupportedLeaf, lower, scalar_code
 from tools.port.routine_probe import ProbeError, PROBE_D, source_calls
 from tools.port.recompile import native_result
 from tools.port.snes_to_gba import compile_objects
@@ -372,11 +374,100 @@ def recognize(address, code, m8):
     return Rule(address, ret, entry, code, tuple(words), tuple(events), index)
 
 
+@dataclass(frozen=True)
+class ComposedRule(Rule):
+    """Local-only probe. The recipe identifies trusted regenerated code, never supplies it."""
+    sites: tuple = ()
+    exit_m8: bool = False
+    digest: str = ""
+    body: str = field(default="", repr=False)
+
+    def local_answer(self):
+        return {"composition": self.digest}
+
+    def render(self, answer):
+        if json.loads(answer) != self.local_answer() or not self.body:
+            raise ValueError("stale or invalid composition")
+        return self.body
+
+    def negative(self, answer):
+        # Corrupt the caller's returned A, not the nested helper or source.
+        code = self.render(answer)
+        name = f"rule_{self.start:06x}"
+        return (code.replace(self.signature, "static "+self.signature.replace(name, name+"_control"))
+                + self.signature + "\n{\n    return "+name+"_control(first, second, third, out) ^ 65535u;\n}\n")
+
+
+def compose(calls, address, size, edges):
+    """Link a straight-line caller against the scalar compiler's checked call DAG."""
+    leaf = calls.scan(address)
+    if (leaf.end != address+size or not leaf.frameless or leaf.entry_m != (16,)
+            or len(leaf.exits) != 1 or not edges or set(calls.edges[address].values()) != set(edges)):
+        raise UnsupportedLeaf("caller extent or ABI")
+    code = scalar_code(calls.image, leaf)
+    slots, children, definitions = set(), {}, {}
+
+    def include(child):
+        if child.start in definitions:
+            return
+        if child.start == address or child.dp_args or child.frame_bytes > 0x100:
+            raise UnsupportedLeaf("recursive or external DP callee")
+        for nested in child.callees.values():
+            include(nested)
+        text = calls.compiled[child.start][1]
+        if "static const" in text:
+            raise UnsupportedLeaf("embedded table")
+        definitions[child.start] = "static "+text
+
+    for pc, op, mode, value in code:
+        if op in ("JSR", "JSL"):
+            target = calls.edges[address][pc]
+            child, _, cells = calls.resolve(target, (address,))
+            include(child)
+            children[target] = child
+            slots.update(cells)
+        elif op == "SIGNED_BYTE_CALL":
+            # scalar_code proves the constant index and full helper byte pattern.
+            helper = calls.scan(calls.edges[address][pc])
+            if helper.end-helper.start != 16 or helper.entry_m != (16,) or helper.ret != "RTL":
+                raise UnsupportedLeaf("inconsistent indexed helper")
+            slots.add(value)
+        elif mode in ("abs", "dp") and op in ("LDA", "LDY", "LDX", "STA", "STX", "STY", "STZ",
+                                              "ADC", "SBC", "AND", "ORA", "EOR", "CMP"):
+            if mode == "abs" and not (8 <= value < 0x1bff or 0x2000 <= value < 0xffff):
+                raise UnsupportedLeaf("reserved scalar")
+            slots.add(value if mode == "abs" else PROBE_D+value)
+        elif (mode not in ("imp", "immm", "immx", "imm8") or
+              op not in ("LDA", "LDX", "LDY", "ADC", "SBC", "CLC", "SEC", "TAX", "TXA",
+                         "TYA", "TAY", "NOP", "AND", "ORA", "EOR", "DEC", "INC", "REP",
+                         "SEP", leaf.ret)):
+            raise UnsupportedLeaf("unsupported caller operation")
+    if len(slots) > 32 or any(v+1 in slots for v in slots):
+        raise UnsupportedLeaf("overlapping or excessive composition slots")
+    ordered = tuple(sorted(slots))
+    reads = {v: f"out[{i}]" for i, v in enumerate(ordered, 3)}
+    leaf = replace(leaf, reads=reads, writes={v: ref+" = {value};" for v, ref in reads.items()},
+                   callees=children)
+    short = bool(calls.insns[leaf.end-1-BASE].m)
+    caller = lower(calls.image, leaf, probe_dp=PROBE_D, probe_exit_m8=short)
+    caller = caller.replace(f"leaf_{address:06x}", f"rule_{address:06x}")
+    body = ("".join(definitions.values())+caller).replace("leaf_", f"nested_{address:06x}_")
+    return ComposedRule(address, leaf.ret, False, tuple(code), tuple((v, False) for v in ordered),
+                        sites=tuple(sorted(calls.edges[address].items())), exit_m8=short,
+                        digest=sha256(body.encode()).hexdigest(), body=body)
+
+
 def discover(image, graph, rows, rejected=None):
     calls = CallGraph(image, graph.insns)
     for address, size, _, edges, _, status, _ in rows:
         if status not in ("untested", "needs framework"):
             continue
+        if edges != "[]" and size and size <= 64 and len(calls.contracts[address]) == 1:
+            try:
+                yield compose(calls, address, size, json.loads(edges))
+                continue
+            except UnsupportedLeaf:
+                pass
         if not size or size > 64 or edges != "[]" or len(calls.contracts[address]) != 1:
             if rejected is not None:
                 rejected[address] = ("incomplete CFG" if not size else "nested calls" if edges != "[]"

@@ -1,5 +1,6 @@
 """Synthetic HiROM call graphs. No game inputs, emulators or ARM tools."""
 from ctypes import CDLL, POINTER, c_uint16
+import json
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
@@ -7,6 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tools.disasm.hirom import offset, trace
+from tools.port import engineering_rules as rules
 from tools.port.native_calls import CallGraph
 from tools.port.native_leaf import UnsupportedLeaf
 from tools.port.routine_probe import ProbeError
@@ -24,6 +26,50 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_composed_calls_share_slots_and_preserve_status(self):
+        # LDA D+27; JSR increment-and-store; JSL add shared word; STA D+29.
+        body = "a5 1b 20 30 01 22 50 01 c0 85 1d 6b"
+        image, graph = program(body, "1a 8d 00 30 60", "6d 00 30 6b")
+        edges = [0xc00130, 0xc00150]
+        rule = rules.compose(CallGraph(image, graph.insns), 0xc00110, 12, edges)
+        self.assertEqual(rule.words, ((0x1d1b, False), (0x1d1d, False), (0x3000, False)))
+        self.assertEqual(rule.sites, ((0xc00112, edges[0]), (0xc00115, edges[1])))
+        answer = json.dumps(rule.local_answer())
+        with self.assertRaises(ValueError):
+            rule.render('{"composition":"arbitrary code"}')
+        for broken in (False, True):
+            code = rule.negative(answer) if broken else rule.render(answer)
+            with TemporaryDirectory() as tmp:
+                so = Path(tmp)/"test.so"
+                run(["cc", "-shared", "-fPIC", "-Werror", "-Wall", "-Wextra", "-x", "c",
+                     "-o", so, "-"], input="#include <stdint.h>\n"+code, text=True, check=True)
+                call = CDLL(str(so)).rule_c00110
+                call.restype = c_uint16
+                call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+                out = (c_uint16*6)(0x1d00, 0xbeef, 1, 0x3fff, 0, 0xffff)
+                self.assertEqual(call(0, 2, 3, out), 0x7ffe if broken else 0x8001)
+                self.assertEqual(list(out), [2, 3, 0xc0, 0x3fff, 0x8001, 0x4000])
+
+    def test_composition_rejects_unsafe_edges_and_aliases(self):
+        for body, child, edges in (
+                ("20 30 01 6b", "6b", [0xc00130]),  # wrong return
+                ("20 30 01 6b", "20 30 01 60", [0xc00130]),  # recursion
+                ("20 30 01 6b", "a5 04 60", [0xc00130]),  # external DP
+                ("20 30 01 6b", "60", [0xc00150]),  # inventory disagrees
+                ("20 30 01 6b", "e2 20 60", [0xc00130]),  # M8 child exit
+                ("a5 18 20 30 01 85 19 6b", "60", [0xc00130]),
+                ("ad 00 1d 20 30 01 6b", "60", [0xc00130])):
+            with self.subTest(body=body, child=child), self.assertRaises(UnsupportedLeaf):
+                image, graph = program(body, child)
+                rules.compose(CallGraph(image, graph.insns), 0xc00110, len(bytes.fromhex(body)), edges)
+
+    def test_composed_short_exit_is_not_a_generic_scalar_abi(self):
+        image, graph = program("20 30 01 e2 20 6b", "60")
+        calls = CallGraph(image, graph.insns)
+        with self.assertRaises(UnsupportedLeaf):
+            calls.resolve(0xc00110)
+        self.assertTrue(rules.compose(calls, 0xc00110, 6, [0xc00130]).exit_m8)
+
     def test_extended_pair_requires_all_callers_to_store_both_words(self):
         child = "c2 31 0b 7b 69 f2 ff 5b a5 1c 8d 00 20 a5 1e 8d 02 20 2b 60"
         pair = "85 0e a5 06 85 10 20 30 01"
