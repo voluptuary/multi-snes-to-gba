@@ -36,11 +36,16 @@ class HandoffTests(unittest.TestCase):
         runner = mock.Mock(return_value=subprocess.CompletedProcess(args=[], returncode=0))
         code = handoff.run_handoff(path=path, timeout=123, runner=runner)
         self.assertEqual(code, 0)
-        runner.assert_called_once_with(
+        runner.assert_any_call(
             ["opencode", "run", "--agent", "deepseek", "Finish your tasks."],
             cwd=handoff.ROOT,
             timeout=123,
         )
+
+        self.assertEqual(runner.call_count, 6)
+        self.assertEqual(runner.call_args.args[0], ["make", "collection-check"])
+        self.assertEqual(handoff.run_handoff(path=path, runner=runner), 1)
+        self.assertEqual(runner.call_count, 6)
 
     def test_timeout_is_reported(self):
         path = self._write("**Status:** PENDING\n**Target Agent:** iceman\n")

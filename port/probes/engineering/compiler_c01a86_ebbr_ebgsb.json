@@ -1,0 +1,40 @@
+{
+  "entry": "$C01A86",
+  "lane": "compiler",
+  "games": [
+    "ebbr",
+    "ebgsb"
+  ],
+  "scope": "isolated Thumb; not linked gameplay",
+  "entry_m": 16,
+  "x": 16,
+  "dbr": "$7E",
+  "pbr": "$C0",
+  "ret": "RTL",
+  "words": [],
+  "index": "",
+  "index_max": null,
+  "index_offset_max": null,
+  "fill": [
+    18046,
+    896,
+    255
+  ],
+  "writes": [],
+  "comparisons": {
+    "ebbr": {
+      "input": "e878b83e9b00b51f8da6d038a5cbaf31cb9dccff5e11f0a7014048f4511f582c",
+      "thumb": "691721be406bcd9e5ab15e3b8f838606528fbbf3cbfd53cf933a7ecfb8441e7f",
+      "cases": 128,
+      "adapter_links": [],
+      "negative_control": "ebbr rule_c01a86 case=0 a=0 x=54786 y=10569 p=0 inputs=(21182, 36205, 40435, 46506, 29162, 51624, 52888, 49606) output[0] expected 255, got 65280"
+    },
+    "ebgsb": {
+      "input": "a563338f727f6b368ef1c71c74ef78d13b344269180bd498858bca88aab4ff1e",
+      "thumb": "691721be406bcd9e5ab15e3b8f838606528fbbf3cbfd53cf933a7ecfb8441e7f",
+      "cases": 128,
+      "adapter_links": [],
+      "negative_control": "ebgsb rule_c01a86 case=0 a=0 x=54786 y=10569 p=0 inputs=(21182, 36205, 40435, 46506, 29162, 51624, 52888, 49606) output[0] expected 255, got 65280"
+    }
+  }
+}

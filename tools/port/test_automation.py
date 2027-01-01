@@ -43,3 +43,12 @@ class Automation(unittest.TestCase):
         run.replay()
         run.refresh_once(refresh)
         refresh.assert_called_once_with(force=True)
+
+    def test_stale_resume_retries_only_once(self):
+        from tools.port import routine_service as service
+        with patch.object(service.subprocess, "Popen") as cli, patch.object(Path, "exists", return_value=True):
+            cli.return_value.wait.side_effect = [78, 78]
+            self.assertEqual(service.supervise(), 2)
+            self.assertIn("--resume", cli.call_args_list[0].args[0])
+            self.assertIn("--run", cli.call_args_list[1].args[0])
+            self.assertEqual(cli.call_count, 2)

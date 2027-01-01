@@ -4,12 +4,13 @@ STATUS reported 23/1929 isolated, 38 linked. Recount before accepting changes.
 
 - [x] 1 Bound discovery and run python3 -m tools.port.routine_service --self-test
 - [x] 2 Replay recipes before sweep and consume new acceptance once
-- [ ] 3 Recover stale manifest, integrate verified output, guard handoffs
+- [x] 3 Recover stale manifest, integrate verified output, guard handoffs
 - [ ] 4 Cache probes and parallelize independent checks
 - [ ] 5 Read live limits with reserve and fallback
 - [ ] 6 Schedule isolated account lanes, simulate failures, run one card each
 - [ ] 7 Correct input and service docs
 
+Replay recovered 185 isolated pairs including eight current recipe IDs. Three obsolete IDs stay inert.
 Resume at first unchecked item. Keep services stopped during edits. After each item run
 
     export PATH="$PWD/build/usr/bin:$PATH"

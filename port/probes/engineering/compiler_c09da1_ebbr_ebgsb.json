@@ -1,0 +1,45 @@
+{
+  "entry": "$C09DA1",
+  "lane": "compiler",
+  "games": [
+    "ebbr",
+    "ebgsb"
+  ],
+  "scope": "isolated Thumb; not linked gameplay",
+  "entry_m": 16,
+  "x": 16,
+  "dbr": "$7E",
+  "pbr": "$C0",
+  "ret": "RTS",
+  "words": [
+    [
+      4218,
+      true
+    ],
+    [
+      4278,
+      true
+    ]
+  ],
+  "index": "x",
+  "index_max": 31,
+  "index_offset_max": 31,
+  "fill": [],
+  "writes": [],
+  "comparisons": {
+    "ebbr": {
+      "input": "e878b83e9b00b51f8da6d038a5cbaf31cb9dccff5e11f0a7014048f4511f582c",
+      "thumb": "9f72cabcfe1037f727eefadb70a4084cfb1f44dfac37c27662505baa5ee0c3e7",
+      "cases": 512,
+      "adapter_links": [],
+      "negative_control": "ebbr rule_c09da1 case=0 a=0 x=0 y=63106 p=0 inputs=(14256, 12448) output[0] expected 192, got 65343"
+    },
+    "ebgsb": {
+      "input": "a563338f727f6b368ef1c71c74ef78d13b344269180bd498858bca88aab4ff1e",
+      "thumb": "9f72cabcfe1037f727eefadb70a4084cfb1f44dfac37c27662505baa5ee0c3e7",
+      "cases": 512,
+      "adapter_links": [],
+      "negative_control": "ebgsb rule_c09da1 case=0 a=0 x=0 y=63106 p=0 inputs=(14256, 12448) output[0] expected 192, got 65343"
+    }
+  }
+}

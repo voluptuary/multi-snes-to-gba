@@ -1,0 +1,46 @@
+{
+  "entry": "$C0841B",
+  "lane": "compiler",
+  "games": [
+    "ebbr",
+    "ebgsb"
+  ],
+  "scope": "isolated Thumb; not linked gameplay",
+  "entry_m": 8,
+  "x": 16,
+  "dbr": "$7E",
+  "pbr": "$C0",
+  "ret": "RTS",
+  "words": [
+    [
+      7547,
+      false
+    ],
+    [
+      7553,
+      false
+    ]
+  ],
+  "index": "",
+  "index_max": null,
+  "index_offset_max": null,
+  "fill": [],
+  "writes": [],
+  "comparisons": {
+    "ebbr": {
+      "input": "e878b83e9b00b51f8da6d038a5cbaf31cb9dccff5e11f0a7014048f4511f582c",
+      "thumb": "bd175f26e7f901c19d76ebefb15ca0f611ef54df41ddd205a5c55f2f5863c31d",
+      "cases": 512,
+      "adapter_links": [],
+      "negative_control": "ebbr rule_c0841b case=0 a=0 x=60906 y=56875 p=0 inputs=(55197, 0) output[0] expected 16384, got 49151"
+    },
+    "ebgsb": {
+      "input": "a563338f727f6b368ef1c71c74ef78d13b344269180bd498858bca88aab4ff1e",
+      "thumb": "bd175f26e7f901c19d76ebefb15ca0f611ef54df41ddd205a5c55f2f5863c31d",
+      "cases": 512,
+      "adapter_links": [],
+      "negative_control": "ebgsb rule_c0841b case=0 a=0 x=60906 y=56875 p=0 inputs=(55197, 0) output[0] expected 16384, got 49151"
+    }
+  },
+  "preconditions": "D+$7B bit 14 set, D+$81 != 1. Other paths return $FFFF unsupported."
+}

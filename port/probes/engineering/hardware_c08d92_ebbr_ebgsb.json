@@ -1,0 +1,52 @@
+{
+  "entry": "$C08D92",
+  "lane": "hardware",
+  "games": [
+    "ebbr",
+    "ebgsb"
+  ],
+  "scope": "isolated Thumb; not linked gameplay",
+  "entry_m": 16,
+  "x": 16,
+  "dbr": "$7E",
+  "pbr": "$C0",
+  "ret": "RTL",
+  "words": [
+    [
+      14,
+      false
+    ]
+  ],
+  "index": "",
+  "index_max": null,
+  "index_offset_max": null,
+  "fill": [],
+  "writes": [
+    [
+      12619160,
+      8449
+    ]
+  ],
+  "comparisons": {
+    "ebbr": {
+      "input": "e878b83e9b00b51f8da6d038a5cbaf31cb9dccff5e11f0a7014048f4511f582c",
+      "thumb": "1ff122ad6ecb338c0f6d66e7801c78d2698a31faf0c8f6bc04e46a623f0a1d0f",
+      "cases": 512,
+      "adapter_links": [
+        "c18b7647f6a620317d2e9438d258c66ae0a0c1193915ba9ff04d3880a36365b5",
+        "c19ce19a7615b8640b1cb39c37eb48e85b4aa6cb598063947d039af111a08423"
+      ],
+      "negative_control": "ebbr rule_c08d92 case=0 a=0 x=38766 y=59671 p=0 inputs=(6257,) output[0] expected 0, got 65535"
+    },
+    "ebgsb": {
+      "input": "a563338f727f6b368ef1c71c74ef78d13b344269180bd498858bca88aab4ff1e",
+      "thumb": "1ff122ad6ecb338c0f6d66e7801c78d2698a31faf0c8f6bc04e46a623f0a1d0f",
+      "cases": 512,
+      "adapter_links": [
+        "c18b7647f6a620317d2e9438d258c66ae0a0c1193915ba9ff04d3880a36365b5",
+        "c19ce19a7615b8640b1cb39c37eb48e85b4aa6cb598063947d039af111a08423"
+      ],
+      "negative_control": "ebgsb rule_c08d92 case=0 a=0 x=38766 y=59671 p=0 inputs=(6257,) output[0] expected 0, got 65535"
+    }
+  }
+}

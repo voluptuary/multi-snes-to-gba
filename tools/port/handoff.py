@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+from hashlib import sha256
 import re
 import subprocess
 import sys
@@ -36,13 +37,28 @@ def run_handoff(path: Path = HANDOFF, timeout: int = DEFAULT_TIMEOUT,
     if agent not in ALLOWED_AGENTS:
         print(f"handoff refused: target agent={agent!r}")
         return 1
+    claims = path.parent / "build/handoffs"
+    claims.mkdir(parents=True, exist_ok=True)
+    claim = claims / sha256(path.read_bytes()).hexdigest()
+    try:
+        claim.touch(exist_ok=False)
+    except FileExistsError:
+        return 1
     command = dispatch_command(agent)
     try:
         result = runner(command, cwd=ROOT, timeout=timeout)
     except subprocess.TimeoutExpired:
         print(f"handoff timeout: agent={agent} timeout={timeout}s")
         return 124
-    return result.returncode if isinstance(result.returncode, int) else 1
+    if result.returncode != 0:
+        return result.returncode if isinstance(result.returncode, int) else 1
+    for gate in (["git", "diff", "--check", "HEAD"], ["make"], ["make", "-C", "port", "contracts"],
+                 [sys.executable, "-m", "unittest", "discover", "-s", "tools/port", "-t", "."],
+                 ["make", "collection-check"]):
+        result = runner(gate, cwd=ROOT, timeout=timeout)
+        if result.returncode:
+            return result.returncode
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -1,0 +1,45 @@
+{
+  "entry": "$C0B039",
+  "lane": "hardware",
+  "games": [
+    "ebbr",
+    "ebgsb"
+  ],
+  "scope": "isolated Thumb; not linked gameplay",
+  "entry_m": 16,
+  "x": 16,
+  "dbr": "$7E",
+  "pbr": "$C0",
+  "ret": "RTL",
+  "words": [],
+  "index": "",
+  "index_max": null,
+  "index_offset_max": null,
+  "fill": [],
+  "writes": [
+    [
+      12628027,
+      8496
+    ],
+    [
+      12628032,
+      8497
+    ]
+  ],
+  "comparisons": {
+    "ebbr": {
+      "input": "e878b83e9b00b51f8da6d038a5cbaf31cb9dccff5e11f0a7014048f4511f582c",
+      "thumb": "3b05388acd56902a71120376b82fb63c70b83ea235b0b81df0959d740d5589a2",
+      "cases": 512,
+      "adapter_links": [],
+      "negative_control": "ebbr rule_c0b039 case=0 a=0 x=62478 y=8626 p=0 inputs=() output[0] expected 14, got 65521"
+    },
+    "ebgsb": {
+      "input": "a563338f727f6b368ef1c71c74ef78d13b344269180bd498858bca88aab4ff1e",
+      "thumb": "3b05388acd56902a71120376b82fb63c70b83ea235b0b81df0959d740d5589a2",
+      "cases": 512,
+      "adapter_links": [],
+      "negative_control": "ebgsb rule_c0b039 case=0 a=0 x=62478 y=8626 p=0 inputs=() output[0] expected 14, got 65521"
+    }
+  }
+}

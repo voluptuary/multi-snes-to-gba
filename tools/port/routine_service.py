@@ -15,6 +15,7 @@ OUT = ROOT / "build/routine-batch"
 
 def supervise(refresh=False, engineering=False):
     failures = []
+    refreshed = refresh
     while True:
         mode = "--resume" if not refresh and (OUT / "manifest.sqlite").exists() else "--run"
         refresh = False  # Subsequent crash recovery must resume, not reset jobs.
@@ -33,6 +34,11 @@ def supervise(refresh=False, engineering=False):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+        if code == 78:
+            if refreshed or mode != "--resume":
+                return 2
+            refreshed = refresh = True
+            continue
         if code in (0, 2, 130, -signal.SIGINT, -signal.SIGTERM, -signal.SIGHUP):
             return code
         now = time.monotonic()

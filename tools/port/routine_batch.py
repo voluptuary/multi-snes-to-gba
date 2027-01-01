@@ -689,7 +689,7 @@ def main():
     parser.add_argument("--continuous", action="store_true")
     parser.add_argument("--engineering", action="store_true", help="enable compiler and hardware proposals")
     mode = parser.add_mutually_exclusive_group(required=True)
-    for option in ("preflight", "inventory", "run", "resume", "self-test"):
+    for option in ("preflight", "inventory", "run", "resume", "replay", "self-test"):
         mode.add_argument("--"+option, action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -700,7 +700,9 @@ def main():
             print(f"{status} {route}: {detail}", flush=True)
             ok = ok and passed
         return 0 if ok else 1
-    if args.engineering and not (args.agents or args.preflight or args.inventory):
+    if args.replay:
+        args.engineering = True
+    if args.engineering and not args.replay and not (args.agents or args.preflight or args.inventory):
         parser.error("--engineering requires --agents, --preflight or --inventory")
     if args.continuous and not (args.agents and (args.run or args.resume)):
         parser.error("--continuous requires --agents and either --run or --resume")
@@ -740,7 +742,10 @@ def main():
         key = sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()[:16]
         ref = "refs/heads/verified-routines-"+key
         metadata["branch"] = ref
-        path = OUT / ("inventory.sqlite" if args.inventory else "manifest.sqlite")
+        if args.replay:
+            ref = "refs/heads/verified-routines-replay-" + str(time.time_ns())
+            metadata["branch"] = ref
+        path = OUT / ("replay.sqlite" if args.replay else "inventory.sqlite" if args.inventory else "manifest.sqlite")
         if args.resume and not path.exists():
             raise RuntimeError("no manifest to resume")
         db = sqlite3.connect(path, timeout=30)
@@ -754,6 +759,12 @@ def main():
             timeouts integer default 0,primary key(game,address))""")
         if args.resume:
             if dict(db.execute("select * from metadata")) != metadata:
+                old = dict(db.execute("select * from metadata"))
+                if old.keys() == metadata.keys() and old["tools"] != metadata["tools"] and all(
+                        old[k] == v for k, v in metadata.items() if k not in ("branch", "tools")):
+                    with sqlite3.connect(OUT / f"stale-{time.time_ns()}.sqlite") as backup:
+                        db.backup(backup)
+                    return 78
                 raise RuntimeError("inputs or tools changed; start fresh")
             git("rev-parse", "--verify", ref)
         else:
@@ -781,6 +792,16 @@ def main():
                     addr = int(match.group(1), 16)
                     unlocks[addr] = max(unlocks.get(addr, 0), group["routines"])
             engineering = Engineering(db, ref, images, candidates, worker_worktree, bounded, git, report, unlocks=unlocks)
+            recipes = ROOT / "port/recipes.json"
+            if recipes.exists():
+                with db:
+                    if args.replay:
+                        db.execute("delete from recipes")
+                    for key, obj in json.loads(recipes.read_text()).items():
+                        if key in engineering.tasks:
+                            answer = json.dumps(obj)
+                            engineering.tasks[key][0].render(answer)
+                            db.execute("insert or ignore into recipes values(?,?)", (key, answer))
         if args.inventory:
             report(db, "Inventory only (`build/routine-batch/inventory.sqlite`). No jobs dispatched. "
                    "Both titles passed two positive probes and rejected the broken third probe. "
@@ -811,7 +832,7 @@ def main():
         # Further work is multiplexed with the ordinary simplification queue.
         if engineering:
             engineering.replay()
-            for _ in range(8):
+            for _ in range(0 if args.replay else 8):
                 if not engineering.turn()[0]:
                     break
             # An answer must reach verification before the full compiler
