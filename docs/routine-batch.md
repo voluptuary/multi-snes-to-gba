@@ -117,6 +117,15 @@ including helper updates, affect only a private frame until a successful
 return. Overlapping byte and word fields share little-endian backing words.
 Out-of-contract cases return $FFFF without publishing the frame.
 
+For shared tails and early returns the inventory size counts **owned
+bytes**, not the distance from entry to the last instruction. The trace
+and independent width-aware decode must agree on those bytes, boundaries,
+direct call sites and return ABI. Skipped instructions are not compiled.
+The window control corrupts every successful caller exit, not the final
+textual return or any private helper. The indirect action root uses the
+M16/X16 indexed JSR at $C0952B and membership in its word table. It is
+tested with even D+$88 offsets 0..58, not a live dispatch trace.
+
 Nested window helpers rebase private DP below the caller, gather compact
 field runs, check failure separately from a legitimate $FFFF return and
 scatter only on success. A ROM-reading helper must agree with the caller's
@@ -131,7 +140,26 @@ then copy last byte first. Palette probes include $7F WRAM. The private
 comparison watchdog includes marshalling and bounded loops, not game
 timing. It allows 32,000 Thumb instructions for large palette operations,
 100,000 for large nested field frames and 400,000 for full save operations.
-Other probes retain the 10,000-instruction default.
+The 96-color gradient and blend probes allow 800,000 instructions and
+16 source frames to reach the return breakpoint. Sprite construction
+allows 40,000 instructions. Stream expansion allows 160,000 instructions
+and eight source frames. These are isolated completion watchdogs only,
+not changes to cartridge timing checks or frame comparisons.
+
+The stream probe uses synthetic command sequences, not extracted assets.
+It covers short and extended lengths, literal, repeating, incrementing,
+overlapping, bit-reversed and backward copies. Its 1,280-byte input and
+2,048-byte output must fit entirely; references must start inside the
+already produced prefix. Unreadable streams and output overruns reject
+without publishing scratch or destination bytes.
+
+String length tests all 256 possible first terminators before X8 wraps.
+Append tests both lengths 0..15. Measurement binds four font pointers
+and their width windows from each verified image. Tile release binds the
+classification and mask columns for 1,024 indices. No ROM data is stored
+in recipes. The byte-index shift probes pass Y in bits 0..7 and the entry
+M8 tag in bit 8 of the host's third argument. Each actual DEY breakpoint
+must match the expected countdown; both widths preserve X8 on return.
 
 Isolated save comparisons reset all 8 KiB of private SNES SRAM per case
 and check every byte, including unused space. EBBR records are $550 bytes,
@@ -139,7 +167,10 @@ EBGSB records $500. Probe all 36 source/destination pairs including aliases;
 the sole writing transfer must be terminal, with both spans checked before
 writing. Sum and XOR checks cover the payload after the $20-byte header.
 Load probes use the first record of each pair and validate three WRAM
-payload spans. None of this establishes linked or power-cycle persistence.
+payload spans. Initialization tests all six physical records per title.
+Its clear and header copy commit together only after checking the target
+stride, source header pointer and bounded terminator. None of this
+establishes linked or power-cycle persistence.
 
 These are fixed D=$1D00, DBR=$7E **isolated** comparisons. Test families
 include four active records with eight selectors, six party rows with
@@ -159,6 +190,33 @@ The native probe compares the completed operation: latch already pending
 or a completed VBlank edge, auto-read ready, countdown active. Delay
 accepts one or two ticks; a second tick requires edge waits and recording
 disabled. These are not GBA interrupt or scheduling tests.
+The seven-word row clear checks the same child entry and requires zero
+visits for its $FFFF bypass. $C086DE covers immediate space only; waiting
+for an allocator page change is not part of that contract.
+
+For $C08726 and $C08744 the host reset shim moves to $00:8000 so the
+original NMI vector and $00:8147 trampoline remain intact. The source
+enables NMI and runs the actual interrupt, stopping before the latch
+increment at $C0818E to check D=DBR=0, M8/X16 and a cleared latch. Check
+the resulting WRAM, registers and ordered PPU/HDMA writes. Require empty
+queues, no pending DMA or fade, and the callback already inhibited. The
+native probe returns the completed transition, not GBA interrupt timing.
+
+Sprite probes cover both buffers, up to one descriptor per priority,
+eight list steps, clipping, redirected lists, and the final packed byte
+at capacity. $C08B26 is tested from X8 and X16; REP normalizes the
+indices but cannot recover discarded high bytes. The two buffers and
+their neighbors are compared even on a no-op. This is **not** linked
+sprite publication, OAM DMA, or pixel coverage.
+
+Record open ($C104EE) and clear ($C10F40) compare selectors 0..10,
+eight records, acyclic chains of up to eight nodes, and at most 504
+tiles per record. Open checks allocation, exhaustion, and reuse; clear
+also checks the $FFFF bypass. The renderer requires a matching digest
+over the caller and its private callees, binds the box and tile columns
+from the applicable patch, and rejects a busy row queue before mutation.
+The isolated watchdogs are 60,000 Thumb instructions and 12 SNES frames.
+No live UI, timing or linked coverage is implied.
 
 The descriptor probes compare the queue path only. At $C0865F inside
 the wrappers, check D=0, DBR=0 and M16/X16. Relocate the shim arguments
@@ -171,8 +229,11 @@ The number of ranked blockers can increase after verification: a new
 verified callee stops hiding its unverified parents. Compare title/entry
 pairs in the replay, not just the difference between two audit counts.
 
-Local verification batches currently claimable cards, retaining distinct
-per-title recipes for a shared blocker. Both candidate and merge replay
+Local verification plans each title's dependency edges before claiming a
+caller, retaining distinct recipes for a shared blocker. Include hidden
+deterministic prerequisites even when only the parent is ranked. A
+missing, cyclic or unclaimable prerequisite cannot count as planned;
+a planned recipe is not a verified gain. Both candidate and merge replay
 must show a new verified entry for every title of every added recipe.
 After integration the scheduler rereads the cards for newly exposed work.
 

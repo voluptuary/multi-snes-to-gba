@@ -9,7 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.port.native_calls import CallGraph
-from tools.port import poll_contracts, queue_contracts, record_contracts, stride_contracts, window_calls
+from tools.port import (poll_contracts, queue_contracts, record_contracts, record_open, sprite_contracts, stream_contracts,
+                        stride_contracts, window_calls)
 from tools.port.native_leaf import UnsupportedLeaf, lower, scalar_code
 from tools.port.routine_probe import ProbeError, PROBE_D, source_calls
 from tools.port.recompile import native_result
@@ -423,7 +424,11 @@ class WindowRule(ComposedRule):
     layout: window_calls.Plan = None
 
     def negative(self, answer):
-        return self.render(answer).removesuffix("return a;\n}\n")+"return a^65535u;\n}\n"
+        code = self.render(answer)
+        helpers, signature, caller = code.partition(self.signature)
+        if not signature or "return a;" not in caller:
+            raise ValueError("no window return to corrupt")
+        return helpers+signature+caller.replace("return a;", "return a^65535u;")
 
 
 @dataclass(frozen=True)
@@ -431,23 +436,159 @@ class DualWindowRule(WindowRule):
     """Both incoming accumulator widths, normalized before the first read."""
 
 
+@dataclass(frozen=True)
+class DualIndexRule(WindowRule):
+    """Both index widths, with REP normalizing X and Y at entry."""
+
+
+def sprite_rule(calls, address, size, edges):
+    plan, code, sites = sprite_contracts.recognize(calls,address,size,edges)
+    cls = {sprite_contracts.CLEAR:DualWindowRule,
+           sprite_contracts.PUBLISH:DualIndexRule}.get(address,WindowRule)
+    rule = cls(address, code[-1][1], False, code, tuple((v,False) for v in plan.slots),
+               sites=sites, layout=plan)
+    body = sprite_contracts.emit(address,rule.signature)
+    return replace(rule, digest=sha256(body.encode()).hexdigest(), body=body)
+
+
+def open_rule(calls,address,size,edges):
+    plan, code, sites = record_open.recognize(calls,address,size,edges)
+    rule = WindowRule(address, "RTS", False, code, tuple((v,False) for v in plan.slots),
+                      sites=sites, layout=plan)
+    body = record_open.emit(plan,rule.signature)
+    return replace(rule,digest=sha256(body.encode()).hexdigest(),body=body)
+
+
+def stream_rule(calls,address,size,edges):
+    plan, code = stream_contracts.recognize(calls,address,size,edges)
+    rule = WindowRule(address, "RTL", False, code, tuple((v,False) for v in plan.slots),layout=plan)
+    body = stream_contracts.emit(rule.signature)
+    return replace(rule,digest=sha256(body.encode()).hexdigest(),body=body)
+
+
+def shift_rule(calls, address):
+    if calls.contracts[address] != {("JSL",False,True), ("JSL",True,True)}:
+        raise UnsupportedLeaf("shift entry widths")
+    if (address-1)>>16 != (address+3)>>16 or 0x813e <= address & 65535 < 0x8171:
+        raise UnsupportedLeaf("shift bank")
+    shift = calls.insns.get(address-1-BASE)
+    if not shift or shift.mnem not in ("ASL","LSR"):
+        raise UnsupportedLeaf("unknown shift")
+    code, _ = queue_contracts.path(calls,address-1,[
+        (shift.mnem,"imp",0), ("DEY","imp",0), ("BPL","rel8",252), ("RTL","imp",0)],x8=True)
+    plan = window_calls.Plan("shift_x8", (), False, False, 4096, ())
+    rule = DualWindowRule(address, "RTL", False, tuple(code), layout=plan)
+    # Y is eight bits. The high byte of the host argument carries only
+    # the entry accumulator-width tag, never a simulated status register.
+    operation = ("c=a&1u; a=(a&~mask)|((a&mask)>>1);" if shift.mnem == "LSR" else
+                 "c=((a&mask)>(mask>>1)); a=(a&~mask)|((a<<1)&mask);")
+    body = rule.signature+"""
+{
+    uint16_t a=first, y=third&255u, c=out[2]&1u;
+    uint16_t mask=(third&256u) ? 255u : 65535u;
+    if (second>255u || third>511u) return 65535u;
+    while ((y=(y-1u)&255u)<128u) {
+        """+operation+"""
+    }
+    out[0]=second; out[1]=y; out[2]=128u|(out[2]&64u)|c;
+    return a;
+}
+"""
+    return replace(rule, digest=sha256(body.encode()).hexdigest(), body=body)
+
+
+def action_rule(calls, address, edges):
+    """Prove the indexed short-call ABI without inventing a direct JSR site."""
+    if address >> 16 != 0xc0 or calls.contracts.get(address) or len(edges) != 1:
+        raise UnsupportedLeaf("action root")
+    dispatch = calls.insns.get(0x952b)
+    if not dispatch or dispatch.m or dispatch.x:
+        raise UnsupportedLeaf("action dispatch widths")
+    queue_contracts.path(calls, 0xc09529, [
+        ("ASL","imp",0), ("TAX","imp",0), ("JSR","absindx",0x9558)])
+    if not any(calls.image[pos:pos+2] == (address & 65535).to_bytes(2, "little")
+               for pos in range(0x9558, 0x95e2, 2)):
+        raise UnsupportedLeaf("missing action table entry")
+    child, = edges
+    if child >> 16 != address >> 16:
+        raise UnsupportedLeaf("action child bank")
+    code, _ = queue_contracts.path(calls, address, [
+        ("LDX","dp",136), ("JSR","abs",child & 65535), ("RTS","imp",0)])
+    target = calls.scan(child)
+    helper = window_calls.decode(calls.image, target)
+    if (not target.bare or target.ret != "RTS" or target.entry_m != (16,) or len(helper) != 5
+            or any(helper[i][1:3] != ("LDA","immm") for i in (0,2))
+            or helper[1][1:] != ("STA","absx",0x107a) or helper[3][1:] != ("STA","absx",0x10b6)):
+        raise UnsupportedLeaf("action stores")
+    slots = (*range(0x107a,0x10f2,2), PROBE_D+136)
+    plan = window_calls.Plan("action", slots, False, False, 30*16, ())
+    rule = WindowRule(address, "RTS", False, tuple(code), tuple((v,False) for v in slots),
+                      sites=((address+2,child),), layout=plan)
+    lo, bank = helper[0][3], helper[2][3]
+    body = rule.signature+f"""
+{{
+    (void)first; (void)second;
+    uint16_t x=out[63], a={bank};
+    if (x>=60u || (x&1u)) return 65535u;
+    out[3+x/2]={lo}; out[33+x/2]=a;
+    out[0]=x; out[1]=third; out[2]=(out[2]&65u)|((a>>8)&128u)|(!a<<1);
+    return a;
+}}
+"""
+    return replace(rule, digest=sha256(body.encode()).hexdigest(), body=body)
+
+
+def strlen_rule(calls, address):
+    leaf = calls.scan(address)
+    code = window_calls.decode(calls.image, leaf)
+    if not window_calls.is_strlen(leaf, code):
+        raise UnsupportedLeaf("X8 string loop")
+    slots = (PROBE_D+14, PROBE_D+16, *range(0x3000,0x3100,2))
+    plan = window_calls.Plan("strlen", slots, False, False, 256*16, ())
+    rule = WindowRule(address, "RTL", False, tuple(code), tuple((v,False) for v in slots), layout=plan)
+    body = rule.signature+"""
+{
+    (void)first; (void)third;
+    if (out[3]!=0x3000u || (out[4]&255u)!=126u) return 65535u;
+    const uint8_t *bytes=(const uint8_t*)(out+5);
+    uint16_t a=0;
+    while (a<256u && bytes[a]) ++a;
+    if (a==256u) return 65535u;
+    out[0]=second&255u; out[1]=a; out[2]=(out[2]&65u)|(!a<<1);
+    return a;
+}
+"""
+    return replace(rule, digest=sha256(body.encode()).hexdigest(), body=body)
+
+
 def window_rule(calls, address, size, edges):
-    leaf = calls.scan(address, index_gates=True)
+    fragments = None
+    try:
+        leaf = calls.scan(address, index_gates=True)
+        if leaf.end != address+size or len(leaf.exits) != 1:
+            raise UnsupportedLeaf("window extent")
+    except UnsupportedLeaf:
+        leaf, fragments = calls.fragments(address,size,edges)
     sites = tuple(sorted(calls.edges[address].items()))
-    if (leaf.end != address+size or len(leaf.exits) != 1
-            or {target for _, target in sites} != set(edges)):
+    if {target for _, target in sites} != set(edges):
         raise UnsupportedLeaf("window extent or ABI")
-    if size in (14, 53) and leaf.bare and leaf.ret == "RTL":
+    if fragments is None and not sites and size in (18,30):
+        plan, effects, body = poll_contracts.vblank_wait(calls, leaf)
+        return DualWindowRule(address, leaf.ret, False, tuple(window_calls.decode(calls.image, leaf)),
+                              tuple((v,False) for v in plan.slots), effects, layout=plan,
+                              digest=sha256(body.encode()).hexdigest(), body=body)
+    if fragments is None and size in (14, 53) and leaf.bare and leaf.ret == "RTL":
         layout, short, body = poll_contracts.compile_poll(calls, leaf)
     else:
-        layout, short, body = window_calls.compile_window(calls, leaf)
+        layout, short, body = window_calls.compile_window(calls, leaf, fragments=fragments)
     m8 = layout.kind == "repeat"
     dual = leaf.entry_m == (8, 16) and (not leaf.bare or layout.kind == "poll")
     if (not dual and leaf.entry_m != ((8,) if m8 else (16,))) or (
-            not sites and layout.kind not in ("recording", "word_fill", "word_copy", "divide")):
+            not sites and layout.kind not in ("recording", "word_fill", "word_copy", "divide",
+                                              "reserve", "flag_read", "tile_mask","unflag")):
         raise UnsupportedLeaf("window caller width or missing dependency")
     cls = DualWindowRule if dual else WindowRule
-    return cls(address, leaf.ret, m8, tuple(window_calls.decode(calls.image, leaf, index_gates=True)),
+    return cls(address, leaf.ret, m8, tuple(fragments or window_calls.decode(calls.image, leaf, index_gates=True)),
                       tuple((v, False) for v in layout.slots), sites=sites, layout=layout,
                       exit_m8=short, digest=sha256(body.encode()).hexdigest(), body=body)
 
@@ -580,6 +721,42 @@ def discover(image, graph, rows, rejected=None):
     for address, size, _, edges, _, status, _ in rows:
         if status not in ("untested", "needs framework"):
             continue
+        if address in record_open.DIGESTS:
+            try:
+                yield open_rule(calls,address,size,json.loads(edges))
+                continue
+            except UnsupportedLeaf:
+                pass
+        if address == stream_contracts.START:
+            try:
+                yield stream_rule(calls,address,size,json.loads(edges))
+                continue
+            except UnsupportedLeaf:
+                pass
+        if address in sprite_contracts.SPANS:
+            try:
+                yield sprite_rule(calls,address,size,json.loads(edges))
+                continue
+            except UnsupportedLeaf:
+                pass
+        if size == 5 and edges == "[]":
+            try:
+                yield shift_rule(calls,address)
+                continue
+            except UnsupportedLeaf:
+                pass
+        if size == 6 and edges != "[]" and not calls.contracts.get(address):
+            try:
+                yield action_rule(calls, address, json.loads(edges))
+                continue
+            except UnsupportedLeaf:
+                pass
+        if size == 13 and edges == "[]":
+            try:
+                yield strlen_rule(calls, address)
+                continue
+            except UnsupportedLeaf:
+                pass
         if size == 15 and edges != "[]":
             try:
                 yield remainder_rule(calls, address, json.loads(edges))
@@ -598,7 +775,7 @@ def discover(image, graph, rows, rejected=None):
                 continue
             except UnsupportedLeaf:
                 pass
-        if (size and size <= 448 and (edges != "[]" or size in (25,27,61,64))
+        if (size and size <= 448 and (edges != "[]" or size in (18,25,27,30,38,47,53,61,64,67))
                 and len(calls.contracts[address]) in (1, 2)):
             try:
                 yield window_rule(calls, address, size, json.loads(edges))
@@ -639,9 +816,13 @@ def discover(image, graph, rows, rejected=None):
 def verify(folder, game, image, rule, code):
     """Independent source call, including ordered hardware writes and full fill span."""
     result = verify_width(folder, game, image, rule, code)
-    if not isinstance(rule, DualWindowRule) or not result[0]:
+    if not isinstance(rule, (DualWindowRule, DualIndexRule)) or not result[0]:
         return result
-    other = verify_width(folder, game, image, replace(rule, m8=True), code)
+    if isinstance(rule, DualIndexRule):
+        other = verify_width(folder, game, image, rule, code, entry_x8=True)
+    else:
+        preserve = rule.layout.kind == "shift_x8"
+        other = verify_width(folder, game, image, replace(rule, m8=True, exit_m8=preserve), code)
     if not other[0]:
         return other
     count, digest, links = result[1]
@@ -650,7 +831,7 @@ def verify(folder, game, image, rule, code):
     return True, (count*2, digest, links)
 
 
-def verify_width(folder, game, image, rule, code):
+def verify_width(folder, game, image, rule, code, *, entry_x8=False):
     name = f"rule_{rule.start:06x}"
     machine = compile_objects(folder, {name: (rule, code, ())}, {})
     source = folder / "reference.sfc"
@@ -665,7 +846,11 @@ def verify_width(folder, game, image, rule, code):
     cases = 128 if rule.fill else 512
     constants = ()
     instruction_limit = 10000
+    return_frames = 3
     bank_zero = None
+    nmi_wait = isinstance(rule, WindowRule) and isinstance(rule.layout, poll_contracts.VBlankPlan)
+    shift = isinstance(rule, WindowRule) and rule.layout.kind == "shift_x8"
+    entry_x8 = entry_x8 or shift
     with_sram = isinstance(rule, WindowRule) and rule.layout.uses_sram
     if isinstance(rule, WindowRule):
         cases = rule.layout.cases
@@ -681,11 +866,31 @@ def verify_width(folder, game, image, rule, code):
         if rule.layout.kind in ("equip_update", "party_inventory", "select", "replace", "move") or (
                 rule.layout.kind in ("cap", "party") and rule.ret == "RTL" and len(rule.instructions) <= 24):
             instruction_limit = 100000
+        if rule.layout.kind == "tile_release":
+            instruction_limit = 32000
+        if isinstance(rule.layout, sprite_contracts.SpritePlan):
+            instruction_limit = 40000
+        if isinstance(rule.layout, stream_contracts.StreamPlan):
+            instruction_limit = 160000
+            return_frames = 8
+        if isinstance(rule.layout, record_open.RecordPlan):
+            instruction_limit = 60000
+            return_frames = 12
         if with_sram:
             instruction_limit = 400000  # Up to 1,328 iterations of a byte sum.
+        if rule.layout.kind in ("gradient", "blend"):
+            # 96 colors, including three signed divisions per gradient row.
+            # Only return-state probes; no frame alignment or timing claims.
+            instruction_limit = 800000
+            return_frames = 16
         for a, x, frame in rule.layout.invalid():
-            words = frame+constants+((0x5aa5,)*4096 if with_sram else ())
-            if native_result(machine, name, a, x, 5, words, PROBE_D, 0xc3) != (65535, PROBE_D, 0xbeef, 0xc3, *words):
+            words = frame+((0x5aa5,)*4096 if with_sram else ())+constants+((0xbeef,)*len(rule.effects))
+            if rule.layout.kind == "save_init" and a == 0:
+                # Fail after computing a valid record address and staging
+                # the clear. A bad header must not erase even one byte.
+                words = words[:-len(constants)]+(0xffff,)*len(constants)
+            if native_result(machine, name, a, x, 5, words, PROBE_D, 0xc3,
+                             instruction_limit=instruction_limit) != (65535, PROBE_D, 0xbeef, 0xc3, *words):
                 raise ProbeError(f"{game} {name}: window guard failed")
     if isinstance(rule, StrideRule):
         cases = rule.layout.cases
@@ -711,7 +916,8 @@ def verify_width(folder, game, image, rule, code):
     with source_calls(game, rule.start, rule.ret, set_flags=True, entry_m8=rule.m8,
                       rebuilt=source, writes=events,
                       low_page=isinstance(rule, WindowRule) and 0 in rule.layout.slots,
-                      bank_zero=bank_zero, with_sram=with_sram) as context:
+                      bank_zero=bank_zero, with_sram=with_sram, nmi_wait=nmi_wait,
+                      entry_x8=entry_x8, exit_x8=shift) as context:
         ram, invoke = context[:2]
         for n in range(cases):
             a = edges[n] if n < len(edges) else (n*197+0x5100) & 65535
@@ -739,6 +945,11 @@ def verify_width(folder, game, image, rule, code):
                 a, x, inputs = rule.layout.sample(n, a, x, inputs)
             if isinstance(rule, WindowRule) and rule.layout.kind == "search":
                 y = n//16 % 64
+            if isinstance(rule, WindowRule) and rule.layout.kind == "sprite_emit":
+                y = (0, 32, 224, 240, 65535)[n%5]
+            if entry_x8:
+                x &= 255
+                y = n//16 if shift else y&255
             if isinstance(rule, RecordRule):
                 a, inputs = rule.layout.sample(n, a, inputs)
             if isinstance(rule, ListRule):
@@ -756,14 +967,17 @@ def verify_width(folder, game, image, rule, code):
                 save[:] = rng.randbytes(8192)
                 inputs += unpack("<4096H", save)
             visits = a if bank_zero and rule.layout.kind == "delay" else 1
-            after = invoke(a, x, y, p, visits=visits)
+            if bank_zero and rule.layout.kind == "row_clear":
+                visits = int(inputs[rule.layout.slots.index(0x89ca)] != 65535)
+            after = invoke(a, x, y, p, visits=visits, return_frames=return_frames)
             if bool(after["m8"]) != rule.exit_m8 or tuple((pc, addr) for pc, addr, _ in events) != rule.effects:
                 raise ProbeError(f"{game} {name}: source contract changed: {after}, events={events}")
             expected = (after["a"], after["x"], after["y"], after["p"] & 0xc3,
                         *(int.from_bytes(ram[pos:pos+2], "little") for pos in locations),
                         *(unpack("<4096H", save) if with_sram else ()),
                         *constants, *(value for _, _, value in events))
-            actual = native_result(machine, name, a, x, y, inputs+constants+(0xbeef,)*len(events),
+            native_y = y | 256 if shift and rule.m8 else y
+            actual = native_result(machine, name, a, x, native_y, inputs+constants+(0xbeef,)*len(events),
                                    PROBE_D, p, instruction_limit=instruction_limit)
             if actual != expected:
                 j = next(k for k, pair in enumerate(zip(expected, actual)) if pair[0] != pair[1])

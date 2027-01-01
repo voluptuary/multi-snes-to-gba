@@ -23,12 +23,20 @@ class Plan:
 
     @property
     def uses_sram(self):
-        return self.kind in ("save_copy","save_load","save_sum","save_xor")
+        return self.kind in ("save_copy","save_load","save_sum","save_xor","save_init")
 
     @property
     def columns(self):
         # Only host bindings contain table bytes. A recipe and its generated
         # source carry column geometry, never extracted game content.
+        if self.kind == "save_init":
+            return ((0xef0591,24,0,24,1),)
+        if self.kind == "flag_read":
+            return ((0xc4562f,10,0,10,1),)
+        if self.kind in ("tile_mask","tile_release"):
+            return ((0xc43915,1026,0,1026,1),(0xc44ad7,32,0,32,1))
+        if self.kind == "measure":
+            return ((0xc3f054,12,0,4,4),)
         if self.kind == "stats":
             return ((0xd55000, 39, 31, 4, 64),)
         if self.kind == "permission":
@@ -54,6 +62,15 @@ class Plan:
                     raise UnsupportedLeaf("missing read-only column")
                 for j in range(offset, offset+span, 2):
                     words.append(image[j] | image[j+1] << 8)
+        if self.kind == "measure":
+            # Four font pointers, followed by four read-only width windows.
+            # The final byte lookup is a word read before AND #$FF.
+            for i in range(0,8,2):
+                ptr = words[i] | (words[i+1]&255)<<16
+                pos = ptr-0xc00000
+                if pos < 0 or pos+130 > len(image) or (ptr&65535)>65536-130:
+                    raise UnsupportedLeaf("unbound font widths")
+                words.extend(image[j] | image[j+1]<<8 for j in range(pos,pos+130,2))
         return tuple(words)
 
     def invalid(self):
@@ -84,6 +101,20 @@ class Plan:
             yield 0, 0, words
         if self.kind == "save_copy":
             yield 0, 6, words
+        if self.kind == "save_init":
+            yield 0, 0, words
+        if self.kind == "reserve":
+            yield 0x200, 0, words
+        if self.kind == "shift_x8":
+            yield 0,256,words
+        if self.kind in ("measure","append"):
+            yield 0,0,words
+        if self.kind == "action":
+            for offset in (1,60,65535):
+                yield 0,0,words[:-1]+(offset,)
+        if self.kind == "strlen":
+            yield 0,0,words
+            yield 0,0,(0x3000,0x7e)+words[2:]  # No terminator before X8 wraps.
         if self.kind in ("repeat", "recording"):
             _, _, valid = self.sample(0, 0, 0, words)
             bad = [(PROBE_D+133, 0x3001), (PROBE_D+135, 0x7f)]
@@ -115,7 +146,7 @@ class Plan:
             w[j] = (w[j] & ~(255 << shift)) | (value << shift)
 
         if self.kind in ("pointer", "record", "export", "import", "length", "position",
-                         "tiles", "erase", "highlight", "cursor", "move"):
+                         "tiles", "erase", "highlight", "cursor", "move", "measure"):
             selector, record = row % 8, row//8 % 4
             for i in range(8):
                 value = (record+i-selector) % 4
@@ -130,7 +161,10 @@ class Plan:
                 put(a, selector if row < 32 else 65535)
                 if row >= 40:
                     put(a, selector)
-                    put(0x88e4+2*selector, 65535)
+                    if self.packed:
+                        byte(0x88e4+selector, 255)
+                    else:
+                        put(0x88e4+2*selector, 65535)
             else:
                 put(0x8958, selector if not self.sentinel or row < 32 else 65535)
             if self.kind == "export":
@@ -158,6 +192,14 @@ class Plan:
             if self.kind == "cursor":
                 put(0x867b+82*record, row%4)
                 put(0x867f+82*record, row//4 % 4)
+            if self.kind == "measure":
+                a = row%17
+                put(0x8650+82*record+21, row//17%4)
+                put(0xb4ce, row//68)
+                put(PROBE_D+14,0x3000)
+                put(PROBE_D+16,0x7e)
+                for j in range(17):
+                    byte(0x3000+j, 0 if j == row//4%17 else 0x50+(j+n)%128)
         if self.kind == "caption":
             a, x = 0x3000, row%30
         if self.kind == "palette_copy":
@@ -167,6 +209,37 @@ class Plan:
         if self.kind == "reset_rows":
             put(0x9e2b, 0)
             put(0x9e27, row if row < 63 else 65535)
+        if self.kind == "unflag":
+            put(0x5d58, row)
+        if self.kind == "reserve":
+            a = row%32
+            put(0xa1, (0x300,0x7ff0,0x8000,0xffd0)[row//32])
+            put(0xa3, (0x300,0x7ff0,0x8000,0xffd0)[row//32]+row%32)
+        if self.kind == "tail_select":
+            put(self.slots[0], row)
+        if self.kind == "mark":
+            put(0x4a8c, 0x1bf+row%4)
+        if self.kind == "flag_read":
+            a = 1+row
+        if self.kind in ("tile_mask","tile_release"):
+            a = row
+        if self.kind == "append":
+            for off,base in ((14,0x3000),(18,0x3100)):
+                put(PROBE_D+off,base)
+                put(PROBE_D+off+2,0x7e)
+                end = row%16 if off == 14 else row//16
+                for i in range(16):
+                    byte(base+i, 0 if i == end else 1+(n+i)%255)
+        if self.kind == "gradient":
+            a = 1+row
+        if self.kind == "action":
+            put(PROBE_D+136, 2*row)
+        if self.kind == "strlen":
+            put(PROBE_D+14,0x3000)
+            put(PROBE_D+16,0x7e)
+            for i in range(row):
+                byte(0x3000+i, 1+(n+i)%255)
+            byte(0x3000+row,0)
         if self.kind == "palette_mean":
             a = 0x240
             for i in range(96):
@@ -331,7 +404,36 @@ def domain(code, helpers):
     windows, bounds = [], []
     cases = 1024
     sentinel = ("CMP", "immm", 65535) in ops
-    if {0x9e2b,0x9e27} <= values and indexed == {0x9d23}:
+    if not helpers and not indexed and {0xa1,0xa3,0x200,0x2b} <= values and len(code) == 18:
+        kind, cases = "reserve", 2048
+    elif not helpers and {0x5d58,0x116a,24,30,0x7fff} <= values and indexed == {0}:
+        kind, windows = "unflag", [(0x119a,12)]
+    elif helpers == {"poll"} and {0x89ca,0x98a4,0x827e,0x9623} <= values and indexed == {0}:
+        kind, windows, cases = "row_clear", [(0x8272,144)], 8*7*16
+    elif not helpers and 0xc43915 in values and 0xc44ad7 in values and indexed == {0}:
+        kind, cases = "tile_mask", 16384
+        windows = [(0x1ad6,128)]
+    elif helpers == {"nested:tile_mask"} and not indexed:
+        kind, cases = "tile_release", 16384
+    elif not indexed and {0x7f7900,0x7f7a00,0x7f7b00,0x240} <= values:
+        kind, cases = "blend", 128
+        windows = [(0x240,192)]+[(0x17900+256*j,192) for j in range(6)]
+        if "nested:delta" in helpers:
+            kind, bounds = "gradient", [(1,8)]
+            windows.append((0x17800,192))
+    elif not indexed and [op for op,mode,v in ops] == [
+            "STA","TXA","SEC","SBC","XBA","AND","JSL","PLD"]:
+        kind = "delta"
+    elif (not indexed and helpers == {"signed"} and len(code) == 5 and ops[0][:2] == ("LDA","immm")
+          and ops[0][2] < 256 and [op for op,_,_ in ops] == ["LDA","JMP","JSL","LDY","RTL"]):
+        kind, cases = "tail_select", 4096
+        windows = [(0x88e4+ops[0][2],2)]
+    elif indexed == {0x9ff0,0x9ff1} and 0x4a8c in values:
+        kind, windows = "mark", [(0x9ff0+8*78,4)]
+    elif not helpers and indexed == {0x9c08,0xb580} and 0xc4562f in values:
+        kind, bounds, cases = "flag_read", [(1,2288)], 2288*16
+        windows = [(0x9c08,130),(0xb600,158)]
+    elif {0x9e2b,0x9e27} <= values and indexed == {0x9d23}:
         kind, windows = "reset_rows", [(0x9d22,34)]
     elif not helpers and indexed == {0} and ("STA","absx",0) in ops and (
             ops.count(("LDA","dp",14)) == 2 and ("XBA","imp",0) in ops):
@@ -367,7 +469,15 @@ def domain(code, helpers):
         kind = "recording"
         windows = [(PROBE_D+119, 22), (0x3000, 6), (0x7ffe, 6)]
     elif "copy" in helpers:
-        if (not indexed and {0x6000,0x30} <= values and values.intersection((1280,1360))
+        if (helpers == {"scalar","fill","copy","strlen"} and not indexed
+                and {0x6000,0x30,0x591,0xef} <= values and ops[0] in (
+                    ("LDY","immx",1280), ("LDY","immx",1360))
+                and ("LDX","immx",ops[0][2]) in ops and ops[-1][0]=="PLD"):
+            kind, bounds, cases = "save_init", [(0,5)], 96
+        elif helpers == {"copy","strlen"} and not indexed and ("LDA","dpindl",6) in ops:
+            kind, cases = "append", 4096
+            windows = [(0x3000,32),(0x3100,16)]
+        elif (not indexed and {0x6000,0x30} <= values and values.intersection((1280,1360))
                 and ops[-2][0] == "JSL" and ops[-1][0] == "PLD"):
             kind, bounds, cases = "save_copy", [(0,5)], 576
         elif indexed == {0} and {0x6020,0x97f5,0x99ce,0xb600} <= values and frame_load(ops):
@@ -429,6 +539,9 @@ def domain(code, helpers):
         windows = [(0x8650, 4*82), (0x88e4, 16)]
         if "count" in helpers:
             kind, cases = "length", 1056
+        elif {0xc3f054,0xc3f056,0xb4ce} <= values and 21 in indexed:
+            kind, bounds, cases = "measure", [(0,16)], 2176
+            windows.append((0x3000,18))
         elif 0x8685 in indexed and 0x865a in indexed and 0 in indexed:
             kind, bounds = "erase", [(0,7)]
             windows.append((0x3000, 96))
@@ -448,7 +561,7 @@ def domain(code, helpers):
         elif 0x865e in indexed and ("STA","absx",0) in ops:
             kind, bounds = "export", [(0x9c8a, 0x9c8a)]
             windows.append((0x9c8a, 12))
-        elif 0x865e in indexed and ("LDA","absy",0) in ops and 0x88e4 in indexed:
+        elif 0x865e in indexed and ("LDA","absy",0) in ops and (0x88e4 in indexed or "signed" in helpers):
             kind, bounds = "import", [(0x9c8a, 0x9c8a)]
             windows.append((0x9c8a, 12))
         elif 0x8958 in values and len(code) <= 22:
@@ -476,7 +589,7 @@ def domain(code, helpers):
         kind = "priority" if 0 in indexed else "lowest"
         bounds = [(0, 6)] if kind == "priority" else []
         windows = [(0x986e, 8), (0x99ce, 4*95+2)]
-    elif {0x9fb8, 0x9fba, 0x9fbb, 0x9fbc, 0x14} <= indexed:
+    elif {0x9fb8, 0x9fba, 0x9fbb, 0x9fbc} <= indexed and (0x14 in indexed or "clear5" in helpers):
         kind = "unlink"
         windows = [(0x9fb8+i*78, 6) for i in range(6)]+[(0x99ce, 6*95)]
     elif 0x986f in indexed and 0x98a4 in values and 0x99ce in values and len(code) < 75:
@@ -506,9 +619,27 @@ def frame_load(ops):
     return sizes in ([2560],[2720]) and lengths == [473,698,sizes[0]//2-32-473-698]
 
 
+def is_strlen(child, code):
+    return child.bare and child.entry_m == (16,) and child.ret == "RTL" and [
+        row[1:] for row in code] == [
+            ("SEP","imm8",48), ("LDY","immx",255), ("INY","imp",0), ("LDA","dpindly",14),
+            ("BNE","rel8",-5), ("REP","imm8",48), ("TYA","imp",0), ("RTL","imp",0)]
+
+
 def child_contract(calls, target):
+    if calls.contracts[target] == {("JSL", True, False)}:
+        if calls.image[target-0xc00000:target-0xc00000+2] == b"\xe2\x20":
+            fill = native_transfer.lower_transfer(calls.image,target,True)
+            if fill.destination != 14 or fill.copy:
+                raise UnsupportedLeaf("fill ABI")
+            return "fill", (), ""
+        from tools.port.queue_contracts import path
+        path(calls,target,[("STZ","absx",v) for v in range(16,21)]+[("RTL","imp",0)],m8=True)
+        return "clear5", (), ""
     child = calls.scan(target)
     code = decode(calls.image, child)
+    if is_strlen(child, code):
+        return "strlen", (), ""
     if child.ret == "RTL" and child.entry_m == (16,) and child.end-target == 15 and (
             "dpindly" in {row[2] for row in code}):
         transfer = native_transfer.lower_transfer(calls.image, target, False)
@@ -577,7 +708,7 @@ def flow_shapes(code, edges, gates=()):
             if edges[pc] not in positions:
                 raise UnsupportedLeaf("escaping branch")
             pending.append((positions[edges[pc]], short, stack))
-        if i+1 < len(code) and op not in ("BRA", "JMP"):
+        if i+1 < len(code) and op not in ("BRA", "JMP", "RTS", "RTL"):
             pending.append((i+1, short, stack))
     if len(incoming) != len(code):
         raise UnsupportedLeaf("unreachable window site")
@@ -613,6 +744,10 @@ def emit_transfer(emit, index, windows, frame, reject, kind):
 def nested_helpers(ops):
     """Admissible child layouts for one additional level of window calls."""
     values = {v for _, _, v in ops}
+    if 0x7f7900 in values and 0x7800 in values:
+        return {"delta"}
+    if 0x3ff in values and 0x40 in values and len(ops) == 7:
+        return {"tile_mask"}
     if {0xad56,0xad58,0xad5a,0xad6a} <= values:
         return {"eligible"}
     if 0x99ff in values and ops.count(("REP","imm8",32)) >= 3:
@@ -656,12 +791,20 @@ def emit_nested(emit, target, args, slots, readonly, d, reject):
     emit("}")
 
 
-def compile_window(calls, leaf, *, private=False, caller_frame=0):
-    code = decode(calls.image, leaf, index_gates=True)
+def indirect(emit, index, offset, long):
+    pos = index[offset]
+    if index[offset+1] != pos+1 or (long and index[offset+2] != pos+2):
+        raise UnsupportedLeaf("non-contiguous indirect pointer")
+    emit(f"j=p[{pos}]|(p[{pos+1}]<<8)"+(f"|(p[{pos+2}]<<16)" if long else "")+";")
+
+
+def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None):
+    code = decode(calls.image, leaf, index_gates=True) if fragments is None else fragments
     _, frame, saved = frame_setup(calls.image, leaf)
     if frame > 64 or len(code) > 256:
         raise UnsupportedLeaf("window complexity")
     helpers, definitions, nested = {}, {}, {}
+    poll = None
     allowed = set() if private else nested_helpers([r[1:] for r in code])
 
     def include(target):
@@ -694,7 +837,19 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
             definitions[target] = "static "+text
 
     for target in calls.edges[leaf.start].values():
-        include(target)
+        if target == 0xc08756 and frame == 14 and len(calls.edges[leaf.start]) == 1:
+            from tools.port import poll_contracts
+            child = calls.scan(target)
+            poll, _, body = poll_contracts.compile_poll(calls,child)
+            if poll.kind != "poll":
+                raise UnsupportedLeaf("wrong nested wait")
+            helpers[target] = "poll",poll.slots
+            sig = child.signature.replace("leaf_", "rule_")
+            prefix, _, outer = body.partition(sig)
+            outer = outer.replace("return 65535u;", "{ out[2]=256u; return 65535u; }")
+            definitions[target] = (prefix+"static "+sig+outer).replace("rule_", "leaf_")
+        else:
+            include(target)
     kinds = {k for k, _ in helpers.values()}
     kind, windows, bounds, cases, sentinel = domain(code, kinds)
     if kind in ("recording", "repeat") and (frame or leaf.ret != "RTS"):
@@ -717,6 +872,12 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
             fixed.add(PROBE_D-frame+v)
         if mode == "dpindly" and kind == "word_copy":
             fixed.update((PROBE_D+14,PROBE_D+16))
+        if mode in ("dpind","dpindl","dpindly") and kind in ("gradient","blend","measure","append"):
+            if v+(2 if mode == "dpind" else 3) > frame:
+                raise UnsupportedLeaf("external indirect pointer")
+            fixed.add(PROBE_D-frame+v)
+            if mode != "dpind":
+                fixed.add(PROBE_D-frame+v+2)
     # Merge intersecting spans; an odd word is one byte of each neighbor.
     # Keep explicit callee words as stable ABI anchors.
     for base, length in windows:
@@ -733,7 +894,7 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
                 else:
                     cells.add(byte)
     slots = tuple(sorted(cells))
-    limit = {"palette_bank":540, "save_load":700}.get(kind,360)
+    limit = {"palette_bank":540, "save_load":700, "gradient":800, "blend":700}.get(kind,360)
     if len(slots) > limit or any(v+1 in cells for v in slots):
         raise UnsupportedLeaf("unsafe window size")
     packed = "signed" in kinds or (kind in ("move","pointer") and 0x88ec not in cells)
@@ -751,6 +912,11 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
     if kind == "search":
         table = next(iter(nested.values())).table
     plan = Plan(kind, slots, packed, sentinel, cases, bounds, table)
+    if poll is not None:
+        if kind != "row_clear":
+            raise UnsupportedLeaf("unbound poll visits")
+        plan = poll_contracts.ClearPlan(kind,slots,packed,sentinel,cases,bounds,
+                                        pad=poll.pad,pad_entry=poll.pad_entry)
     if any(sub.columns != plan.columns for sub in nested.values()):
         raise UnsupportedLeaf("nested constant layout")
     index = {v+j: 2*i+j for i, v in enumerate(slots) for j in range(2)}
@@ -783,10 +949,21 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
     count = len(slots)
     if plan.uses_sram:
         emit(f"uint8_t *save=(uint8_t*)(out+{count+3});")
+    if kind == "save_init":
+        if frame != 28 or [helpers[calls.edges[leaf.start][pc]][0] for pc,op,_,_ in code
+                          if op in ("JSR","JSL")] != ["scalar","fill","strlen","copy"]:
+            raise UnsupportedLeaf("save initialization order")
+        record = code[0][3]
+        emit(f"const uint8_t *header=save+8192; uint32_t start=first*{record}u;")
     emit(f"uint16_t w[{count}];")
     emit(f"for (unsigned i=0; i<{count}; ++i) w[i]=out[i+3];")
     if kind == "reset_rows":
         emit(f"if (w[{slots.index(0x9e2b)}]) {reject}")
+    if kind == "row_clear":
+        row = slots.index(0x89ca)
+        emit(f"if (w[{row}]!=65535u && (w[{row}]>6u || (w[{slots.index(0x98a4)}]&255u)>6u)) {reject}")
+    if kind == "reserve":
+        emit(f"if ((uint16_t)(first+w[{slots.index(0xa1)}]-512u)>=w[{slots.index(0xa3)}]) {reject}")
     if kind == "word_copy":
         emit(f"if (w[{slots.index(PROBE_D+14)}]!=32766u || "
              f"(w[{slots.index(PROBE_D+16)}]&255u)!=126u) {reject}")
@@ -811,6 +988,8 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
     edges = {pc: (pc+2+val if mode == "rel8" else (pc & 0xff0000)+val)
              for pc, op, mode, val in code if op in branches}
     targets = set(edges.values())
+    if kind == "save_init" and edges:
+        raise UnsupportedLeaf("branch across deferred save fill")
     if any(dest <= pc for pc, dest in edges.items()):
         # A clear traverses all 224 words, last to first.
         fuel = {"palette_clear":224, "save_sum":1328, "save_xor":664}.get(kind,128)
@@ -821,6 +1000,9 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
     product = None
     gates = {pc for pc, op, _, _ in code if op == "CPX" and index_width_gate(calls.image, pc)}
     shapes = flow_shapes(code, edges, gates)
+    if fragments is not None and leaf.frameless and any(
+            shapes[pc] != (False,()) for pc in leaf.exits):
+        raise UnsupportedLeaf("mixed exit ABI")
     for i, (pc, op, mode, val) in enumerate(code):
         if pc in targets:
             emit(f"L{pc:x}: ;")
@@ -833,8 +1015,24 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
         if op in ("JSR", "JSL"):
             target = calls.edges[leaf.start][pc]
             abi, args = helpers[target]
-            if short != (abi == "countdown") or product is not None:
+            if short != (abi in ("countdown","clear5","fill")) or product is not None:
                 raise UnsupportedLeaf("window call width or stack")
+            if abi == "fill":
+                if kind != "save_init":
+                    raise UnsupportedLeaf("unbound fill")
+                indirect(emit,index,PROBE_D-frame+14,True)
+                emit(f"if (j!=0x306000u+start || (a&255u) || x!={record}u) {reject}")
+                # Only the final header copy can observe the cleared
+                # record. Defer both writes until all spans are proven.
+                emit("y=65535u; n=1; z=0;")
+                continue
+            if abi == "clear5":
+                if kind != "unlink" or [row[1] for row in code[i+1:i+3]] != ["JMP","REP"] or (
+                        edges.get(code[i+1][0]) != code[i+2][0] or code[i+2][3] != 32):
+                    raise UnsupportedLeaf("unproven packed clear exit")
+                emit(f"if (x<0x99ceu || x>0x99ceu+5u*95u) {reject}")
+                emit(f"for (unsigned k=16;k<=20;++k) p[{index[0x99ce]}u+x-0x99ceu+k]=0;")
+                continue
             if target in nested:
                 if nested[target].kind == "stats" and code[i+1][1:] != ("REP","imm8",32):
                     # Only a full-width index load may intervene before normalization.
@@ -845,11 +1043,37 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
                 emit_nested(emit, target, args, slots, size, PROBE_D-frame, reject)
                 continue
             if abi == "copy":
+                if kind == "save_init":
+                    if i != len(code)-2:
+                        raise UnsupportedLeaf("nonterminal header write")
+                    indirect(emit,index,PROBE_D-frame+14,True)
+                    emit(f"if (j!=0x306000u+start || a!=length) {reject}")
+                    indirect(emit,index,PROBE_D-frame+18,True)
+                    emit(f"if (j!=0xef0591u) {reject}")
+                    emit(f"for (unsigned k=0;k<{record};++k) save[start+k]=k<a ? header[k] : 0;")
+                    emit("a=header[0]; y=65535u; n=1; z=0;")
+                    continue
                 # No SRAM writes before the last fallible operation. The
                 # copy must fall straight through to a balanced return.
                 if kind == "save_copy" and (i != len(code)-2 or edges):
                     raise UnsupportedLeaf("nonterminal SRAM copy")
                 emit_transfer(emit, index, windows, frame, reject, kind)
+                continue
+            if abi == "strlen":
+                if kind == "save_init":
+                    indirect(emit,index,PROBE_D-frame+14,True)
+                    emit(f"if (j!=0xef0591u) {reject}")
+                    emit("uint16_t length=0; while (length<24u && header[length]) ++length;")
+                    emit(f"if (!length || length==24u) {reject}")
+                    emit("x&=255u; y=a=length; n=z=0;")
+                    continue
+                if kind != "append":
+                    raise UnsupportedLeaf("unbound string pointer")
+                indirect(emit,index,PROBE_D-frame+14,True)
+                emit(f"if (j!=0x7e3100u) {reject}")
+                emit(f"y=0; while (y<16u && p[{index[0x3100]}+y]) ++y;")
+                emit(f"if (y>=16u) {reject}")
+                emit("x&=255u; a=y; n=0; z=!a;")
                 continue
             if abi == "countdown":
                 control, timer = (slots.index(v) for v in args)
@@ -857,6 +1081,9 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
                 emit(f"a=16384; n=--w[{timer}]>>15; z=0;")
                 continue
             if abi == "signed":
+                if kind == "tail_select":
+                    emit("x=a; a=w[0]&255u; if (a&128u) a|=65280u;")
+                    continue
                 emit(f"if (a>=8u) {reject}")
                 emit(f"x=a; a=p[{index[0x88e4]}+a];")
                 emit("z=a<128u; n=!z; if (n) a|=65280u;")
@@ -874,7 +1101,7 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
             gather = "".join(f", w[{slots.index(addr)}]" for addr in args)
             emit(f"{{ uint16_t h[] = {{{PROBE_D-frame},0,c|(z<<1)|(v<<6)|(n<<7){gather}}};")
             emit(f"a=leaf_{target:06x}(a,x,y,h);")
-            if abi == "recording":
+            if abi in ("recording","poll"):
                 emit(f"if (h[2]&256u) {reject}")
             if abi == "pointer":
                 emit(f"if (a==65535u) {reject}")
@@ -901,7 +1128,7 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
             emit(f"c={int(op == 'SEC')};")
             continue
         if op in ("PLD","RTL","RTS"):
-            if i != len(code)-1 or stack or product is not None:
+            if (i != len(code)-1 and (not leaf.frameless or op != leaf.ret)) or stack or product is not None:
                 raise UnsupportedLeaf("unbalanced return")
             if op == "PLD":
                 emit("n=z=0;")
@@ -914,7 +1141,52 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
         width = 8 if short and reg == "a" else 16
         mask, sign = (1 << width)-1, 1 << (width-1)
         value = f"({reg}&{mask}u)"
-        if kind in ("save_sum","save_xor") and mode == "dpindl" and op == "LDA" and val == 6 and width == 16:
+        if kind in ("blend","gradient") and mode in ("dpind","dpindl","abslx") and width == 16:
+            if mode == "abslx":
+                if not 0x7f7900 <= val <= 0x7f7e00 or val%256:
+                    raise UnsupportedLeaf("unknown component base")
+                emit(f"if (x>190u) {reject}")
+                emit(f"j={index[val-0x7e0000]}u+x;")
+            elif mode == "dpind" and val == 18:
+                indirect(emit,index,PROBE_D-frame+val,False)
+                emit(f"if (j<576u || j>766u) {reject}")
+                emit(f"j=j-576u+{index[576]}u;")
+            elif mode == "dpindl" and val == 6:
+                indirect(emit,index,PROBE_D-frame+val,True)
+                bases = (0x17800,) if kind == "gradient" else (0x17c00,0x17d00,0x17e00)
+                for k,base in enumerate(bases):
+                    start = base+0x7e0000
+                    emit(("else " if k else "")+f"if (j>={start}u && j<={start+190}u) "
+                         f"j=j-{start}u+{index[base]}u;")
+                emit("else "+reject)
+            else:
+                raise UnsupportedLeaf("unbound component pointer")
+            if op != "STA":
+                emit("b=p[j]|(p[j+1]<<8);")
+        elif kind in ("measure","append") and mode == "dpindl" and val == 6 and op == "LDA" and width == 16:
+            indirect(emit,index,PROBE_D-frame+6,True)
+            end = 16 if kind == "measure" else 15
+            emit(f"if (j<0x7e3000u || j>0x7e3000u+{end}u) {reject}")
+            emit(f"j=j-0x7e3000u+{index[0x3000]}u; b=p[j]|(p[j+1]<<8);")
+        elif kind == "measure" and mode == "absl" and val in (0xc3f054,0xc3f056) and op == "LDA" and width == 16:
+            emit(f"b=out[{3+count+(val-0xc3f054)//2}];")
+        elif kind == "measure" and mode in ("dpindl","dpindly") and val == 10 and op == "LDA" and width == 16:
+            indirect(emit,index,PROBE_D-frame+10,True)
+            if mode == "dpindly":
+                emit("j+=y;")
+            emit("{")
+            emit(f"uint16_t *table=out+{count+3}; unsigned k;")
+            emit("for (k=0;k<4;++k) {")
+            emit("    uint32_t base=0xc3f054u+k*12u;")
+            emit("    if (j==base || j==base+2) { b=table[k*2+(j-base)/2]; break; }")
+            emit("    base=table[k*2]|((table[k*2+1]&255u)<<16);")
+            emit("    if (j>=base && j<base+128) {")
+            emit("        uint8_t *src=(uint8_t*)(table+8+65*k)+(j-base);")
+            emit("        b=src[0]|(src[1]<<8); break; }")
+            emit("}")
+            emit(f"if (k==4) {reject}")
+            emit("}")
+        elif kind in ("save_sum","save_xor") and mode == "dpindl" and op == "LDA" and val == 6 and width == 16:
             ptr = index[PROBE_D-frame+6]
             if index[PROBE_D-frame+8] != ptr+2:
                 raise UnsupportedLeaf("split SRAM pointer")
@@ -1004,6 +1276,8 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
             emit("t=a"+{"AND":"&","ORA":"|","EOR":"^"}[op]+"b;")
         elif op in ("LSR","ASL") and mode == "imp":
             emit(f"c=({value}>>{width-1}); t=a<<1;" if op == "ASL" else f"c=a&1; t={value}>>1;")
+        elif op == "ROR" and mode == "imp":
+            emit(f"t=({value}>>1)|(c<<{width-1}); c=a&1;")
         elif op == "ROL" and update:
             emit(f"t=(b<<1)|c; c=b>>{width-1};")
         elif op == "LSR" and update:
@@ -1033,4 +1307,6 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0):
     if private:
         signature = "static "+signature
     text = "\n".join("    "+s for s in lines).replace("leaf_", name+"_helper_")
+    if fragments is not None and leaf.frameless:
+        short = False  # The final instruction in address order need not be a return.
     return plan, short, body+signature+"\n{\n"+text+"\n}\n"

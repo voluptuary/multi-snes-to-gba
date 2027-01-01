@@ -26,7 +26,24 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
                    preconditions="All accesses must fit the declared windows; rejection leaves frame unchanged.")
         if isinstance(rule, rules.DualWindowRule):
             abi["entry_m"] = [8, 16]
-        if rule.layout.kind in ("poll", "delay"):
+        if isinstance(rule, rules.DualIndexRule):
+            abi.update(x=[8,16], exit_x=16)
+        if rule.layout.kind.startswith("sprite_"):
+            abi.update(scope="Isolated sprite buffers, not linked OBJ publication",
+                       preconditions="Two buffers, up to one row per priority, bounded eight-step lists.")
+        if rule.layout.kind == "shift_x8":
+            abi.update(x=8, exit_x=8, exit_m="same as entry",
+                       preconditions="X and Y are bytes. Third argument is Y | (M8 << 8).")
+        if rule.layout.kind in ("blank", "blank_clear"):
+            abi.update(scope="One idle SNES NMI, state and ordered writes; no GBA wait timing",
+                       preconditions="Empty queues, no fade or DMA, callback inhibited.")
+        if rule.layout.kind == "action":
+            abi.update(dispatch="$C0952B", preconditions="Even D+$88 in 0..58; isolated RTS probe.")
+        if rule.layout.kind == "reserve":
+            abi.update(preconditions="Immediate successful allocation only; no interrupt-dependent retry.")
+        if rule.layout.kind == "measure":
+            abi.update(indirect_columns="Four 130-byte windows from the four bound font pointers.")
+        if rule.layout.kind in ("poll", "delay", "row_clear"):
             abi.update(child_d=0, child_dbr="$00",
                        scope="Isolated post-wait state; no HAL or VBlank timing proof")
         if rule.layout.kind in ("enqueue", "queue", "queue_x", "queue_y"):

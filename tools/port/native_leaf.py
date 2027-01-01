@@ -94,7 +94,7 @@ def index_width_gate(image, pc):
             all(image[p:p+2] in (b"\xc2\x20", b"\xe2\x20") for p in (pos+5,target)))
 
 
-def decode(image: bytes, leaf: Leaf, *, index_gates=False) -> list[tuple[int, str, str, int]]:
+def decode(image: bytes, leaf: Leaf, *, index_gates=False, owned=None) -> list[tuple[int, str, str, int]]:
     offset, _, _ = frame_setup(image, leaf)
     begin, end = leaf.start+offset, leaf.end
     pending = [(begin, False, False)]
@@ -144,10 +144,17 @@ def decode(image: bytes, leaf: Leaf, *, index_gates=False) -> list[tuple[int, st
             elif op in ("RTS", "RTL", "RTI"):
                 break
             pc += size
-    if len(covered) != end-begin:
+    if owned is not None:
+        if covered != owned-set(range(leaf.start,begin)):
+            raise UnsupportedLeaf(f"${begin:06X}: disjoint ownership mismatch")
+    elif len(covered) != end-begin:
         raise UnsupportedLeaf(f"${begin:06X}: unreachable bytes in routine")
     result = [decoded[pc] for pc in sorted(decoded)]
     suffix = [leaf.ret] if leaf.frameless else ["PLD", leaf.ret]
+    if owned is not None and leaf.frameless:
+        if tuple(pc for pc, op, _, _ in result if op == leaf.ret) != leaf.exits or not leaf.exits:
+            raise UnsupportedLeaf("sparse return mismatch")
+        return result
     if leaf.ret not in ("RTL", "RTS") or [i[1] for i in result[-len(suffix):]] != suffix:
         raise UnsupportedLeaf(f"${pc:06X}: wrong return ABI")
     return result if leaf.frameless else result[:-1]

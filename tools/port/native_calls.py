@@ -74,6 +74,76 @@ class CallGraph:
                 return False
         return True
 
+    def fragments(self, address, size, edges):
+        """Trace owned instructions across forward jumps, never the skipped bytes.
+
+        A second width-aware decoder must agree on every byte and entry.
+        This path is window-only; scalar lowering still requires a contiguous
+        body and a single return convention.
+        """
+        contracts = self.contracts.get(address, ())
+        if len(contracts) != 1 or not 0 < size <= 448:
+            raise UnsupportedLeaf("fragment entry")
+        op, m8, x8 = next(iter(contracts))
+        if m8 or x8:
+            raise UnsupportedLeaf("fragment width")
+        ret = "RTL" if op == "JSL" else "RTS"
+        pending, owned, starts, sites, exits = [address], set(), set(), {}, []
+        while pending:
+            pc = pending.pop()
+            if pc in starts:
+                continue
+            ins = self.insns.get(pc-0xc00000)
+            if (not ins or not address <= pc < address+1024 or ins.size <= 0
+                    or pc >> 16 != address >> 16 or ins.x):
+                raise UnsupportedLeaf("fragment extent")
+            span = range(pc, pc+ins.size)
+            if not owned.isdisjoint(span) or any(0x8141 <= v & 65535 < 0x8170 for v in span):
+                raise UnsupportedLeaf("fragment overlap")
+            owned.update(span)
+            starts.add(pc)
+            if ins.mnem in ("RTS", "RTL", "RTI"):
+                if ins.mnem != ret:
+                    raise UnsupportedLeaf("fragment return ABI")
+                exits.append(pc)
+                continue
+            if ins.mnem in ("JSR","JSL"):
+                if ins.mode not in ("abs","absl") or ins.target is None:
+                    raise UnsupportedLeaf("indirect fragment call")
+                target = ins.target+0xc00000
+                if target != (ins.operand if ins.mnem == "JSL" else (pc&0xff0000)|ins.operand):
+                    raise UnsupportedLeaf("fragment bank")
+                sites[pc] = target
+            elif ins.mnem in BRANCHES | {"BRA","JMP","JML"}:
+                if ins.target is None or ins.mode not in ("abs","rel8"):
+                    raise UnsupportedLeaf("indirect fragment jump")
+                pending.append(ins.target+0xc00000)
+                if ins.mnem in ("BRA","JMP","JML"):
+                    continue
+            pending.append(pc+ins.size)
+        if len(owned) != size or set(sites.values()) != set(edges) or not exits:
+            raise UnsupportedLeaf("fragment inventory mismatch")
+        pos = address-0xc00000
+        prefix = self.image[pos:pos+3]
+        leaf = probe_leaf(address,max(owned)+1,ret,frameless=prefix != b"\xc2\x31\x0b",
+                          bare=not prefix.startswith(b"\xc2\x31"))
+        leaf = replace(leaf,exits=tuple(sorted(exits)))
+        if not leaf.frameless and len(exits) != 1:
+            raise UnsupportedLeaf("multiple frame restorations")
+        code = decode(self.image,leaf,index_gates=True,owned=owned)
+        offset = frame_setup(self.image,leaf)[0]
+        if {pc for pc in starts if pc >= address+offset} != (
+                {row[0] for row in code} | (set() if leaf.frameless else set(exits))):
+            raise UnsupportedLeaf("fragment boundaries")
+        for pc,op,mode,arg in code:
+            ins = self.insns[pc-0xc00000]
+            operand = arg & 255 if mode == "rel8" else arg
+            if ((ins.mnem,ins.mode,ins.operand or 0) != (op,mode,operand)
+                    or ins.op != self.image[pc-0xc00000]):
+                raise UnsupportedLeaf("fragment decode")
+        self.edges[address] = sites
+        return leaf,code
+
     def scan(self, address, *, index_gates=False):
         contracts = self.contracts.get(address, ())
         start = pc = address-0xc00000

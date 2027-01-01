@@ -11,6 +11,26 @@ from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
+    def test_plan_hidden_prerequisites_before_visible_caller(self):
+        def local(addr, *needs):
+            return dict(local={"composition":"x"}, pairs=[("ebbr",addr)], requires=needs)
+        known = {"3":local(3,("ebbr",2),("ebgsb",2)),
+                 "hidden":local(2,("ebbr",1)), "1":local(1),
+                 "cycle":local(4,("ebbr",4)), "other":local(5,("ebgsb",1))}
+        before = {("ebgsb",2)}
+        self.assertEqual(list(lanes.local_claims(self.db,self.cards,known,before)), ["1","hidden","3"])
+        self.assertEqual(before, {("ebgsb",2)})
+        self.assertEqual(self.db.execute("select count(*) from cards").fetchone(),(3,))
+
+    def test_unavailable_helper_is_not_a_planned_gain(self):
+        known = {"3":dict(local={"a":"1"}, requires=[["ebbr",1]]),
+                 "1":dict(local={"a":"0"}, pairs=[["ebbr",1]])}
+        with self.db:
+            self.db.execute("insert into cards(id,lane,state) values ('1','free','running')")
+        self.assertEqual(list(lanes.local_claims(self.db,self.cards,known,set())),[])
+        self.assertEqual(self.db.execute("select id,lane,state from cards").fetchall(),
+                         [("1","free","running")])
+
     def test_cohort_requires_every_title_even_when_blocker_key_disappears(self):
         row = dict(cause="nested calls", blocker="call", entries=[
             ["ebbr", "$C11111", "nested calls"], ["ebgsb", "$C11111", "nested calls"]])

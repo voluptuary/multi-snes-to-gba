@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from tools.disasm.hirom import offset, trace
 from tools.port import engineering_rules as rules
-from tools.port import poll_contracts, queue_contracts
+from tools.port import poll_contracts, queue_contracts, sprite_contracts, stream_contracts
 from tools.port import record_contracts as records
 from tools.port import stride_contracts as strides
 from tools.port import window_calls as windows
@@ -30,6 +30,127 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_stream_overlap_and_late_failures_preserve_whole_frame(self):
+        s = stream_contracts
+        plan = s.StreamPlan("expand",s.SLOTS,False,False,0,())
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        with TemporaryDirectory() as tmp:
+            so = Path(tmp)/"expand.so"
+            run(["cc","-shared","-fPIC","-Wall","-Wextra","-Werror","-x","c","-o",so,"-"],
+                input="#include <stdint.h>\n"+s.emit(sig),text=True,check=True)
+            call = CDLL(str(so)).test
+            call.restype = c_uint16
+            call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+            for a,x,w in plan.invalid():
+                data = [0x1d00,0xbeef,0xc3,*w]
+                out = (c_uint16*len(data))(*data)
+                self.assertEqual(call(a,x,5,out),65535)
+                self.assertEqual(list(out),data)
+            stream = s.header(0,2)+b"\x02\x04"+s.header(4,6)+b"\0\0"+s.header(5,2)+b"\0\0\xff"
+            w = plan.bind([0x7777]*len(s.SLOTS),stream)
+            out = (c_uint16*(len(w)+3))(0x1d00,0xbeef,0xc3,*w)
+            self.assertEqual(call(0,0,0,out),0x40ff)
+            self.assertEqual(out[:3],[0x400a,len(stream)-1,65])
+            self.assertEqual(out[651:657],[0x0402]*4+[0x2040,0x7777])
+        with self.assertRaises(ValueError):
+            s.header(7,769)
+
+    def test_byte_index_shift_requires_both_caller_widths_and_exact_back_edge(self):
+        image,graph = program("4a 88 10 fc 6b")
+        calls = CallGraph(image,graph.insns)
+        start = 0xc00111
+        calls.contracts[start] = {("JSL",True,True)}
+        with self.assertRaisesRegex(UnsupportedLeaf,"width"):
+            rules.shift_rule(calls,start)
+        calls.contracts[start].add(("JSL",False,True))
+        self.assertEqual(rules.shift_rule(calls,start).layout.cases,4096)
+        changed = bytearray(image)
+        changed[0x113] += 1
+        calls.image = changed
+        with self.assertRaises(UnsupportedLeaf):
+            rules.shift_rule(calls,start)
+
+    def test_disjoint_jump_does_not_own_intervening_bytes(self):
+        image, graph = program("a9 01 00 4c 30 01", "20 50 01 6b", "60")
+        calls = CallGraph(image,graph.insns)
+        leaf, code = calls.fragments(0xc00110,10,[0xc00150])
+        self.assertEqual(leaf.exits,(0xc00133,))
+        self.assertEqual([r[0] for r in code],[0xc00110,0xc00113,0xc00130,0xc00133])
+        self.assertEqual(calls.edges[leaf.start],{0xc00130:0xc00150})
+        for size, edges in ((9,[0xc00150]), (36,[0xc00150]), (10,[])):
+            with self.assertRaisesRegex(UnsupportedLeaf,"inventory"):
+                calls.fragments(0xc00110,size,edges)
+        bad = bytearray(image)
+        bad[0x114] += 1
+        with self.assertRaises(UnsupportedLeaf):
+            CallGraph(bad,graph.insns).fragments(0xc00110,10,[0xc00150])
+
+    def test_multiple_exits_have_no_fallthrough_and_all_get_controls(self):
+        image, graph = program("d0 02 1a 6b 3a 6b")
+        calls = CallGraph(image,graph.insns)
+        leaf, code = calls.fragments(0xc00110,6,[])
+        self.assertEqual(leaf.exits,(0xc00113,0xc00115))
+        with patch.object(windows,"domain",return_value=("test",[(0x3000,2)],(),16,False)):
+            _, _, body = windows.compile_window(calls,leaf,fragments=code)
+        rule = rules.WindowRule(leaf.start,leaf.ret,False,tuple(code),body=body)
+        self.assertEqual(rule.negative(json.dumps(rule.local_answer())).count("return a^65535u;"),2)
+        with self.assertRaisesRegex(UnsupportedLeaf,"unreachable"):
+            windows.flow_shapes(code,{})
+
+    def test_nmi_plan_checks_both_allocator_pages_and_tick_carry(self):
+        plan = poll_contracts.VBlankPlan("blank",tuple(range(90)),False,False,512,())
+        cases = set()
+        for n in range(0,512,16):
+            _, _, w = plan.sample(n,0,0,[0]*90)
+            cases.add(((w[81]>>8 | (w[82]&255)<<8)==0x2000,
+                       (w[83]>>8 | (w[84]&255)<<8)==65535))
+            self.assertEqual(w[0]&255,w[0]>>8)
+            self.assertEqual(w[88]&255,w[88]>>8)
+        self.assertEqual(len(cases),4)
+        self.assertEqual(len(list(plan.invalid())),6)
+
+    def test_sprite_buffers_cover_last_object_and_extra_packed_byte(self):
+        s = sprite_contracts
+        self.assertEqual(len(set(s.SLOTS)),len(s.SLOTS))
+        plan = s.SpritePlan("sprite_emit",s.SLOTS,False,False,1024,())
+        text = s.emit(s.EMIT,"uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)")
+        with TemporaryDirectory() as tmp:
+            so = Path(tmp)/"emit.so"
+            run(["cc","-shared","-fPIC","-Wall","-Wextra","-Werror","-x","c","-o",so,"-"],
+                input="#include <stdint.h>\n"+text,text=True,check=True)
+            call = CDLL(str(so)).test
+            call.restype = c_uint16
+            call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+            for mode in (1,2):
+                _,_,w = plan.sample(16*(9+mode),0,0,[0]*len(s.SLOTS))
+                data = [0x1d00,0xbeef,0xc3,*w]
+                j = s.SLOTS.index(0x3000)+3
+                data[j:j+3] = [0x3401,0x0012,1]
+                out = (c_uint16*len(data))(*data)
+                call(0x3000,0,5,out)
+                self.assertEqual(out[1],0x3000)  # capacity exit before advancing Y
+                base = 0x500 if mode==1 else 0x800
+                self.assertEqual(out[s.SLOTS.index(base+510)+3],0x1234)
+                self.assertEqual(out[s.SLOTS.index(base+542)+3],0x8000)
+                self.assertEqual(out[s.SLOTS.index(base+544)+3],0)
+            for a,x,w in plan.invalid():
+                data = [0x1d00,0xbeef,0xc3,*w]
+                out = (c_uint16*len(data))(*data)
+                self.assertEqual(call(a,x,5,out),65535)
+                self.assertEqual(list(out),data)
+
+    def test_font_windows_reject_bank_wrap_and_short_reference(self):
+        plan = windows.Plan("measure",(),False,False,16,())
+        image = bytearray(0x40000)
+        for k in range(4):
+            ptr = 0x3f054+k*12
+            image[ptr:ptr+3] = (0xc01000+k*256).to_bytes(3,"little")
+        self.assertEqual(len(plan.constants(image)),8+4*65)
+        for bad in (0xc0ff80,0xc40000,0x7e0000):
+            image[ptr:ptr+3] = bad.to_bytes(3,"little")
+            with self.assertRaisesRegex(UnsupportedLeaf,"font"):
+                plan.constants(image)
+
     def test_save_copy_covers_every_physical_pair_and_alias(self):
         plan = windows.Plan("save_copy", (), False, False, 576, ((0,5),))
         seen = {(a,x) for n in range(plan.cases) for a,x,_ in [plan.sample(n,0,0,[])]}

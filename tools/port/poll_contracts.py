@@ -13,6 +13,85 @@ from tools.port.window_calls import Plan, compile_window
 
 
 @dataclass(frozen=True)
+class VBlankPlan(Plan):
+    """One real source NMI with idle queues, inhibited callback and no DMA."""
+
+    def sample(self, n, a, x, inputs):
+        w = list(inputs)
+        row = n//16
+        w[0] = (row*8 % 256)*257       # empty descriptor ring
+        w[17] = 1                     # callback already busy
+        w[20] &= 0xff00               # fade inactive
+        w[22] &= 0xff00               # no pending OAM
+        w[24] = 0                     # no palette DMA
+        w[81] = (w[81]&255) | (0 if row&1 else 0xff00)
+        w[82] = (w[82]&0xff00) | (32 if row&2 else 33)
+        if row&4:                     # carry into the upper tick word
+            w[83] |= 0xff00
+            w[84] |= 255
+        w[88] = (row&7)*257           # empty sound command queue
+        return a, x, tuple(w)
+
+    def invalid(self):
+        _, _, valid = self.sample(0,0,0,[0]*len(self.slots))
+        for pos, value in ((0,8), (17,0), (20,1), (22,1), (24,1), (88,1)):
+            bad = list(valid)
+            bad[pos] = value
+            yield 0,0,tuple(bad)
+
+
+def vblank_wait(calls, leaf):
+    """A completed blanking wait, not a synthetic latch or timing model."""
+    clear = leaf.start == 0xc08726
+    if (leaf.start not in (0xc08726,0xc08744) or leaf.entry_m != (8,16)
+            or not leaf.bare or leaf.ret != "RTL" or calls.edges[leaf.start]
+            or calls.image[0xffea:0xffec] != b"\x47\x81"
+            or calls.image[0x8147:0x814b] != b"\x5c\x70\x81\xc0"):
+        raise UnsupportedLeaf("NMI entry contract")
+    ops = [("SEP","imm8",32), ("LDA","immm",128), ("STA","abs",13)]
+    if clear:
+        ops += [("STZ","abs",31), ("STZ","abs",40)]
+    ops += [("STZ","abs",43), ("LDA","abs",43), ("BEQ","rel8",-5)]
+    if clear:
+        ops += [("LDA","immm",0), ("STA","absl",0x420c)]
+    ops += [("REP","imm8",48), ("RTL","imp",0)]
+    if [i[1:] for i in decode(calls.image,leaf)] != ops:
+        raise UnsupportedLeaf("unproven latch wait")
+    # Compare the NMI's writes in instruction order, including both bytes
+    # of each M16/X16 store. No disabled channel or unchanged byte omitted.
+    effects = ((0xc08186,0x420c), (0xc0818b,0x2100), (0xc08223,0x2100),
+               (0xc08228,0x2106), (0xc0822d,0x210b), (0xc0822d,0x210c),
+               (0xc08235,0x2128), (0xc08235,0x2129))
+    if clear:
+        effects += ((0xc0873d,0x420c),)
+    slots = (*range(0,176,2), 202, 0x9e2b)
+    plan = VBlankPlan("blank_clear" if clear else "blank", slots, False, False, 512, ())
+    body = leaf.signature.replace("leaf_", "rule_")+"""
+{
+    uint16_t *w=out+3, *events=w+90;
+    uint8_t *p=(uint8_t*)w;
+    if (p[0]!=p[1] || !w[17] || p[40] || p[44] || w[24] || p[176]!=p[177])
+        return 65535u;
+    uint16_t a=(first&65280u) | """+str(int(not clear))+"""u;
+    p[13]=128; p[43]=1;
+    """+("p[31]=0;" if clear else "")+"""
+    ++p[2];
+    w[89]=0; p[153]=p[154]=p[171]=p[172]=0;
+    p[162]=p[164]=(p[163]==0 && p[164]==32) ? 34 : 32;
+    p[161]=p[163]=0;
+    if (!++p[167] && !++p[168] && !++p[169]) ++p[170];
+    events[0]=0; events[1]=events[2]=128;
+    events[3]=p[16]; events[4]=p[21]; events[5]=p[22];
+    events[6]=255; events[7]=0;
+    """+("events[8]=0;" if clear else "")+"""
+    out[0]=second; out[1]=third; out[2]=(out[2]&65u)|(!(a&255u)<<1);
+    return a;
+}
+"""
+    return plan, effects, body
+
+
+@dataclass(frozen=True)
 class PollPlan(Plan):
     pad: Plan = None
     pad_entry: int = 0
@@ -53,6 +132,27 @@ class PollPlan(Plan):
             words = list(valid)
             words[self.slots.index(129)] = 2
             yield 2, 0, tuple(words)
+
+
+@dataclass(frozen=True)
+class ClearPlan(PollPlan):
+    """Seven-word row clear, including the sentinel path that skips polling."""
+
+    def sample(self,n,a,x,inputs):
+        a,x,values = super().sample(n,a,x,inputs)
+        w = list(values)
+        row = n//16
+        w[self.slots.index(0x89ca)] = 65535 if row%8==7 else row%8
+        w[self.slots.index(0x98a4)] = row//8
+        return a,x,tuple(w)
+
+    def invalid(self):
+        yield from super().invalid()
+        _,_,values = self.sample(0,0,0,[0]*len(self.slots))
+        for addr in (0x89ca,0x98a4):
+            w = list(values)
+            w[self.slots.index(addr)] = 7
+            yield 0,0,tuple(w)
 
 
 def rebase(v):

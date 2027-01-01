@@ -62,3 +62,17 @@ not interrupt timing or immediate DMA. Save probes check all 8 KiB after
 every operation, including 36 record copy pairs per patch. No new linked
 coverage or power-cycle acceptance claimed. 328 unit tests and cartridge
 checks, including 1,410 frame comparisons, passed.
+
+Offline sprite checkpoint (build/sprite-results): 84 recipes added 130
+isolated title/entry pairs, 305 to 435 with no losses. 292,992 paired
+comparisons and 130 rejected controls. 85/235 original nested-call cards
+verified, 150 remaining. The expanded audit still had 290 nested-call
+cards and one mixed-cause card. These counts are not deployed. The
+cartridge check passed 1,410 frames and 1,486 event/state fields; it does
+not show linked sprite publication or GBA interrupt timing.
+
+Subsequent individual probes on each patch passed $C41A9E (2,832),
+$EF05A9 (96), $C0923E (8,192), $C07C5B (2,048), $C3E6F8 (896),
+$C104EE (880), and $C10F40 (528), including corrupted controls.
+Do not add these to replay coverage until the dependency sweep passes.
+337 unit tests passed with the record-open and clear probes enabled.

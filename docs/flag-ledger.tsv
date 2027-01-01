@@ -482,3 +482,61 @@ $C4:5E96	eb_both_rule_c45e96_probe	16	16	$7E	$C4	verified
 # comparison, V from the last arithmetic operation or preserved.
 $F8:F8A4	eb_ebbr_rule_f8f8a4_probe	16	16	$7E	$F8	verified
 $F3:B8BD	eb_ebgsb_rule_f3b8bd_probe	16	16	$7E	$F3	verified
+# Isolated fixed-D probes. Unless noted, RTL/RTS returns M16/X16.
+# Bank-zero interrupt with idle queues; caller C/V preserved, N clear,
+# Z set for $8726 and clear for $8744. No GBA timing claim.
+$C0:8726	eb_both_rule_c08726_probe	8	16	$7E	$C0	verified
+$C0:8726	eb_both_rule_c08726_probe	16	16	$7E	$C0	verified
+$C0:8744	eb_both_rule_c08744_probe	8	16	$7E	$C0	verified
+$C0:8744	eb_both_rule_c08744_probe	16	16	$7E	$C0	verified
+# Immediate allocation: TYA sets NZ, final ADC sets CV. No waiting path.
+$C0:86DE	eb_both_rule_c086de_probe	16	16	$7E	$C0	verified
+# Sprite clear: PLD sets NZ from restored D, CV preserved. Drain and
+# emitter restore P. Init and publish set NZ from toggled mode, C from
+# ASL, V preserved. Publisher normalizes X8 before reading any index.
+$C0:88B1	eb_both_rule_c088b1_probe	8	16	$7E	$C0	verified
+$C0:88B1	eb_both_rule_c088b1_probe	16	16	$7E	$C0	verified
+$C0:8B19	eb_both_rule_c08b19_probe	16	16	$7E	$C0	verified
+$C0:8B26	eb_both_rule_c08b26_probe	16	8	$7E	$C0	verified
+$C0:8B26	eb_both_rule_c08b26_probe	16	16	$7E	$C0	verified
+$C0:8B8E	eb_both_rule_c08b8e_probe	16	16	$7E	$C0	verified
+$C0:8CD5	eb_both_rule_c08cd5_probe	16	16	$7E	$C0	verified
+# Shift loops preserve both widths and V; final DEY sets N, clears Z.
+# C from last shift, unchanged for zero shifts. Both widths tested.
+$C0:923E	eb_both_rule_c0923e_probe	8	8	$7E	$C0	verified
+$C0:923E	eb_both_rule_c0923e_probe	16	8	$7E	$C0	verified
+$C0:9251	eb_both_rule_c09251_probe	8	8	$7E	$C0	verified
+$C0:9251	eb_both_rule_c09251_probe	16	8	$7E	$C0	verified
+# Length: TYA sets NZ, X truncated to byte. Action RTS: final child
+# immediate load sets NZ. Both preserve CV.
+$C0:8F22	eb_both_rule_c08f22_probe	16	16	$7E	$C0	verified
+$C0:9B09	eb_both_rule_c09b09_probe	16	16	$7E	$C0	verified
+# Framed returns: PLD sets NZ from D=$1D00. CV from last arithmetic
+# operation; CMP/shift supersedes C where present. Palette C=1 on
+# completion. $C3E6F8 C=1 on sentinel, 0 after the seven-word clear.
+$C0:7C5B	eb_both_rule_c07c5b_probe	8	16	$7E	$C0	verified
+$C0:7C5B	eb_both_rule_c07c5b_probe	16	16	$7E	$C0	verified
+$C0:7C8A	eb_both_rule_c07c8a_probe	16	16	$7E	$C0	verified
+$C2:0ABC	eb_ebbr_rule_c20abc_probe	16	16	$7E	$C2	verified
+$C2:BC5C	eb_ebbr_rule_c2bc5c_probe	16	16	$7E	$C2	verified
+$C3:E6F8	eb_both_rule_c3e6f8_probe	16	16	$7E	$C3	verified
+$C4:3E31	eb_both_rule_c43e31_probe	16	16	$7E	$C4	verified
+$C4:4AF7	eb_both_rule_c44af7_probe	16	16	$7E	$C4	verified
+$C4:9208	eb_both_rule_c49208_probe	16	16	$7E	$C4	verified
+$C4:92D2	eb_both_rule_c492d2_probe	16	16	$7E	$C4	verified
+$EF:05A9	eb_both_rule_ef05a9_probe	16	16	$7E	$EF	verified
+# Expansion: PLP restores CV; PLB from restored DBR clears NZ. Tile
+# release: inherit helper flags or final CMP on the two bypass paths.
+$C4:1A9E	eb_both_rule_c41a9e_probe	16	16	$7E	$C4	verified
+$C4:4E4D	eb_both_rule_c44e4d_probe	16	16	$7E	$C4	verified
+# Flag test NZ from result load or AND, C from CPX, V unchanged.
+# Shared tails NZ from LDY and CV unchanged. Multi-return marker NZ
+# from last load or CMP and CV from arithmetic / comparison.
+$C2:1628	eb_ebbr_rule_c21628_probe	16	16	$7E	$C2	verified
+$F8:9A38	eb_ebbr_rule_f89a38_probe	16	16	$7E	$F8	verified
+$F8:9A3E	eb_ebbr_rule_f89a3e_probe	16	16	$7E	$F8	verified
+$F9:0581	eb_ebbr_rule_f90581_probe	16	16	$7E	$F9	verified
+# Bounded record open/clear, D=$1D00. PLD clears NZ; V clear.
+# Open returns C set. Clear returns C set on $FFFF, clear otherwise.
+$C1:04EE	eb_both_rule_c104ee_probe	16	16	$7E	$C1	verified
+$C1:0F40	eb_both_rule_c10f40_probe	16	16	$7E	$C1	verified

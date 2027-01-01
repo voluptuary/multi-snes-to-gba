@@ -30,12 +30,14 @@ LANES = ("free", "codex", "opencode")
 def contracts(gaps=None, accepted=()):
     groups = {}
     blockers = {}
+    dependencies = {}
     for game, image in batch.verified_images():
         graph = batch.analyze(image)
         units, summary = batch.discover(image, graph, include_heuristic=False)
         rows = list(batch.inventory(image, graph, units, summary, batch.discover_transfers(image, graph)))
-        for addr, *_, reason in rows:
+        for addr, _, _, callees, _, _, reason in rows:
             blockers[game, addr] = batch._blocker_key(addr, reason)
+            dependencies[game, addr] = json.loads(callees)
         rejected = {}
         for rule in batch.engineering_rules.discover(image, graph, rows, rejected):
             groups.setdefault(rule, []).append(game)
@@ -47,17 +49,22 @@ def contracts(gaps=None, accepted=()):
         key = sha256(repr((rule, games)).encode()).hexdigest()
         if key in accepted:
             continue
-        for game in games:
-            blocker = blockers[game, rule.start]
+        for blocker in sorted({blockers[g, rule.start] for g in games}):
             local = rule.local_answer()
-            if blocker in result and result[blocker]["id"] != key:
+            contract = result.setdefault(blocker, dict(id=key, inputs=rule.inputs, outputs=rule.outputs,
+                                                       prompt="" if local else rule.prompt(""), local=local))
+            if local:
+                # A single recipe may compare both games, even when only
+                # one title's blocker is currently at the top of its chain.
+                for game in games:
+                    contract.setdefault("pairs", []).append((game,rule.start))
+                    contract.setdefault("requires", []).extend(
+                        (game,child) for child in dependencies[game,rule.start])
+            if contract["id"] != key:
                 # The same unresolved call site can require different layouts per title.
-                if not local or not result[blocker]["local"]:
+                if not local or not contract["local"]:
                     raise RuntimeError("ambiguous model contract: "+blocker)
-                result[blocker].setdefault("variants", {})[key] = local
-                continue
-            result.setdefault(blocker, dict(id=key, inputs=rule.inputs, outputs=rule.outputs,
-                                            prompt="" if local else rule.prompt(""), local=local))
+                contract.setdefault("variants", {})[key] = local
     return result
 
 
@@ -538,6 +545,10 @@ def dry_run(*, preview_history=False):
         if db.execute("select 1 from accounts where lane=? and due>?", (lane, now)).fetchone():
             print(lane, "cooling down")
             continue
+        if lane == "local" and any(row.get("pairs") for row in known.values()):
+            preview = list(local_claims(db,cards,known,verified(ROOT)))
+            print(lane, f"{len(preview)} dependency-ready cards;", preview[0] if preview else "no eligible card")
+            continue
         item = claim(db, lane, cards, now, known)
         print(lane, item[0]["blocker"] if item else "no eligible card")
 
@@ -552,12 +563,37 @@ def doctor():
     print("Private mGBA harness built and loaded", flush=True)
 
 
+def local_claims(db, cards, pending, before):
+    """Stage deterministic prerequisites before their callers, not as evidence.
+
+    A ranking follows only the first unresolved edge. A different diagnostic
+    can expose a parent while its required child is hidden below another
+    card. Use actual per-title edges, including all variants. Never assume
+    an unclaimed, missing, cyclic or model-owned child will pass.
+    """
+    ranked = {card["blocker"]: card for card in cards}
+    candidates = {key: ranked.get(key, dict(blocker=key,routines=0))
+                  for key, rule in pending.items()
+                  if rule.get("local") and (key in ranked or rule.get("pairs"))}
+    planned = set(before)
+    while candidates:
+        ready = [card for key,card in candidates.items()
+                 if all(tuple(dep) in planned for dep in pending[key].get("requires", ()))]
+        item = claim(db, "local", ready, time.time(), pending)
+        if not item:
+            return
+        key = item[0]["blocker"]
+        del candidates[key]
+        planned.update(map(tuple, pending[key].get("pairs", ())))
+        yield key
+
+
 def local_pass(db, pending):
     while True:
         cards = [json.loads(line) for line in (OUT / "task-cards.jsonl").read_text().splitlines()]
         claimed, additions = [], {}
-        while item := claim(db, "local", cards, time.time(), pending):
-            key = item[0]["blocker"]
+        before = verified(ROOT)
+        for key in local_claims(db, cards, pending, before):
             contract = pending[key]
             claimed.append(key)
             additions[contract["id"]] = contract["local"]
@@ -567,7 +603,7 @@ def local_pass(db, pending):
             return
         first = next(iter(additions))
         revision = integrate(git("rev-parse", BRANCH), first, additions[first],
-                             verified(ROOT), OUT / "local.log", local_batch=additions)
+                             before, OUT / "local.log", local_batch=additions)
         for key in claimed:
             finish(db, key, "verified", revision=revision)
             del pending[key]
