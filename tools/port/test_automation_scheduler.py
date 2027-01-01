@@ -11,6 +11,62 @@ from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
+    def test_publish_only_verified_additions_without_private_history(self):
+        remote = self.root / "remote.git"
+        work = self.root / "repo"
+        work.mkdir()
+        def git(*args):
+            return subprocess.check_output(["git", *args], cwd=work, text=True).strip()
+
+        git("init", "-q", "-b", "main")
+        git("init", "-q", "--bare", str(remote))
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.invalid")
+        git("config", "commit.gpgSign", "false")
+        git("remote", "add", "origin", str(remote))
+        path = work / lanes.RECIPES
+        path.parent.mkdir()
+        path.write_text("{}\n")
+        git("add", lanes.RECIPES)
+        git("commit", "-qm", "baseline")
+        base = git("rev-parse", "HEAD")
+        git("push", "-q", "origin", "main")
+        git("switch", "-qc", lanes.BRANCH)
+        (work/"private").touch()
+        git("add", "private")
+        git("commit", "-qm", "not for publication")
+        with patch.object(lanes, "git", side_effect=git), patch.object(lanes, "ROOT", work):
+            lanes.publish_recipes()  # disabled on a fresh clone
+            git("config", "earthbound.publishRecipes", "true")
+            with self.assertRaisesRegex(ValueError, "synchronize"):
+                lanes.publish_recipes()
+            git("rm", "-q", "private")
+            recipe = {"a":"a"}
+            path.write_text(json.dumps({"k":recipe}, indent=2)+"\n")
+            git("commit", "-qam", "candidate")
+            folder = work/"build/routine-batch"
+            folder.mkdir(parents=True)
+            with patch.object(lanes, "OUT", folder), sqlite3.connect(folder/"replay.sqlite") as db:
+                db.executescript("""
+                    create table routines(game,address,status,cases);
+                    insert into routines values('ebbr',1,'verified',2);
+                    create table engineering(id,games,address,status,evidence);
+                    create table recipes(id,answer);
+                    insert into engineering values('k','ebbr',1,'probe passed',
+                        '{"ebbr":{"negative_control":true,"cases":2}}');
+                """)
+                with self.assertRaisesRegex(ValueError, "differs from replay"):
+                    lanes.publish_recipes()
+                self.assertEqual(git("rev-parse", "origin/main"), base)
+                db.execute("insert into recipes values('k',?)", (json.dumps(recipe),))
+                db.commit()
+                lanes.publish_recipes()
+                self.assertEqual(git("rev-parse", "origin/main^"), base)
+                self.assertEqual(git("diff", "--name-only", "origin/main", "HEAD"), "")
+                self.assertEqual(git("log", "--format=%s", "origin/main", "--", "private"), "")
+                lanes.publish_recipes()
+                self.assertEqual(git("rev-parse", "origin/main^"), base)
+
     def test_fork_baselines_are_complete_without_local_state(self):
         cards = list(lanes.baseline_cards())
         pairs = [(game, int(pc[1:],16)) for line in cards

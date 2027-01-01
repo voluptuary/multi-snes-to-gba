@@ -42,6 +42,25 @@ is enabled, the configured Git signer must work unattended in the scheduler's
 environment. Signing failure stops publication; no unsigned retry is made.
 Git signatures are independent of source comparisons and account login.
 
+### Optional publication on each verified merge
+
+Disabled by default. For a maintainer checkout authorized to publish to
+`origin/main`, set `git config --local earthbound.publishRecipes true`.
+The scheduler checks for unpublished recipes at startup and after each
+successful integration. It accepts only additions to canonical
+`port/recipes.json` that match the replay database, title gains and
+negative controls. The new commit has the last `origin/main` as its sole
+parent. It does not push private integration history, worker branches,
+tags, the working tree or local state. No force push or unsigned fallback.
+
+A failed push leaves accepted work local. If origins diverge, stop, fetch,
+review and reconcile the checkouts before `resume`. Automatic publication
+never moves a checked-out `main`; fast-forward that branch while stopped
+(`git merge --ff-only origin/main`) before starting new engineering work,
+then synchronize the detached sibling. Review, test, commit and push
+engineering changes separately at each milestone. Disable automatic pushes
+with `git config --local earthbound.publishRecipes false`.
+
 For a fresh Git clone, supply the five local inputs and dependencies in
 [README.md](../README.md). While stopped, in the checkout containing the inputs:
 
@@ -318,5 +337,5 @@ Workers supply bounded expressions, not executable patches or tests.
 The trusted renderer and replay compare native Thumb with patched SNES
 code and reject negative controls. Integration requires a strict increase
 in verified title/address pairs without losses, then serialized rechecking
-including `make collection-check`. Only the local integration ref advances.
+including `make collection-check`. The local integration ref advances first.
 Isolated routines do not establish linked gameplay or real-hardware acceptance.

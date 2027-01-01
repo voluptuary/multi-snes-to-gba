@@ -304,7 +304,54 @@ def integrate(base, key, answer, before, log, *, local_batch=None):
                 (OUT / "merging").write_text(revision)
                 git("update-ref", "refs/heads/"+BRANCH, revision, parent)
                 complete_merge()
+                # Publication is independent of the accepted local result. A
+                # network failure must not spend another call on the same card.
+                try:
+                    publish_recipes()
+                except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
+                    print("Recipe push deferred until next merge or resume:",
+                          type(exc).__name__, flush=True)
                 return revision
+
+
+def publish_recipes():
+    """Opt-in, fast-forward-only publication of replayed additions, not branch history."""
+    if git("config", "--local", "--type=bool", "--default=false", "--get",
+           "earthbound.publishRecipes") != "true":
+        return
+    base = git("rev-parse", "refs/remotes/origin/main")
+    tip = git("rev-parse", "refs/heads/"+BRANCH)
+    changed = git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", base, tip)
+    if not changed:
+        return
+    if changed != RECIPES or not git("ls-tree", tip, "--", RECIPES).startswith("100644 blob "):
+        raise ValueError("synchronize tooling before publishing recipes")
+    old = json.loads(git("show", base+":"+RECIPES))
+    new = json.loads(git("show", tip+":"+RECIPES))
+    added = new.keys() - old.keys()
+    if not added or not old.keys() <= new.keys() or any(new[k] != v for k, v in old.items()):
+        raise ValueError("not a recipe-only extension")
+    # Compare the entire blob (including whitespace) with canonical JSON.
+    # No ignored files, working-tree contents or other local commits go out.
+    data = json.dumps(new, indent=2, sort_keys=True)+"\n"
+    blob = subprocess.check_output(["git", "hash-object", "--stdin"], cwd=ROOT,
+                                   input=data, text=True).strip()
+    if blob != git("rev-parse", tip+":"+RECIPES):
+        raise ValueError("noncanonical recipe file")
+    check_local_gains(ROOT, added, verified(ROOT))
+    with sqlite3.connect((OUT / "replay.sqlite").as_uri()+"?mode=ro", uri=True) as db:
+        answers = dict(db.execute("select id,answer from recipes"))
+        if any(k not in answers or new[k] != json.loads(answers[k]) for k in added):
+            raise ValueError("recipe differs from replay")
+    signing = git("config", "--type=bool", "--default=false", "--get", "commit.gpgSign")
+    commit = git("commit-tree", *(["-S"] if signing == "true" else []),
+                 git("rev-parse", tip+"^{tree}"), "-p", base,
+                 "-m", f"Publish {len(added)} verified native recipe additions")
+    subprocess.run(["git", "push", "--no-follow-tags", "--recurse-submodules=no",
+                    "origin", commit+":refs/heads/main"], cwd=ROOT, check=True, timeout=120,
+                   env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    print("Published verified recipes on origin/main:", commit, flush=True)
 
 
 def complete_merge():
@@ -703,6 +750,7 @@ def run(once):
             raise RuntimeError("detach the integration checkout before starting lanes")
         doctor()
         verified(ROOT)
+        publish_recipes()
         pending = audit_contracts(publish=True)
         db = connect()
         migrate(db)
