@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.port.native_calls import CallGraph
-from tools.port import action_contracts
+from tools.port import action_contracts, palette_contracts
 from tools.port import (poll_contracts, queue_contracts, record_contracts, record_open, sprite_contracts, stream_contracts,
                         stride_contracts, window_calls)
 from tools.port.native_leaf import UnsupportedLeaf, lower, scalar_code
@@ -818,6 +818,18 @@ def discover(image, graph, rows, rejected=None):
     for address, size, _, edges, _, status, _ in rows:
         if status not in ("untested", "needs framework"):
             continue
+        if address in palette_contracts.SPANS:
+            try:
+                plan,code,sites = palette_contracts.recognize(calls,address,size,json.loads(edges))
+                rule = WindowRule(address,code[-1][1],False,code,tuple((v,False) for v in plan.slots),
+                                  sites=sites,layout=plan)
+                body = palette_contracts.emit(plan,rule.signature)
+                yield replace(rule,digest=sha256(body.encode()).hexdigest(),body=body)
+                continue
+            except UnsupportedLeaf:
+                if rejected is not None:
+                    rejected[address] = "nested calls"
+                continue
         if size and address in (action_contracts.POP, action_contracts.INSERT, action_contracts.ACTION):
             try:
                 plan,code,sites = action_contracts.recognize(calls,address,size,json.loads(edges))
@@ -998,6 +1010,10 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
             # Only return-state probes; no frame alignment or timing claims.
             instruction_limit = 800000
             return_frames = 16
+        if rule.layout.kind in ("scale_palette", "palette_steps"):
+            # Whole 256-color loops; not a claim about linked frame timing.
+            instruction_limit = 800000
+            return_frames = 48
         for a, x, frame in rule.layout.invalid():
             words = frame+((0x5aa5,)*4096 if with_sram else ())+constants+((0xbeef,)*len(rule.effects))
             if rule.layout.kind == "save_init" and a == 0:
@@ -1060,6 +1076,8 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
                 a, x, inputs = rule.layout.sample(n, a, x, inputs)
             if isinstance(rule, WindowRule) and rule.layout.kind == "search":
                 y = n//16 % 64
+            if isinstance(rule, WindowRule) and rule.layout.kind == "palette_steps":
+                y = 0x3000
             if isinstance(rule, WindowRule) and isinstance(rule.layout, action_contracts.ActionPlan):
                 if rule.layout.kind != "action_pop":
                     y = n//16 % 13

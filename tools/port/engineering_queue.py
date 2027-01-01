@@ -68,6 +68,12 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
                        "Current row must fit for erase.")
         if rule.layout.kind == "sprite_budget":
             abi.update(preconditions="At most eight indices in 1..32. Mapped cost indices in 1..32.")
+        if rule.layout.kind == "scale_color":
+            abi.update(preconditions="A=color, X=level. X=50 keeps all 16 bits; X>50 returns white.")
+        if rule.layout.kind == "scale_palette":
+            abi.update(preconditions="A=level, D+14 points to 256 words at $7E:3000.")
+        if rule.layout.kind == "palette_steps":
+            abi.update(preconditions="A=1..8, X=group mask, Y=$3000. All 256 colors, no frame timing.")
         if rule.layout.kind == "measure":
             abi.update(indirect_columns="Four 130-byte windows from the four bound font pointers.")
         if rule.layout.kind in ("poll", "delay", "row_clear"):

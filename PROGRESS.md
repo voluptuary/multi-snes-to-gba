@@ -120,3 +120,11 @@ No model credentials, copied queue, probe cache or scene cache were required.
 Private first-candidate regression: an intentionally incorrect $C09907
 recipe failed against EBBR before replaying the accepted recipes. This was
 a rejection test, not an additional verified routine.
+
+Both patched images: isolated BGR555 scaler $C49496 (3,584 cases per
+title), 256-color copy $C4954C (896) and signed step preparation $C4958E
+(768) matched 10,496 source calls total. All six corrupted returns failed,
+and a changed dependency or body was rejected in each case. The scaler
+keeps X=50 distinct from X>50 across the index-width join. The step probe
+binds Y=$3000 and divisors 1..8. 354 unit tests passed. Pending ordinary
+dependency and integration replay; no linked palette timing claim.

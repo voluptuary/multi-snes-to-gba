@@ -10,7 +10,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tools.disasm.hirom import offset, trace
-from tools.port import action_contracts, engineering_rules as rules
+from tools.port import action_contracts, palette_contracts, engineering_rules as rules
 from tools.port import poll_contracts, queue_contracts, sprite_contracts, stream_contracts
 from tools.port import record_contracts as records
 from tools.port import record_open
@@ -33,6 +33,50 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_palette_scale_join_and_signed_steps(self):
+        s = palette_contracts
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        for address in s.SPANS:
+            plan = s.layout(address)
+            with TemporaryDirectory() as tmp:
+                so = Path(tmp)/"palette.so"
+                run(["cc","-shared","-fPIC","-Wall","-Wextra","-Werror","-x","c","-o",so,"-"],
+                    input="#include <stdint.h>\n"+s.emit(plan,sig),text=True,check=True)
+                call = CDLL(str(so)).test
+                call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+                call.restype = c_uint16
+                data = [0x1d00,0xbeef,0xc3]+[0xaaaa]*len(plan.slots)
+                out = (c_uint16*len(data))(*data)
+                if address == s.SCALE:
+                    self.assertEqual(call(0x8421,50,0xabcd,out),0x8421)
+                    self.assertEqual(out[:3],[50,0xabcd,1])
+                    self.assertEqual(call(0x8421,51,0xabcd,out),0x7fff)
+                    self.assertEqual(out[:3],[0,255,0])
+                    self.assertEqual(call(0x7fff,49,0xabcd,out),29*0x421)
+                    self.assertEqual(out[:3],[31*245%256,255,0])
+                    continue
+                src = 3+plan.slots.index(0x3000)
+                dst = 3+plan.slots.index(0x10000)
+                if address == s.COPY:
+                    self.assertEqual(call(50,0,0,out),65535)
+                    self.assertEqual(list(out),data)
+                    ptr = 3+plan.slots.index(rules.PROBE_D+14)
+                    out[ptr:ptr+2] = [0x3000,0x7e]
+                    out[src:src+256] = range(256)
+                    self.assertEqual(call(50,0,0,out),255)
+                    self.assertEqual(out[dst-1:dst+257],[0xaaaa,*range(256),0xaaaa])
+                else:
+                    for a,y in ((0,0x3000),(9,0x3000),(1,0x3001)):
+                        self.assertEqual(call(a,1,y,out),65535)
+                        self.assertEqual(list(out),data)
+                    out[src:src+256] = [31]*256
+                    out[dst:dst+256] = [0]*256
+                    self.assertEqual(call(3,1,0x3000,out),256)
+                    self.assertEqual(out[dst:dst+256],[0]*16+[31]*240)
+                    self.assertEqual(out[dst+256:dst+512],[-(7936//3)&65535]*16+[0]*240)
+                    self.assertEqual(out[dst+1024:dst+1280],[7936]*256)
+                    self.assertEqual(out[dst+1792:dst+2305],[0]*512+[0xaaaa])
+
     def test_action_empty_pool_skips_both_writes_but_consumes_bank_byte(self):
         s = action_contracts
         sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"

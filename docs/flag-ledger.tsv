@@ -559,3 +559,10 @@ $C1:0C72	eb_both_rule_c10c72_probe	16	16	$7E	$C1	verified
 $C2:F0D1	eb_both_rule_c2f0d1_probe	16	16	$7E	$C2	verified
 $C4:3739	eb_both_rule_c43739_probe	16	16	$7E	$C4	verified
 $C4:37B8	eb_both_rule_c437b8_probe	16	16	$7E	$C4	verified
+# Both patches, isolated D=$1D00. Scaling widens X after the byte-index
+# helpers; X=50 bypasses them. PLD clears NZ, V clear; scale C iff X=50.
+# 256-color copy (pointer at D+14) and signed steps (Y=$3000, A=1..8)
+# return C set from the loop compare, NZV clear.
+$C4:9496	eb_both_rule_c49496_probe	16	16	$7E	$C4	verified
+$C4:954C	eb_both_rule_c4954c_probe	16	16	$7E	$C4	verified
+$C4:958E	eb_both_rule_c4958e_probe	16	16	$7E	$C4	verified
