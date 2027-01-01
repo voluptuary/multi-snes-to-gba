@@ -10,6 +10,7 @@ from unittest.mock import patch
 from tools.disasm.hirom import offset, trace
 from tools.port import engineering_rules as rules
 from tools.port import record_contracts as records
+from tools.port import stride_contracts as strides
 from tools.port.native_calls import CallGraph
 from tools.port.native_leaf import UnsupportedLeaf
 from tools.port.routine_probe import ProbeError
@@ -27,6 +28,70 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_stride_search_proves_bounds_and_edges(self):
+        # A synthetic four-element search, independent of source routine PCs.
+        body = ("c2 31 0b 7b 69 f0 ff 5b a9 00 00 85 0e 80 16 "
+                "a0 0c 00 22 50 01 c0 aa bd 00 40 d0 04 a5 0e 80 0d "
+                "a5 0e 1a 85 0e c9 04 00 d0 e5 a9 ff ff 2b 6b")
+        image, graph = program(body, "", "6b")
+        calls = CallGraph(image, graph.insns)
+        leaf = calls.scan(0xc00110)
+        code = rules.scalar_code(image, leaf)
+        with self.assertRaises(UnsupportedLeaf):
+            strides.recognize(calls, leaf, code)  # not a multiply helper
+        with patch.object(strides, "product") as check:
+            layout = strides.recognize(calls, leaf, code)
+            check.assert_called_once_with(calls, 0xc00150)
+            self.assertEqual(layout.slots, (0x4000, 0x400c, 0x4018, 0x4024, 0x1cfe))
+            for i in range(5):
+                _, _, words = layout.sample(i*16, 0, 0, (0,)*5)
+                self.assertEqual(words.index(0), i)
+            for index, value in ((2, 21), (7, 3), (9, 12), (13, 97), (14, -26)):
+                bad = list(code)
+                bad[index] = (*code[index][:3], value)
+                self.assertIsNone(strides.recognize(calls, leaf, bad))
+            for index, value in ((3, 1), (6, 0xffe0), (6, 0x1d00)):
+                bad = list(code)
+                bad[index] = (*code[index][:3], value)
+                with self.assertRaisesRegex(UnsupportedLeaf, "stride slots"):
+                    strides.recognize(calls, leaf, bad)
+
+    def test_stride_byte_add_preserves_hidden_byte_and_adjacent_memory(self):
+        layout = strides.Stride("add", 95, 6, 0x4000, tuple(range(18)))
+        code = layout.emit("uint16_t probe(uint16_t first, uint16_t second, uint16_t third, uint16_t *out)")
+        with TemporaryDirectory() as tmp:
+            so = Path(tmp)/"test.so"
+            run(["cc", "-shared", "-fPIC", "-Werror", "-Wall", "-Wextra", "-x", "c",
+                 "-o", so, "-"], input="#include <stdint.h>\n"+code, text=True, check=True)
+            call = CDLL(str(so)).probe
+            call.restype = c_uint16
+            call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+            for a, x, words in layout.invalid():
+                initial = [0x1d00, 0xbeef, 0xc3, *words]
+                out = (c_uint16*21)(*initial)
+                self.assertEqual(call(a, x, 0, out), 65535)
+                self.assertEqual(list(out), initial)
+            for left, right, low, flags in ((127, 1, 128, 0xc0), (255, 1, 0, 3),
+                                             (128, 128, 0, 0x43), (12, 43, 55, 0)):
+                initial = [0xaaaa]*18+[left, right, 0x55ff]
+                out = (c_uint16*21)(*initial)
+                self.assertEqual(call(6, 0, 0, out), 0x100 | low)
+                self.assertEqual(list(out), [475, 95, flags, *initial[3:-1], 0x5500 | low])
+
+    def test_stride_chain_covers_every_head_length_and_status(self):
+        layout = strides.Stride("count", 45, 8, 0x4000, tuple(range(9)))
+        seen = set()
+        for n in range(layout.cases):
+            head, _, words = layout.sample(n, 0, 0, (0,)*9)
+            nodes = set()
+            node = head
+            while node != 65535:
+                self.assertNotIn(node, nodes)
+                nodes.add(node)
+                node = words[node]
+            seen.add((head, len(nodes), n % 16))
+        self.assertEqual(len(seen), 16*(8*8+1))
+
     def test_record_lookup_rejects_changed_branches_and_aliases(self):
         from types import SimpleNamespace
         leaf = SimpleNamespace(frameless=True, bare=False, ret="RTS")

@@ -87,6 +87,18 @@ The load-and-forward wrapper must resolve to the same checked framed
 operation. Cycles and invalid active indices reject before any output
 write; this guard is a probe constraint, not a gameplay behavior.
 
+Stride probes derive the stride, branch paths, bound and word slots from
+decoded callers and require the checked low-byte product helper. Searches
+bind the full table and exercise every first match and exhaustion. Pointer
+fills bind every destination. Both include the final private counter.
+Chain counts cover the $FFFF input and each start and length in an
+eight-node arena, rejecting cycles and invalid links before writes. Byte
+addition covers six rows and retains the hidden accumulator byte and
+the destination's adjacent byte. Packed lookup covers six rows by fourteen
+columns. The latter two bounds are isolated ABI restrictions, not inferred
+gameplay limits. Every case family crosses all 16 entry NVZC combinations;
+the control flips returned carry without modifying invalid-input guards.
+
 Local verification batches currently claimable cards, retaining distinct
 per-title recipes for a shared blocker. Both candidate and merge replay
 must show a new verified entry for every title of every added recipe.

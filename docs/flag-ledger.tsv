@@ -347,3 +347,16 @@ $C1:04D8	eb_both_rule_c104d8_probe	16	16	$7E	$C1	verified
 # RTS wrapper and RTL chain: C set, V clear, PLD clears NZ at probe D.
 $C1:1383	eb_both_rule_c11383_probe	16	16	$7E	$C1	verified
 $C3:E7E3	eb_both_rule_c3e7e3_probe	16	16	$7E	$C3	verified
+# Both patches, isolated stride probes D=$1D00. M16/X16 exit except byte adds.
+# RTS first zero: C iff exhausted. PLD clears NZ; V clear.
+$C1:1354	eb_both_rule_c11354_probe	16	16	$7E	$C1	verified
+# RTS chain count: C set, NVZ clear. A=$FFFF or acyclic nodes 0..7.
+$C1:138D	eb_both_rule_c1138d_probe	16	16	$7E	$C1	verified
+# RTL M8/X16, A=1..6 at entry. NVZC from byte ADC, B from product.
+$C2:1D65	eb_both_rule_c21d65_probe	16	16	$7E	$C2	verified
+$C2:1D7D	eb_both_rule_c21d7d_probe	16	16	$7E	$C2	verified
+# RTL sentinel search and pointer fill: C set; NVZ clear after PLD.
+$C3:E4EF	eb_both_rule_c3e4ef_probe	16	16	$7E	$C3	verified
+$C4:3317	eb_both_rule_c43317_probe	16	16	$7E	$C4	verified
+# RTL packed lookup A=1..6, X=1..14: NVZC clear after PLD.
+$C3:E977	eb_both_rule_c3e977_probe	16	16	$7E	$C3	verified

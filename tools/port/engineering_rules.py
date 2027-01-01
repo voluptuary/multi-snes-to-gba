@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.port.native_calls import CallGraph
-from tools.port import record_contracts
+from tools.port import record_contracts, stride_contracts
 from tools.port.native_leaf import UnsupportedLeaf, lower, scalar_code
 from tools.port.routine_probe import ProbeError, PROBE_D, source_calls
 from tools.port.recompile import native_result
@@ -408,6 +408,15 @@ class RecordRule(ComposedRule):
         return self.render(answer).replace("out[0]=", "out[0]=65535u ^ ")
 
 
+@dataclass(frozen=True)
+class StrideRule(ComposedRule):
+    layout: stride_contracts.Stride = None
+
+    def negative(self, answer):
+        # Flip the returned carry only after all guards have succeeded.
+        return self.render(answer).replace("\n    return ", "\n    out[2] ^= 1u; return ")
+
+
 def compose(calls, address, size, edges):
     """Compose bounded record paths or link a straight-line caller to its scalar DAG."""
     leaf = calls.scan(address)
@@ -415,6 +424,14 @@ def compose(calls, address, size, edges):
             or len(leaf.exits) != 1 or not edges or set(calls.edges[address].values()) != set(edges)):
         raise UnsupportedLeaf("caller extent or ABI")
     code = scalar_code(calls.image, leaf)
+    stride = stride_contracts.recognize(calls, leaf, code)
+    if stride:
+        body = stride.emit(leaf.signature.replace("leaf_", "rule_"))
+        return StrideRule(address, leaf.ret, False, tuple(code),
+                          tuple((v, False) for v in stride.slots),
+                          sites=tuple(sorted(calls.edges[address].items())), layout=stride,
+                          exit_m8=stride.kind == "add",
+                          digest=sha256(body.encode()).hexdigest(), body=body)
     if size in (10, 22, 35, 107):
         layout = record_contracts.recognize(calls, leaf, code)
         if layout:
@@ -482,7 +499,7 @@ def discover(image, graph, rows, rejected=None):
     for address, size, _, edges, _, status, _ in rows:
         if status not in ("untested", "needs framework"):
             continue
-        if edges != "[]" and size and (size <= 64 or size == 107) and len(calls.contracts[address]) == 1:
+        if edges != "[]" and size and (size <= 68 or size == 107) and len(calls.contracts[address]) == 1:
             try:
                 yield compose(calls, address, size, json.loads(edges))
                 continue
@@ -533,6 +550,11 @@ def verify(folder, game, image, rule, code):
     events = []
     edges = (0, 1, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x61, 0x62, 0xa55a)
     cases = 128 if rule.fill else 512
+    if isinstance(rule, StrideRule):
+        cases = rule.layout.cases
+        for a, x, words in rule.layout.invalid():
+            if native_result(machine, name, a, x, 5, words, PROBE_D, 0xc3) != (65535, PROBE_D, 0xbeef, 0xc3, *words):
+                raise ProbeError(f"{game} {name}: stride guard failed")
     if isinstance(rule, RecordRule):
         cases = 1040 if rule.layout.guarded or rule.layout.kind == "chain" else 1024
         for a, words in rule.layout.invalid():
@@ -573,6 +595,8 @@ def verify(folder, game, image, rule, code):
                 base, length, _ = rule.fill
                 locations = list(range(base-2, base+length+2, 2))
             inputs = tuple(rng.randrange(65536) for _ in locations)
+            if isinstance(rule, StrideRule):
+                a, x, inputs = rule.layout.sample(n, a, x, inputs)
             if isinstance(rule, RecordRule):
                 a, inputs = rule.layout.sample(n, a, inputs)
             if isinstance(rule, ListRule):

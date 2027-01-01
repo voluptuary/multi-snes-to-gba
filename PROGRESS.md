@@ -31,3 +31,9 @@ $C3E7E3 passed 1,040 isolated comparisons per title; $C104D8 passed 1,024
 per title. All ten corrupted X controls failed. The chain and its wrapper
 cover zero through eight nodes, not arbitrary gameplay lists. No new
 linked coverage is inferred.
+
+Stride callers: both patches passed 1,136 isolated cases for $C11354,
+1,040 for $C1138D, 1,536 each for $C21D65 and $C21D7D, 512 for $C3E4EF,
+1,344 for $C3E977 and 512 for $C43317. All 14 carry-flip controls failed.
+Combined offline replay reached 229 verified title/entry pairs, including
+14 from this change, with no losses. No additional linked coverage claimed.
