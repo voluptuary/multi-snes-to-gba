@@ -84,6 +84,12 @@ def claim(db, lane, cards, now, known=None):
             if bool(known[key].get("local")) != (lane == "local"):
                 continue
             db.execute("insert or ignore into cards(id,lane,state) values(?,?,'ready')", (key, lane))
+            # A new deterministic contract supersedes a model's retry delay
+            # or exhausted attempts, not a running claim or a verified merge.
+            # Account reservations and call history are independent of cards.
+            if lane == "local":
+                db.execute("update cards set lane='local',state='ready',due=0 where id=? "
+                           "and lane!='local' and state in ('ready','parked')", (key,))
             row = db.execute("update cards set state='running',lane=? where id=? and "
                              "(lane=? or (lane='escalate' and ?!='free')) and state='ready' "
                              "and due<=? returning failures,reason", (lane, key, lane, lane, now)).fetchone()
@@ -449,6 +455,27 @@ def pending_contracts(gaps=None):
     return contracts(gaps, accepted)
 
 
+def cohort_progress(lines, passed):
+    """Measure a fixed set, regardless of which parent currently ranks first."""
+    cards = {}
+    for line in lines:
+        row = json.loads(line)
+        if row["cause"] != "nested calls":
+            continue
+        key = row["blocker"]
+        if key in cards or not key or not row["entries"]:
+            raise ValueError("duplicate or empty nested-call card")
+        cards[key] = set()
+        for game, pc, cause in row["entries"]:
+            if (game not in ("ebbr","ebgsb") or cause != "nested calls" or len(pc) != 7
+                    or not pc.startswith("$") or not 0xc00000 <= int(pc[1:],16) <= 0xffffff):
+                raise ValueError("invalid nested-call cohort entry")
+            cards[key].add((game, int(pc[1:],16)))
+    if not cards:
+        raise ValueError("empty nested-call cohort")
+    return len(cards), sum(entries <= passed for entries in cards.values())
+
+
 def audit_contracts(*, publish=False):
     """Rank missing contracts without creating claims or treating callers as gains."""
     gaps = defaultdict(list)
@@ -472,6 +499,10 @@ def audit_contracts(*, publish=False):
             print(f"{count:4}  {cause}")
     for row in missing[:5]:
         print(f"{row['affected']:4} affected: {row['blocker']} ({row['cause']})")
+    cohort = OUT / "nested-cohort.jsonl"
+    if cohort.is_file():
+        total, done = cohort_progress(cohort.read_text().splitlines(), verified(OUT.parent.parent))
+        print(f"Fixed nested-call cohort: {done}/{total} verified; {total-done} remaining")
     if publish:
         tmp = OUT / "contract-gaps.tmp"
         tmp.write_text("".join(json.dumps(row)+"\n" for row in missing))
@@ -556,6 +587,9 @@ def run(once):
         migrate(db)
         recover(db)
         local_pass(db, pending)
+        # Reread the actual post-replay ranking, including newly exposed
+        # parents. The startup gap report must not masquerade as live state.
+        pending = audit_contracts(publish=True)
         tmp = OUT / "contracts.tmp"
         tmp.write_text(json.dumps(pending))
         tmp.replace(OUT / "contracts.json")

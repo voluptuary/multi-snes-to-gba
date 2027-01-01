@@ -6,8 +6,8 @@ The result frame is published only on a successful, balanced return.
 """
 from dataclasses import dataclass
 
-from tools.port import record_contracts, stride_contracts
-from tools.port.native_leaf import UnsupportedLeaf, decode, frame_setup
+from tools.port import native_transfer, record_contracts, stride_contracts
+from tools.port.native_leaf import UnsupportedLeaf, decode, frame_setup, index_width_gate
 from tools.port.routine_probe import PROBE_D
 
 
@@ -22,6 +22,10 @@ class Plan:
     table: int = 0
 
     @property
+    def uses_sram(self):
+        return self.kind in ("save_copy","save_load","save_sum","save_xor")
+
+    @property
     def columns(self):
         # Only host bindings contain table bytes. A recipe and its generated
         # source carry column geometry, never extracted game content.
@@ -31,6 +35,14 @@ class Plan:
             return ((0xd55000, 39, 28, 2, 64), (0xc458ab, 2, 0, 2, 3))
         if self.kind == "threshold":
             return ((self.table, 15, 6, 4, 64),)
+        if self.kind == "condition":
+            return ((0xc3f0b0, 14, 0, 14, 7),)
+        if self.kind in ("name", "encounter"):
+            return ((0xd58f23, 2, 0, 2, 17),)
+        if self.kind in ("search", "eligible"):
+            return ((self.table, 12, 2, 2, 64),)
+        if self.kind == "equip_update":
+            return ((0xd55000, 39, 31, 4, 64),)
         return ()
 
     def constants(self, image):
@@ -54,6 +66,24 @@ class Plan:
             yield 1, 64, words
         if self.kind == "threshold":
             yield 3, 0, words
+        if self.kind == "caption":
+            yield 0x3000, 30, words
+        if self.kind in ("tiles", "erase"):
+            yield 0, 3, words
+        if self.kind == "equip_update":
+            yield 1, 15, words
+        if self.kind == "select":
+            yield 0, 8, words
+        if self.kind == "party_inventory":
+            yield 7, 0, words
+        if self.kind in ("word_fill","word_copy"):
+            yield 0x3000, 66, words
+            if self.kind == "word_copy":
+                yield 0x3000, 2, words
+        if self.kind == "reset_rows":
+            yield 0, 0, words
+        if self.kind == "save_copy":
+            yield 0, 6, words
         if self.kind in ("repeat", "recording"):
             _, _, valid = self.sample(0, 0, 0, words)
             bad = [(PROBE_D+133, 0x3001), (PROBE_D+135, 0x7f)]
@@ -79,11 +109,13 @@ class Plan:
                 byte(addr+1, value >> 8)
 
         def byte(addr, value):
-            shift = 8*(addr & 1)
-            j = self.slots.index(addr & ~1)
+            base = addr if addr in self.slots else addr-1
+            shift = 8*(addr-base)
+            j = self.slots.index(base)
             w[j] = (w[j] & ~(255 << shift)) | (value << shift)
 
-        if self.kind in ("pointer", "record", "export", "import", "length", "position"):
+        if self.kind in ("pointer", "record", "export", "import", "length", "position",
+                         "tiles", "erase", "highlight", "cursor", "move"):
             selector, record = row % 8, row//8 % 4
             for i in range(8):
                 value = (record+i-selector) % 4
@@ -91,7 +123,7 @@ class Plan:
                     byte(0x88e4+i, value)
                 else:
                     put(0x88e4+2*i, value)
-            if self.kind == "position":
+            if self.kind in ("position", "erase"):
                 a = selector
             elif self.kind == "import":
                 a = 0x9c8a
@@ -109,6 +141,84 @@ class Plan:
                 a = selector if row & 32 else 0
                 head = 65535 if row >= 64 else selector
                 put(0x867b+82*record, head)
+            if self.kind in ("tiles", "erase", "highlight"):
+                base = 0x8650+82*record
+                width = 1+row%8
+                put(base+10, width)
+                put(base+53, 0x3000)
+                x = row//8 % 3
+                if self.kind == "tiles":
+                    a = row%width
+                    put(0x3000+4*x*width+2*a, (65,79,64,65535)[row%4])
+                elif self.kind == "highlight":
+                    put(base+14, row%width)
+                    put(base+16, x)
+                    for i in range(width):
+                        put(0x3000+4*x*width+2*i, 65 if i <= row//8 % width else 64)
+            if self.kind == "cursor":
+                put(0x867b+82*record, row%4)
+                put(0x867f+82*record, row//4 % 4)
+        if self.kind == "caption":
+            a, x = 0x3000, row%30
+        if self.kind == "palette_copy":
+            a = 1+row%5
+        if self.kind == "rotation":
+            put(0xb4b2, row%13)
+        if self.kind == "reset_rows":
+            put(0x9e2b, 0)
+            put(0x9e27, row if row < 63 else 65535)
+        if self.kind == "palette_mean":
+            a = 0x240
+            for i in range(96):
+                if row == 0 or (row < 6 and i%6 < row):
+                    put(a+2*i, 0)
+        if self.kind == "restore":
+            a = row%2
+            put(0x9698, row//2 % 2)
+        if self.kind == "condition":
+            a = 1+row%6
+            for i in range(7):
+                byte(0x99dc+95*(a-1)+i, 1+row//48 if i == row//6 % 8 else 0)
+        if self.kind == "name":
+            a = 1+row%15
+        if self.kind == "encounter":
+            for i in range(6):
+                byte(0x986f+i, (row+i)%16)
+                byte(0x9fb8+78*i, row%2)
+                byte(0x9fbb+78*i, (row+3)%16)
+        if self.kind == "event":
+            put(0xa970, 0x3000)
+            put(0x3020, row%3)
+            put(0x3004, row//3 % 2)
+        if self.kind == "label":
+            put(PROBE_D+4, row%8)
+            put(0xb635+7*(row%8), row//8 % 2)
+        if self.kind == "search":
+            a, x = row%2, (0, 64, 128, 255)[row//2 % 4]
+            for base in (0xad56, 0xad58):
+                put(base, 1+row//8 % 16)
+        if self.uses_sram:
+            a = row%3 if self.kind == "save_load" else row%6
+            if self.kind == "save_copy":
+                x = row//6
+        if self.kind in ("word_fill","word_copy"):
+            a, x = 0x3000+row//66, row%66
+            if self.kind == "word_copy":
+                put(PROBE_D+14, 0x7ffe)
+                put(PROBE_D+16, 0x7e)
+        if self.kind in ("divide", "remainder") and row < 64:
+            edges = (0, 1, 2, 255, 65535, 65536, 0x80000000, 0xffffffff)
+            for pos, num in ((6, edges[row%8]), (10, edges[row//8])):
+                put(PROBE_D+pos, num&65535)
+                put(PROBE_D+pos+2, num>>16)
+        if self.kind == "party_inventory":
+            a, x = (255 if row%2 else row//2%6+1), 17
+            byte(0x98a4, row//2%6+1)
+            for i in range(6):
+                byte(0x986f+i, 1+i)
+                for j in range(14):
+                    match = i == row//12%7 and j == row%14
+                    byte(0x99f1+95*i+j, (0 if row%3 else 17) if match else 53)
         if self.kind in ("length", "forward"):
             if self.kind == "forward":
                 a = 65535 if row >= 64 else row % 8
@@ -131,9 +241,12 @@ class Plan:
             byte(base, int(row//6 != 0))
             byte(base+3, int(row//6 == 1))
             byte(base+17, row//6 % 4)
-        if self.kind in ("remove", "clear"):
-            put(0x89d2 if self.kind == "remove" else 0x89ce, row % 2)
-            if self.kind == "remove":
+        if self.kind in ("remove", "clear", "select", "replace"):
+            remove = self.kind in ("remove", "select")
+            put(0x89d2 if remove else 0x89ce, row % 2)
+            if self.kind in ("select", "replace"):
+                a, x = row//2 % 2, row//4 % 8
+            if remove:
                 put(0x89d0, 65535 if row >= 48 else row//2 % 8)
             else:
                 if row >= 54:
@@ -176,8 +289,10 @@ class Plan:
                 byte(base+4, (row+i) % 6)
         if self.kind == "bits":
             a, x = 1+row%64, row//64
-        if self.kind == "stats":
+        if self.kind in ("stats", "equip_update"):
             a = 1+row%6
+            if self.kind == "equip_update":
+                x = row//6%15
             base = 0x99ce+95*(a-1)
             for i in range(14):
                 byte(base+35+i, (n+7*i) % 64)
@@ -216,12 +331,87 @@ def domain(code, helpers):
     windows, bounds = [], []
     cases = 1024
     sentinel = ("CMP", "immm", 65535) in ops
-    if helpers == {"countdown", "recording"} and 0x7e436c in values:
+    if {0x9e2b,0x9e27} <= values and indexed == {0x9d23}:
+        kind, windows = "reset_rows", [(0x9d22,34)]
+    elif not helpers and indexed == {0} and ("STA","absx",0) in ops and (
+            ops.count(("LDA","dp",14)) == 2 and ("XBA","imp",0) in ops):
+        kind, bounds, cases = "word_fill", [(0x3000,0x3001)], 2112
+        windows = [(0x2ffe,70)]
+    elif not helpers and indexed == {0} and ("LDA","dpindly",14) in ops and ("LSR","abs",165) in ops:
+        kind, bounds, cases = "word_copy", [(0x3000,0x3001)], 2112
+        windows = [(0x2ffe,70), (0x7ffe,64)]
+    elif not helpers and not indexed and {("ROL","dp",v) for v in (6,8,10,12)} <= set(ops):
+        kind, cases = "divide", 2048
+    elif "nested:position" in helpers and indexed == set() and 0x8958 in values:
+        kind = "move"
+    elif "nested:party" in helpers and not indexed and 0x9696 in values:
+        kind = "party"
+    elif "nested:cap" in helpers and indexed in ({19}, {25}):
+        kind, bounds = "cap", [(0x9fb8,0x9fb8)]
+        windows = [(0x9fb8,30)]
+    elif "nested:inventory" in helpers and indexed == {0} and 0x986f in values:
+        kind, cases = "party_inventory", 1344
+        windows = [(0x986e,8)]
+    elif "nested:stats" in helpers and 0x99ff in values and indexed == {0}:
+        kind, bounds, cases = "equip_update", [(1,6)], 1440
+        windows = [(0x99ce, 6*95)]
+    elif "nested:eligible" in helpers and {0xad56,0xad58,0xad5a,0xad6a} <= values:
+        kind, bounds, cases = "search", [(0,1)], 2048
+        windows = [(0xad5a,34)]
+    elif values.intersection((0xf68211, 0xd57b68)) and not indexed and len(code) == 25:
+        kind = "eligible"
+    elif helpers == {"countdown", "recording"} and 0x7e436c in values:
         kind = "repeat"
         windows = [(PROBE_D+101, 40)]
     elif not helpers and ops.count(("STA","dpindl",133)) == 3 and len(code) == 31:
         kind = "recording"
         windows = [(PROBE_D+119, 22), (0x3000, 6), (0x7ffe, 6)]
+    elif "copy" in helpers:
+        if (not indexed and {0x6000,0x30} <= values and values.intersection((1280,1360))
+                and ops[-2][0] == "JSL" and ops[-1][0] == "PLD"):
+            kind, bounds, cases = "save_copy", [(0,5)], 576
+        elif indexed == {0} and {0x6020,0x97f5,0x99ce,0xb600} <= values and frame_load(ops):
+            kind, bounds, cases = "save_load", [(0,2)], 96
+            windows = [(0x97f4,474), (0x99ce,698), (0xb600,158 if 0xaa0 in values else 78)]
+        elif indexed in ({0x9cd7}, {0x9cf5}):
+            kind, bounds, cases = "caption", [(0x3000, 0x3000)], 960
+            windows = [(0x3000, 32), (next(iter(indexed))-1, 32)]
+        elif not indexed and 0x7800 in values and 0x2e0 in values:
+            kind, bounds, cases = "palette_copy", [(1, 5)], 320
+            windows = [(0x240, 192), (0x17800, 192)]
+        elif not indexed and {0x200,0x7e,0x7f} <= values and len(code) <= 34:
+            kind, cases = "palette_bank", 256
+            windows = [(0x200,512), (0x10000,512)]
+        else:
+            raise UnsupportedLeaf("unbound transfer")
+    elif not indexed and 0x6020 in values and ("LDA","dpindl",6) in ops and (
+            ("LDY","immx",1280) in ops or ("LDY","immx",1360) in ops):
+        kind = "save_xor" if ("EOR","dp",2) in ops else "save_sum"
+        bounds, cases = [(0,5)], 192
+    elif indexed == {0x200} and 0xb4b2 in values:
+        kind, windows = "rotation", [(0x302, 14)]
+    elif indexed == {0x240} and 0x1be in values:
+        kind, windows, cases = "palette_clear", [(0x240, 448)], 256
+    elif indexed == {0} and {0x43d0,0x43d2,0x43d4,0x60} <= values:
+        kind, bounds, cases = "palette_mean", [(0x240,0x240)], 256
+        windows = [(0x240, 192)]
+    elif {0x9698,0x969a,0x96a2,0x9a19} <= values:
+        kind, bounds = "restore", [(0,1)]
+        # The helper's byte store at $9697 binds the low half of the
+        # caller's unaligned $9698 flag. Start the array on its high half.
+        windows = [(0x9699,18), (0x99ce,4*95)]
+    elif indexed == {0} and 0xc3f0b0 in values:
+        kind, bounds, cases = "condition", [(1,6)], 5376
+        windows = [(0x99ce,6*95)]
+    elif 0xd58f23 in values and {0xb680,0xb630} & values and not indexed:
+        kind, bounds, cases = "name", [(1,15)], 480
+    elif 0xd58f23 in values and indexed == {0x986f, 0x9fb8, 0x9fbb}:
+        kind = "encounter"
+        windows = [(0x986e,8), (0x9fb8,6*78)]
+    elif 0xa970 in values and indexed == {4,7,32,34}:
+        kind, windows = "event", [(0x3000,36)]
+    elif 0xb630 in values and indexed == {5} and ("STA","dp",34) in ops:
+        kind, windows = "label", [(0xb630,56)]
     elif values.intersection((0xf82915, 0xd58a50)) and indexed == {0x99d3}:
         kind, bounds, cases = "threshold", [(1, 4)], 3072
         windows = [(0x99ce, 4*95)]
@@ -239,6 +429,20 @@ def domain(code, helpers):
         windows = [(0x8650, 4*82), (0x88e4, 16)]
         if "count" in helpers:
             kind, cases = "length", 1056
+        elif 0x8685 in indexed and 0x865a in indexed and 0 in indexed:
+            kind, bounds = "erase", [(0,7)]
+            windows.append((0x3000, 96))
+        elif {0,10,53} <= indexed and 0x8958 in values:
+            if 0x4f in values:
+                kind, bounds = "tiles", [(0,7)]
+            elif 19 in indexed and 16 in indexed:
+                kind = "highlight"
+            else:
+                raise UnsupportedLeaf("unbound tile operation")
+            windows.append((0x3000, 96))
+        elif {0x9684,0x9686,0x9688,0x968a,0x89d4} <= values:
+            kind = "cursor"
+            windows.append((0x89d4, 7*45+1))
         elif ops[0] == ("STY","dp",2) and 0x865e in indexed:
             kind, bounds = "position", [(0, 7)]
         elif 0x865e in indexed and ("STA","absx",0) in ops:
@@ -262,6 +466,8 @@ def domain(code, helpers):
         windows = [(0x9fb8, 6*78)]
     elif indexed == {0xad7a, 0xad82, 0x9ff6}:
         kind = "remove" if 0x89d0 in values else "clear"
+        if "nested:remove" in helpers or "nested:clear" in helpers:
+            kind, bounds = ("select" if kind == "remove" else "replace"), [(0,1)]
         windows = [(0xad7a, 18), (0x9fb8, 6*78)]
     elif {14,15,16} <= indexed and indexed.intersection((0x9a15, 0x9a1b)):
         kind, bounds = "cap", [(0x9fb8, 0x9fb8)]
@@ -292,9 +498,23 @@ def domain(code, helpers):
     return kind, windows, tuple(bounds), cases, sentinel
 
 
+def frame_load(ops):
+    """Recognize the three payload lengths for the source's own slot stride."""
+    sizes = [v for op, mode, v in ops if (op,mode) == ("LDY","immx")]
+    lengths = [ops[i-1][2] for i,(op,mode,v) in enumerate(ops)
+               if (op,mode) == ("JSL","absl") and ops[i-1][:2] == ("LDA","immm")]
+    return sizes in ([2560],[2720]) and lengths == [473,698,sizes[0]//2-32-473-698]
+
+
 def child_contract(calls, target):
     child = calls.scan(target)
     code = decode(calls.image, child)
+    if child.ret == "RTL" and child.entry_m == (16,) and child.end-target == 15 and (
+            "dpindly" in {row[2] for row in code}):
+        transfer = native_transfer.lower_transfer(calls.image, target, False)
+        if (transfer.destination, transfer.source) != (14, 18):
+            raise UnsupportedLeaf("transfer ABI")
+        return "copy", (), ""
     if child.ret == "RTS" and child.entry_m == (8,) and child.end-target == 59 and (
             [row[1:] for row in code[:7]] == [
                 ("REP","imm8",48), ("LDA","dp",123), ("BEQ","rel8",42), ("AND","immm",16384),
@@ -326,7 +546,7 @@ def child_contract(calls, target):
     return "scalar", cells, text
 
 
-def flow_shapes(code, edges):
+def flow_shapes(code, edges, gates=()):
     """Prove width and temporary stack at every join, including loop headers."""
     incoming = {}
     positions = {pc: i for i, (pc, *_) in enumerate(code)}
@@ -334,6 +554,8 @@ def flow_shapes(code, edges):
     while pending:
         i, short, stack = pending.pop()
         pc, op, mode, val = code[i]
+        if pc in gates:
+            short = False
         if (op in ("SEP", "REP") and val == 32) or (op == "REP" and val == 48):
             short = op == "SEP"
         if pc in incoming:
@@ -343,12 +565,12 @@ def flow_shapes(code, edges):
         incoming[pc] = short, stack
         if op in ("JSR", "JSL"):
             short = False
-        if op == "PHA":
-            if short or len(stack) >= 2:
+        if op in ("PHA", "PHB"):
+            if (op == "PHA" and short) or len(stack) >= 2:
                 raise UnsupportedLeaf("unsupported push")
             stack = (*stack, pc)
         elif op in ("PLX", "PLY", "PLA"):
-            if not stack or (op == "PLA" and short):
+            if not stack or (code[positions[stack[-1]]][1] == "PHB") != (op == "PLA" and short):
                 raise UnsupportedLeaf("unsupported pull")
             stack = stack[:-1]
         if pc in edges:
@@ -362,23 +584,112 @@ def flow_shapes(code, edges):
     return incoming
 
 
-def compile_window(calls, leaf):
-    code = decode(calls.image, leaf)
+def emit_transfer(emit, index, windows, frame, reject, kind):
+    """Resolve two DP long pointers to whole compact spans before copying."""
+    if frame < 22:
+        raise UnsupportedLeaf("short transfer frame")
+    emit("{")
+    for name, offset in (("src",18), ("dst",14)):
+        pos = index[PROBE_D-frame+offset]
+        if index[PROBE_D-frame+offset+2] != pos+2:
+            raise UnsupportedLeaf("discontinuous transfer pointer")
+        emit(f"uint32_t {name}=p[{pos}]|(p[{pos+1}]<<8)|(p[{pos+2}]<<16);")
+        if kind == "save_copy" or (kind == "save_load" and name == "src"):
+            emit(f"if ({name}<0x306000u || {name}+a>0x308000u) {reject}")
+            emit(f"{name}-=0x306000u;")
+            continue
+        for i, (base, length) in enumerate(windows):
+            start = 0x7e0000+base
+            emit(("else " if i else "")+f"if ({name}>={start}u && {name}+a<={start+length}u) "
+                 f"{name}={name}-{start}u+{index[base]}u;")
+        emit("else "+reject)
+    # Copy downwards even for overlapping spans; preserve the B byte and CV.
+    src = "save" if kind in ("save_copy","save_load") else "p"
+    dst = "save" if kind == "save_copy" else "p"
+    emit(f"y=a; while (y) {{ --y; a=(a&65280u)|{src}[src+y]; {dst}[dst+y]=a; }}")
+    emit("y=65535u; n=1; z=0; }")
+
+
+def nested_helpers(ops):
+    """Admissible child layouts for one additional level of window calls."""
+    values = {v for _, _, v in ops}
+    if {0xad56,0xad58,0xad5a,0xad6a} <= values:
+        return {"eligible"}
+    if 0x99ff in values and ops.count(("REP","imm8",32)) >= 3:
+        return {"stats"}
+    if {0x986f,0x98a4,255} <= values:
+        return {"inventory"}
+    if {0xada2,0x9623,0x9ff6} <= values:
+        return {"remove","clear"}
+    if len(ops) == 5 and 0x8958 in values:
+        return {"position"}
+    if len(ops) == 7 and 0x9696 in values:
+        return {"party"}
+    if len(ops) < 24 and any(("LDA","absy",v) in ops for v in (19,25)):
+        return {"cap"}
+    return set()
+
+
+def emit_nested(emit, target, args, slots, readonly, d, reject):
+    """Gather compact runs rather than materializing hundreds of expressions."""
+    take, give = [], []
+    i = 0
+    while i < len(args):
+        start, pos = i, slots.index(args[i])
+        i += 1
+        while i < len(args) and pos+i-start < len(slots) and slots[pos+i-start] == args[i]:
+            i += 1
+        loop = f"for (unsigned k=0;k<{i-start};++k)"
+        take.append(f"{loop} h[{start+3}+k]=w[{pos}+k];")
+        give.append(f"{loop} w[{pos}+k]=h[{start+3}+k];")
+    emit(f"{{ uint16_t h[{3+len(args)+readonly}];")
+    emit(f"h[0]={d}; h[1]=0; h[2]=c|(z<<1)|(v<<6)|(n<<7);")
+    for line in take:
+        emit(line)
+    if readonly:
+        emit(f"for (unsigned k=0;k<{readonly};++k) h[{3+len(args)}+k]=out[{3+len(slots)}+k];")
+    emit(f"a=leaf_{target:06x}(a,x,y,h);")
+    emit(f"if (h[2]&256u) {reject}")
+    emit("x=h[0]; y=h[1]; c=h[2]&1; z=(h[2]>>1)&1; v=(h[2]>>6)&1; n=h[2]>>7;")
+    for line in give:
+        emit(line)
+    emit("}")
+
+
+def compile_window(calls, leaf, *, private=False, caller_frame=0):
+    code = decode(calls.image, leaf, index_gates=True)
     _, frame, saved = frame_setup(calls.image, leaf)
     if frame > 64 or len(code) > 256:
         raise UnsupportedLeaf("window complexity")
-    helpers, definitions = {}, {}
+    helpers, definitions, nested = {}, {}, {}
+    allowed = set() if private else nested_helpers([r[1:] for r in code])
 
     def include(target):
         if target == leaf.start:
             raise UnsupportedLeaf("recursive window")
         if target in helpers:
             return
-        kind, cells, text = child_contract(calls, target)
+        try:
+            kind, cells, text = child_contract(calls, target)
+        except UnsupportedLeaf:
+            if not allowed or target not in calls.edges[leaf.start].values():
+                raise
+            child = calls.scan(target)
+            if child.entry_m != (16,) or len(child.exits) != 1:
+                raise UnsupportedLeaf("nested window entry")
+            sub, short, body = compile_window(calls, child, private=True, caller_frame=frame)
+            if sub.kind not in allowed or short != (sub.kind == "stats"):
+                raise UnsupportedLeaf("incompatible nested layout")
+            # Child DP scratch sits immediately below the caller's frame.
+            cells = tuple(v-frame if 0x1c00 <= v < 0x1e00 else v for v in sub.slots)
+            helpers[target] = "nested:"+sub.kind, cells
+            nested[target] = sub
+            definitions[target] = body.replace("rule_", "leaf_")
+            return
         helpers[target] = kind, cells
         if kind == "scalar":
-            for nested in calls.compiled[target][0].callees:
-                include(nested)
+            for dependency in calls.compiled[target][0].callees:
+                include(dependency)
         if text:
             definitions[target] = "static "+text
 
@@ -400,9 +711,12 @@ def compile_window(calls, leaf):
                 raise UnsupportedLeaf("reserved window word")
             fixed.add(v)
         if mode == "dp":
-            if v >= frame+32 and not (kind in ("recording","repeat") and 101 <= v <= 139):
+            if (v >= frame+32 and not (kind in ("recording","repeat") and 101 <= v <= 139)
+                    and not (kind == "label" and v == 34)):
                 raise UnsupportedLeaf("external window DP")
             fixed.add(PROBE_D-frame+v)
+        if mode == "dpindly" and kind == "word_copy":
+            fixed.update((PROBE_D+14,PROBE_D+16))
     # Merge intersecting spans; an odd word is one byte of each neighbor.
     # Keep explicit callee words as stable ABI anchors.
     for base, length in windows:
@@ -419,20 +733,30 @@ def compile_window(calls, leaf):
                 else:
                     cells.add(byte)
     slots = tuple(sorted(cells))
-    if len(slots) > 360 or any(v+1 in cells for v in slots):
+    limit = {"palette_bank":540, "save_load":700}.get(kind,360)
+    if len(slots) > limit or any(v+1 in cells for v in slots):
         raise UnsupportedLeaf("unsafe window size")
-    packed = "signed" in kinds or (kind == "pointer" and 0x88ec not in cells)
+    packed = "signed" in kinds or (kind in ("move","pointer") and 0x88ec not in cells)
     table = 0
     if kind == "threshold":
         tables = {v for _, op, mode, v in code if (op, mode) == ("LDA", "abslx")}
         if len(tables) != 1 or not tables <= {0xf82915, 0xd58a50}:
             raise UnsupportedLeaf("ambiguous threshold column")
         table = tables.pop()
+    if kind == "eligible":
+        tables = {v for _, op, mode, v in code if (op, mode) == ("LDA","abslx")}
+        if len(tables) != 1 or not tables <= {0xf68211,0xd57b68}:
+            raise UnsupportedLeaf("ambiguous eligibility table")
+        table = tables.pop()
+    if kind == "search":
+        table = next(iter(nested.values())).table
     plan = Plan(kind, slots, packed, sentinel, cases, bounds, table)
+    if any(sub.columns != plan.columns for sub in nested.values()):
+        raise UnsupportedLeaf("nested constant layout")
     index = {v+j: 2*i+j for i, v in enumerate(slots) for j in range(2)}
     lines = []
     emit = lines.append
-    reject = "return 65535u;"
+    reject = "{ out[2]=256u; return 65535u; }" if private else "return 65535u;"
     for lo, hi in bounds:
         test = f"first > {hi}u" if lo == 0 else f"first < {lo}u || first > {hi}u"
         emit(f"if ({test}) {reject}")
@@ -440,9 +764,32 @@ def compile_window(calls, leaf):
         emit(f"if (second >= 64u) {reject}")
     if kind == "threshold":
         emit(f"if (first == 3u) {reject}")
+    if kind == "caption":
+        emit(f"if (second>=30u) {reject}")
+    if kind == "save_copy":
+        emit(f"if (second>=6u) {reject}")
+    if kind in ("word_fill","word_copy"):
+        emit(f"if (second>=66u) {reject}")
+    if kind == "select":
+        emit(f"if (second>=8u) {reject}")
+    if kind == "party_inventory":
+        emit(f"if (first!=255u && (first<1u || first>6u)) {reject}")
+    if kind == "equip_update":
+        emit(f"if (second>=15u) {reject}")
+    if kind == "search":
+        emit(f"if (third>=64u) {reject}")
+    if kind in ("tiles","erase"):
+        emit(f"if (second>=3u) {reject}")
     count = len(slots)
+    if plan.uses_sram:
+        emit(f"uint8_t *save=(uint8_t*)(out+{count+3});")
     emit(f"uint16_t w[{count}];")
     emit(f"for (unsigned i=0; i<{count}; ++i) w[i]=out[i+3];")
+    if kind == "reset_rows":
+        emit(f"if (w[{slots.index(0x9e2b)}]) {reject}")
+    if kind == "word_copy":
+        emit(f"if (w[{slots.index(PROBE_D+14)}]!=32766u || "
+             f"(w[{slots.index(PROBE_D+16)}]&255u)!=126u) {reject}")
     if kind in ("repeat", "recording"):
         # DBR=$7E: $4212 is a WRAM input here, not a hardware status port.
         if kind == "repeat":
@@ -451,7 +798,7 @@ def compile_window(calls, leaf):
         emit(f"if ((w[{pointer+1}]&255u)!=126u || "
              f"(w[{pointer}]!=12288u && w[{pointer}]!=32766u)) {reject}")
     emit("uint8_t *p=(uint8_t*)w;")
-    emit(f"uint16_t a={'first' if saved else PROBE_D-frame}, x=second, y=third;")
+    emit(f"uint16_t a={'first' if saved else PROBE_D-frame-caller_frame}, x=second, y=third;")
     emit("uint32_t t=0, b=0, j=0;")
     emit("uint16_t c=out[2]&1u, z=(out[2]>>1)&1u, v=(out[2]>>6)&1u, n=(out[2]>>7)&1u;")
     emit("(void)first; (void)p; (void)t; (void)b; (void)j;")
@@ -465,12 +812,15 @@ def compile_window(calls, leaf):
              for pc, op, mode, val in code if op in branches}
     targets = set(edges.values())
     if any(dest <= pc for pc, dest in edges.items()):
-        emit("uint16_t fuel=128;")
+        # A clear traverses all 224 words, last to first.
+        fuel = {"palette_clear":224, "save_sum":1328, "save_xor":664}.get(kind,128)
+        emit(f"uint16_t fuel={fuel};")
     if kind == "bits":
         if calls.image[0x4562f:0x45637] != bytes(1 << i for i in range(8)):
             raise UnsupportedLeaf("unproven bit masks")
     product = None
-    shapes = flow_shapes(code, edges)
+    gates = {pc for pc, op, _, _ in code if op == "CPX" and index_width_gate(calls.image, pc)}
+    shapes = flow_shapes(code, edges, gates)
     for i, (pc, op, mode, val) in enumerate(code):
         if pc in targets:
             emit(f"L{pc:x}: ;")
@@ -485,6 +835,22 @@ def compile_window(calls, leaf):
             abi, args = helpers[target]
             if short != (abi == "countdown") or product is not None:
                 raise UnsupportedLeaf("window call width or stack")
+            if target in nested:
+                if nested[target].kind == "stats" and code[i+1][1:] != ("REP","imm8",32):
+                    # Only a full-width index load may intervene before normalization.
+                    if (code[i+1][1:3] != ("LDY","dp") or code[i+2][1:] != ("REP","imm8",32)
+                            or code[i+1][0] in targets):
+                        raise UnsupportedLeaf("unproven M8 helper exit")
+                size = sum(span*rows//2 for _, _, _, span, rows in plan.columns)
+                emit_nested(emit, target, args, slots, size, PROBE_D-frame, reject)
+                continue
+            if abi == "copy":
+                # No SRAM writes before the last fallible operation. The
+                # copy must fall straight through to a balanced return.
+                if kind == "save_copy" and (i != len(code)-2 or edges):
+                    raise UnsupportedLeaf("nonterminal SRAM copy")
+                emit_transfer(emit, index, windows, frame, reject, kind)
+                continue
             if abi == "countdown":
                 control, timer = (slots.index(v) for v in args)
                 emit(f"if (!(w[{control}]&16384u) || w[{timer}]==1u) {reject}")
@@ -522,6 +888,15 @@ def compile_window(calls, leaf):
             continue
         if op == "NOP":
             continue
+        if op == "PHB":
+            emit(f"uint16_t saved_{pc:x}=126u;")
+            continue
+        if op == "XBA":
+            emit("a=(a>>8)|(a<<8); n=(a>>7)&1; z=!(a&255u);")
+            continue
+        if op == "TDC" and kind == "save_load" and not short:
+            emit(f"a={PROBE_D-frame}; n=z=0;")
+            continue
         if op in ("CLC","SEC"):
             emit(f"c={int(op == 'SEC')};")
             continue
@@ -539,7 +914,20 @@ def compile_window(calls, leaf):
         width = 8 if short and reg == "a" else 16
         mask, sign = (1 << width)-1, 1 << (width-1)
         value = f"({reg}&{mask}u)"
-        if mode == "dpindl" and kind == "recording" and op == "STA" and val == 133 and width == 16:
+        if kind in ("save_sum","save_xor") and mode == "dpindl" and op == "LDA" and val == 6 and width == 16:
+            ptr = index[PROBE_D-frame+6]
+            if index[PROBE_D-frame+8] != ptr+2:
+                raise UnsupportedLeaf("split SRAM pointer")
+            emit(f"j=p[{ptr}]|(p[{ptr+1}]<<8);")
+            emit(f"if (p[{ptr+2}]!=48u || j<0x6000u || j>=0x7fffu) {reject}")
+            emit("j-=0x6000u; b=save[j]|(save[j+1]<<8);")
+        elif mode == "absx" and kind == "save_load" and val == 0 and op == "STA" and width == 16:
+            emit(f"if (x!={PROBE_D-frame+24}u) {reject}")
+            emit(f"j={index[PROBE_D-frame+24]};")
+        elif mode == "dpindly" and kind == "word_copy" and op == "LDA" and val == 14 and width == 16:
+            emit(f"if (y>62u) {reject}")
+            emit(f"j={index[0x7ffe]}u+y; b=p[j]|(p[j+1]<<8);")
+        elif mode == "dpindl" and kind == "recording" and op == "STA" and val == 133 and width == 16:
             emit(f"j=w[{pointer}];")
             emit(f"if (j>=12288u && j<=12292u) j=j-12288u+{index[0x3000]}u;")
             emit(f"else if (j>=32766u && j<=32770u) j=j-32766u+{index[0x7ffe]}u;")
@@ -565,10 +953,20 @@ def compile_window(calls, leaf):
                 emit("b=p[j];" if width == 8 else "b=p[j]|(p[j+1]<<8);")
         elif mode in ("immm","immx"):
             emit(f"b={val}u;")
-        elif mode == "abslx" and plan.columns and op in ("LDA", "AND") and short:
+        elif mode == "abslx" and plan.columns and op in ("LDA", "AND"):
             offset = 2*(3+count)
             for base, stride, start, span, rows in plan.columns:
                 if val == base:
+                    if width == 16:
+                        if kind == "eligible":
+                            emit(f"if (x>=768u || x%12u!=2u) {reject}")
+                            emit(f"b=out[{3+count}+x/12u];")
+                            break
+                        if start or span != stride or not 2 <= span:
+                            raise UnsupportedLeaf("partial word column")
+                        emit(f"if (x>{stride*rows-2}u) {reject}")
+                        emit(f"b=((uint8_t*)out)[{offset}u+x]|(((uint8_t*)out)[{offset+1}u+x]<<8);")
+                        break
                     emit(f"j=x%{stride}u;")
                     test = f"j<{start}u || " if start else ""
                     emit(f"if (x>={stride*rows}u || {test}j>={start+span}u) {reject}")
@@ -593,7 +991,7 @@ def compile_window(calls, leaf):
         elif mode != "imp":
             raise UnsupportedLeaf("unsupported window operand")
         store = op in ("STA","STX","STY","STZ")
-        update = op in ("INC","DEC") and mode != "imp"
+        update = op in ("INC","DEC","ROL","LSR") and mode != "imp"
         if store:
             emit("t=0;" if op == "STZ" else f"t={reg};")
         elif op in ("LDA","LDX","LDY"):
@@ -606,6 +1004,10 @@ def compile_window(calls, leaf):
             emit("t=a"+{"AND":"&","ORA":"|","EOR":"^"}[op]+"b;")
         elif op in ("LSR","ASL") and mode == "imp":
             emit(f"c=({value}>>{width-1}); t=a<<1;" if op == "ASL" else f"c=a&1; t={value}>>1;")
+        elif op == "ROL" and update:
+            emit(f"t=(b<<1)|c; c=b>>{width-1};")
+        elif op == "LSR" and update:
+            emit("c=b&1; t=b>>1;")
         elif op in ("ADC","SBC"):
             if op == "SBC":
                 emit(f"b^={mask}u;")
@@ -615,7 +1017,7 @@ def compile_window(calls, leaf):
         elif op == "PHA" and not short:
             emit(f"uint16_t saved_{pc:x}=a;")
             continue
-        elif op in ("PLX","PLY","PLA") and stack and width == 16:
+        elif op in ("PLX","PLY","PLA") and stack:
             emit(f"t=saved_{stack[-1]:x};")
         else:
             raise UnsupportedLeaf("unsupported window instruction")
@@ -628,5 +1030,7 @@ def compile_window(calls, leaf):
     name = f"rule_{leaf.start:06x}"
     body = "".join(definitions.values()).replace("leaf_", name+"_helper_")
     signature = leaf.signature.replace("leaf_", "rule_")
+    if private:
+        signature = "static "+signature
     text = "\n".join("    "+s for s in lines).replace("leaf_", name+"_helper_")
     return plan, short, body+signature+"\n{\n"+text+"\n}\n"

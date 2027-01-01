@@ -24,6 +24,17 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
         abi.update(layout=rule.layout.kind, packed=rule.layout.packed, entry_a=rule.layout.bounds,
                    readonly_columns=rule.layout.columns,
                    preconditions="All accesses must fit the declared windows; rejection leaves frame unchanged.")
+        if isinstance(rule, rules.DualWindowRule):
+            abi["entry_m"] = [8, 16]
+        if rule.layout.kind in ("poll", "delay"):
+            abi.update(child_d=0, child_dbr="$00",
+                       scope="Isolated post-wait state; no HAL or VBlank timing proof")
+        if rule.layout.kind in ("enqueue", "queue", "queue_x", "queue_y"):
+            abi.update(preconditions="Queued descriptor only; no DMA, waiting for space or full ring.")
+            if rule.sites:
+                abi.update(child_d=0, child_dbr="$00")
+        if rule.layout.uses_sram:
+            abi.update(sram_bytes=8192, scope="Isolated full save comparison, not cartridge persistence")
     if isinstance(rule, rules.StrideRule):
         abi.update(layout=rule.layout.kind, stride=rule.layout.step, count=rule.layout.count,
                    preconditions=rule.layout.preconditions)

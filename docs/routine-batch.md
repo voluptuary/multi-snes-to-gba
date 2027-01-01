@@ -61,6 +61,14 @@ Startup writes the ranked missing contracts to `build/routine-batch/contract-gap
 Each row lists the blocker, affected inventory count (not a projected gain),
 and rejected title/entry pairs with their first discovery restriction.
 Restart after changing discovery; unsupported cards never go to workers.
+The scheduler refreshes this report again after the local integration pass.
+For a fixed baseline, retain a copy of the original report as
+`build/routine-batch/nested-cohort.jsonl` in the automation checkout. This
+optional, local-only file is never overwritten by the scheduler. `audit`
+counts a nested-call card only when **all** its original title/address
+pairs are verified in the current replay. Discovery and rank changes do
+not count. A new deterministic contract can reclaim an inactive model
+card without removing call history, account holds or failure counts.
 
 Local packed-byte, bounded list, byte-selector and composed caller rules run
 before model calls.
@@ -103,10 +111,35 @@ The window compiler handles longer bounded callers (up to 448 bytes and
 256 decoded operations) after the simpler recognizers decline. It checks
 operand widths and stack contents at joins, including back edges, and
 lowers branches directly to native C control flow. It allows at most 128
-taken back edges. Bounds are checked before each indexed access. Stores,
+taken back edges except for the 224-word palette clear and bounded save
+loops (1,328 bytes or 664 words). Bounds are checked before indexed access. Stores,
 including helper updates, affect only a private frame until a successful
 return. Overlapping byte and word fields share little-endian backing words.
 Out-of-contract cases return $FFFF without publishing the frame.
+
+Nested window helpers rebase private DP below the caller, gather compact
+field runs, check failure separately from a legitimate $FFFF return and
+scatter only on success. A ROM-reading helper must agree with the caller's
+column geometry. M8 helper returns require normalization before the next
+accumulator operation. Both M8 and M16 inputs are compared for mixed entry
+contracts. A CPX/BCC join can ignore incoming M only when both successors
+set it immediately. PHB can feed an eight-bit PLA, not a word pull.
+
+The word-transfer probes cover both alignments and counts 0..65, including
+the discarded odd byte. Long copies validate both complete pointer spans,
+then copy last byte first. Palette probes include $7F WRAM. The private
+comparison watchdog includes marshalling and bounded loops, not game
+timing. It allows 32,000 Thumb instructions for large palette operations,
+100,000 for large nested field frames and 400,000 for full save operations.
+Other probes retain the 10,000-instruction default.
+
+Isolated save comparisons reset all 8 KiB of private SNES SRAM per case
+and check every byte, including unused space. EBBR records are $550 bytes,
+EBGSB records $500. Probe all 36 source/destination pairs including aliases;
+the sole writing transfer must be terminal, with both spans checked before
+writing. Sum and XOR checks cover the payload after the $20-byte header.
+Load probes use the first record of each pair and validate three WRAM
+payload spans. None of this establishes linked or power-cycle persistence.
 
 These are fixed D=$1D00, DBR=$7E **isolated** comparisons. Test families
 include four active records with eight selectors, six party rows with
@@ -120,7 +153,19 @@ The $C08496 contract requires $7E:4212 bit 0 clear and the existing
 $C0841B countdown contract. $C08456 writes only within a six-byte window
 at $7E:3000 or $7E:7FFE. Cases cover held/changed buttons, both repeat
 channels, merging, recording and pointer advancement across $8000.
-This does not cover the D=0, DBR=0 hardware path in $C08756.
+For $C08756 and $C0878B the source instead executes the actual waits,
+and a breakpoint checks D=0, DBR=0, M8/X16 at each $C08496 entry.
+The native probe compares the completed operation: latch already pending
+or a completed VBlank edge, auto-read ready, countdown active. Delay
+accepts one or two ticks; a second tick requires edge waits and recording
+disabled. These are not GBA interrupt or scheduling tests.
+
+The descriptor probes compare the queue path only. At $C0865F inside
+the wrappers, check D=0, DBR=0 and M16/X16. Relocate the shim arguments
+to $1B00 to leave the bank-zero queue cursors intact. Check all 32 slots,
+wrap, the load threshold and overlapping descriptor fields. Reject immediate
+DMA, a full queue, misaligned write cursors and interrupt-dependent waits.
+The standalone writer still uses the ordinary D=$1D00, DBR=$7E contract.
 
 The number of ranked blockers can increase after verification: a new
 verified callee stops hiding its unverified parents. Compare title/entry

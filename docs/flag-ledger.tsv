@@ -413,3 +413,72 @@ $C4:A15D	eb_both_rule_c4a15d_probe	16	16	$7E	$C4	verified
 # Frameless RTL NZ from final load; C from comparison, V preserved.
 $C4:A1F5	eb_both_rule_c4a1f5_probe	16	16	$7E	$C4	verified
 $EF:0000	eb_both_rule_ef0000_probe	16	16	$7E	$EF	verified
+# Isolated window probes below: D=$1D00, X16, M16 exit. All compare
+# A/X/Y, NVZC, exit width and declared fields. No new linked contracts.
+# Queued descriptor only, not immediate DMA. M8 wrappers preserve CV,
+# NZ from final DP load. Direct tail and writer restore input NVZC.
+# Wrappers check the writer at D=0 DBR=$00 as well as restoring D/DBR.
+$C0:8616	eb_both_rule_c08616_probe	8	16	$7E	$C0	verified
+$C0:862E	eb_both_rule_c0862e_probe	8	16	$7E	$C0	verified
+$C0:8643	eb_both_rule_c08643_probe	16	16	$7E	$C0	verified
+$C0:865F	eb_both_rule_c0865f_probe	16	16	$7E	$C0	verified
+$C0:865F	eb_both_rule_c0865f_nested	16	16	$00	$C0	verified
+# Post-wait latch or edge; D=0 DBR=$00 at repeat. PLD clears NZ;
+# delay's final DEX sets Z. Both inherit CV from the last repeat.
+$C0:8496	eb_both_rule_c08496_nested	8	16	$00	$C0	verified
+$C0:8756	eb_both_rule_c08756_probe	8	16	$7E	$C0	verified
+$C0:8756	eb_both_rule_c08756_probe	16	16	$7E	$C0	verified
+$C0:878B	eb_both_rule_c0878b_probe	16	16	$7E	$C0	verified
+# Word copy/fill: C from count bit 0, N set and Z clear, V preserved.
+$C0:8ED2	eb_both_rule_c08ed2_probe	16	16	$7E	$C0	verified
+$C0:8EFC	eb_both_rule_c08efc_probe	16	16	$7E	$C0	verified
+# C from final rotate, V from last subtraction or input, NZ from
+# high quotient word or high remainder word in the shared return.
+$C0:91A6	eb_both_rule_c091a6_probe	16	16	$7E	$C0	verified
+$C0:9237	eb_both_rule_c09237_probe	16	16	$7E	$C0	verified
+# Framed calls below: PLD clears NZ; CV from the final arithmetic,
+# comparison or child on each path. Includes mixed-width record clear.
+$C0:0391	eb_both_rule_c00391_probe	16	16	$7E	$C0	verified
+$C1:1F8A	eb_both_rule_c11f8a_probe	8	16	$7E	$C1	verified
+$C1:1F8A	eb_both_rule_c11f8a_probe	16	16	$7E	$C1	verified
+$C1:2012	eb_both_rule_c12012_probe	16	16	$7E	$C1	verified
+$C1:2070	eb_both_rule_c12070_probe	16	16	$7E	$C1	verified
+$C1:2D17	eb_both_rule_c12d17_probe	16	16	$7E	$C1	verified
+$C1:AC4A	eb_both_rule_c1ac4a_probe	16	16	$7E	$C1	verified
+$C1:ACA1	eb_both_rule_c1aca1_probe	16	16	$7E	$C1	verified
+$C1:C165	eb_both_rule_c1c165_probe	16	16	$7E	$C1	verified
+$C2:08B8	eb_both_rule_c208b8_probe	16	16	$7E	$C2	verified
+$C2:22D3	eb_both_rule_c222d3_probe	16	16	$7E	$C2	verified
+$C2:3F6C	eb_both_rule_c23f6c_probe	16	16	$7E	$C2	verified
+$C2:BCB9	eb_both_rule_c2bcb9_probe	16	16	$7E	$C2	verified
+$C2:BCE6	eb_both_rule_c2bce6_probe	16	16	$7E	$C2	verified
+$C4:3657	eb_both_rule_c43657_probe	16	16	$7E	$C4	verified
+$C4:36D7	eb_both_rule_c436d7_probe	16	16	$7E	$C4	verified
+$C4:3B15	eb_both_rule_c43b15_probe	16	16	$7E	$C4	verified
+$C4:5683	eb_both_rule_c45683_probe	16	16	$7E	$C4	verified
+$C4:572B	eb_both_rule_c4572b_probe	16	16	$7E	$C4	verified
+$C4:577D	eb_both_rule_c4577d_probe	16	16	$7E	$C4	verified
+$C4:96F9	eb_both_rule_c496f9_probe	16	16	$7E	$C4	verified
+$C4:9740	eb_both_rule_c49740_probe	16	16	$7E	$C4	verified
+$C4:C45F	eb_both_rule_c4c45f_probe	16	16	$7E	$C4	verified
+$C4:D2A8	eb_both_rule_c4d2a8_probe	16	16	$7E	$C4	verified
+$EF:0052	eb_both_rule_ef0052_probe	16	16	$7E	$EF	verified
+$EF:016F	eb_both_rule_ef016f_probe	16	16	$7E	$EF	verified
+$F3:99E2	eb_ebbr_rule_f399e2_probe	16	16	$7E	$F3	verified
+$F3:ACA9	eb_ebgsb_rule_f3aca9_probe	16	16	$7E	$F3	verified
+# Separate isolated save rules, not upgrades of manual cartridge lifts.
+# PLD clears NZ, final checksum loop CMP sets C; V path dependent.
+$EF:06A2	eb_both_rule_ef06a2_probe	16	16	$7E	$EF	verified
+$EF:0734	eb_both_rule_ef0734_probe	16	16	$7E	$EF	verified
+$EF:077B	eb_both_rule_ef077b_probe	16	16	$7E	$EF	verified
+$EF:0A68	eb_both_rule_ef0a68_probe	16	16	$7E	$EF	verified
+# Frameless: $C2108C compares with zero; $C438A5 inherits child NVZC;
+# $C45E96 final REP #$31 in helper clears C, preserves CPX NZ and V.
+$C2:108C	eb_both_rule_c2108c_probe	16	16	$7E	$C2	verified
+$C4:38A5	eb_both_rule_c438a5_probe	16	16	$7E	$C4	verified
+$C4:5E96	eb_both_rule_c45e96_probe	8	16	$7E	$C4	verified
+$C4:5E96	eb_both_rule_c45e96_probe	16	16	$7E	$C4	verified
+# Patch-specific frameless exits: NZ from load or CMP, C from last
+# comparison, V from the last arithmetic operation or preserved.
+$F8:F8A4	eb_ebbr_rule_f8f8a4_probe	16	16	$7E	$F8	verified
+$F3:B8BD	eb_ebgsb_rule_f3b8bd_probe	16	16	$7E	$F3	verified

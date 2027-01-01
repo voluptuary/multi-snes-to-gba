@@ -9,11 +9,12 @@ from unittest.mock import patch
 
 from tools.disasm.hirom import offset, trace
 from tools.port import engineering_rules as rules
+from tools.port import poll_contracts, queue_contracts
 from tools.port import record_contracts as records
 from tools.port import stride_contracts as strides
 from tools.port import window_calls as windows
 from tools.port.native_calls import CallGraph
-from tools.port.native_leaf import UnsupportedLeaf
+from tools.port.native_leaf import UnsupportedLeaf, index_width_gate
 from tools.port.routine_probe import ProbeError
 from tools.port.snes_to_gba import assemble, plan
 
@@ -29,6 +30,107 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_save_copy_covers_every_physical_pair_and_alias(self):
+        plan = windows.Plan("save_copy", (), False, False, 576, ((0,5),))
+        seen = {(a,x) for n in range(plan.cases) for a,x,_ in [plan.sample(n,0,0,[])]}
+        self.assertEqual(seen, {(a,x) for a in range(6) for x in range(6)})
+        self.assertEqual([(a,x) for a,x,_ in plan.invalid()], [(6,4),(0,6)])
+
+    def test_save_load_geometry_rejects_cross_title_stride_or_size(self):
+        for record in (1280,1360):
+            size = record-32-473-698
+            ops = [("LDY","immx",record*2)]
+            for count in (473,698,size):
+                ops.extend([("LDA","immm",count),("JSL","absl",0x123456)])
+            self.assertTrue(windows.frame_load(ops))
+            ops[0] = ("LDY","immx",(2640-record)*2)
+            self.assertFalse(windows.frame_load(ops))
+            ops[-2] = ("LDA","immm",size+1)
+            self.assertFalse(windows.frame_load(ops))
+
+    def test_mixed_width_index_gate_requires_both_exits_to_set_m(self):
+        # CPX and BCC use X and C, never the incoming M. An ordinary
+        # instruction on either successor would invalidate the join.
+        gate = bytearray.fromhex("e0 40 00 90 03 c2 20 6b e2 20 6b")
+        self.assertTrue(index_width_gate(gate, 0xc00000))
+        for pos in (0, 3, 5, 6, 8, 9):
+            bad = gate.copy()
+            bad[pos] = 0xea
+            self.assertFalse(index_width_gate(bad, 0xc00000))
+        self.assertFalse(index_width_gate(gate[:9], 0xc00000))
+
+    def test_bank_push_can_only_feed_an_eight_bit_accumulator_pull(self):
+        code = [(1, "PHB", "imp", 0), (2, "SEP", "imm8", 32),
+                (3, "PLA", "imp", 0), (4, "RTL", "imp", 0)]
+        self.assertEqual(windows.flow_shapes(code, {})[4], (True, ()))
+        for op in ("PLX", "PLY"):
+            with self.assertRaisesRegex(UnsupportedLeaf, "pull"):
+                windows.flow_shapes(code[:2]+[(3, op, "imp", 0)]+code[3:], {})
+        with self.assertRaisesRegex(UnsupportedLeaf, "pull"):
+            windows.flow_shapes(code[:1]+code[2:], {})
+
+    def test_nested_gather_scatter_aborts_without_partial_writes(self):
+        lines = []
+        windows.emit_nested(lines.append, 0xc00020, (10, 12, 18), (10, 12, 14, 18),
+                            2, 0x1ce0, "return 65535u;")
+        text = """
+        #include <stdint.h>
+        static uint16_t leaf_c00020(uint16_t a, uint16_t x, uint16_t y, uint16_t *h) {
+            h[3] += h[6]; h[4] += h[7]; h[5] += h[0];
+            h[0]=x; h[1]=y; h[2]=a ? 256 : 0;
+            return 65535;
+        }
+        uint16_t test(uint16_t a, uint16_t *out) {
+            uint16_t *w=out+3, x=1,y=2,c=0,z=0,v=0,n=0;
+        """ + "\n".join(lines) + """
+            return x+y+c+z+v+n+(a==65535);
+        }
+        """
+        with TemporaryDirectory() as tmp:
+            so = Path(tmp)/"nested.so"
+            run(["cc","-shared","-fPIC","-Werror","-Wall","-Wextra","-x","c","-o",so,"-"],
+                input=text, text=True, check=True)
+            call = CDLL(str(so)).test
+            call.restype = c_uint16
+            call.argtypes = [c_uint16,POINTER(c_uint16)]
+            initial = [0,0,0,10,20,30,40,50,60]
+            out = (c_uint16*len(initial))(*initial)
+            self.assertEqual(call(1,out), 65535)
+            self.assertEqual(list(out), initial)
+            self.assertEqual(call(0,out), 4)
+            self.assertEqual(list(out), [0,0,0,60,80,30,40+0x1ce0,50,60])
+
+    def test_queue_wrap_and_rejections_leave_all_fields_intact(self):
+        plan = queue_contracts.QueuePlan("queue_x", (), False, False, 0, ())
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        with TemporaryDirectory() as tmp:
+            so = Path(tmp)/"queue.so"
+            run(["cc","-shared","-fPIC","-Wall","-Wextra","-Werror","-x","c","-o",so,"-"],
+                input="#include <stdint.h>\n"+queue_contracts.emit(plan, sig), text=True, check=True)
+            call = CDLL(str(so)).test
+            call.restype = c_uint16
+            call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+            data = [0x1d00,0xbeef,65,0x08f8,0,0,0,0,0,1,0xab00]+[0]*128+[0x1234,0x8001]
+            for j, value in ((3,0xf8), (3,0x08f9), (4,128), (9,0x1200)):
+                out = (c_uint16*len(data))(*data)
+                out[j] = value
+                before = list(out)
+                self.assertEqual(call(0x77,0x201,0x1234,out),65535)
+                self.assertEqual(list(out),before)
+            out = (c_uint16*len(data))(*data)
+            self.assertEqual(call(0x77,0x201,0x1234,out),256)
+            self.assertEqual(list(out[:5]), [1,0,193,0x0800,0])
+            self.assertEqual(list(out[5:9]), [0x177,0x3402,0x112,0x1234])
+            self.assertEqual(list(out[9:11]), [0x202,0xab08])
+            self.assertEqual(out[-6:-2], out[5:9])
+
+    def test_poll_rebases_only_declared_fields_and_not_the_status_register(self):
+        self.assertEqual(poll_contracts.rebase(0x1d65),101)
+        self.assertEqual(poll_contracts.rebase(0x7ffe),0x7ffe)
+        for addr in (0x1d64,0x1d8c,0x4212,0x8004):
+            with self.assertRaises(UnsupportedLeaf):
+                poll_contracts.rebase(addr)
+
     def test_window_flow_validates_loop_stack_and_width_joins(self):
         loop = [(1, "BRA", "rel8", 0), (2, "PHA", "imp", 0),
                 (3, "PLX", "imp", 0), (4, "BNE", "rel8", 0), (5, "RTL", "imp", 0)]

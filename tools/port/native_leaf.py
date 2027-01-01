@@ -84,7 +84,17 @@ def incoming_width(image, pc, m8, x8):
     return m8, x8
 
 
-def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
+def index_width_gate(image, pc):
+    """CPX #word; BCC; both successors set M before reading A or memory."""
+    pos = pc-0xc00000
+    if (pos < 0 or pos+7 > len(image) or image[pos] != 0xe0 or image[pos+3] != 0x90):
+        return False
+    target = pos+5+int.from_bytes(image[pos+4:pos+5], "little", signed=True)
+    return (0 <= target < len(image)-1 and
+            all(image[p:p+2] in (b"\xc2\x20", b"\xe2\x20") for p in (pos+5,target)))
+
+
+def decode(image: bytes, leaf: Leaf, *, index_gates=False) -> list[tuple[int, str, str, int]]:
     offset, _, _ = frame_setup(image, leaf)
     begin, end = leaf.start+offset, leaf.end
     pending = [(begin, False, False)]
@@ -96,6 +106,8 @@ def decode(image: bytes, leaf: Leaf) -> list[tuple[int, str, str, int]]:
         if not begin <= pc < end:
             raise UnsupportedLeaf(f"${pc:06X}: escaping edge")
         while begin <= pc < end:
+            if index_gates and m8 and not x8 and index_width_gate(image, pc):
+                m8 = False
             state = incoming_width(image, pc, m8, x8)
             if pc in states:
                 if states[pc] != state:

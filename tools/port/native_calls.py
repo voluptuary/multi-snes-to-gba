@@ -74,7 +74,7 @@ class CallGraph:
                 return False
         return True
 
-    def scan(self, address):
+    def scan(self, address, *, index_gates=False):
         contracts = self.contracts.get(address, ())
         start = pc = address-0xc00000
         # REP runs before any operand reads A. Switching from M8 preserves
@@ -122,7 +122,7 @@ class CallGraph:
         candidate = replace(candidate, exits=tuple(exits), entry_m=widths)
         # Require agreement with the independent disassembler, including
         # immediate widths. A missed call must never become operand data.
-        decoded = decode(self.image, candidate)
+        decoded = decode(self.image, candidate, index_gates=index_gates)
         for i, (loc, op, mode, _) in enumerate(decoded):
             ins = self.insns.get(loc-0xc00000)
             nxt = decoded[i+1][0] if i+1 < len(decoded) else candidate.end-int(not candidate.frameless)

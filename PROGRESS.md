@@ -46,3 +46,19 @@ audit had already reached 258 nested-call cards. Replay removed 45 and
 exposed 41 more, leaving 254, plus one mixed-cause card. No linked gains
 are inferred. In particular, $C08496 used the countdown path with WRAM
 bindings, not hardware polling. See docs/routine-batch.md for limits.
+
+Banked and nested window replay: 305 to 395 isolated title/entry pairs
+without losses. The deployed 305 lacked the two $C08496 comparisons from
+the earlier offline 307 because a stale model assignment prevented local
+verification. This replay includes those two and 88 additional pairs:
+60 recipes, 118,464 source comparisons, 90 rejected corrupted returns.
+74 of the original 235 nested-call cards have every entry verified; 161
+remain. The expanded post-replay audit has 263 nested-call cards plus one
+mixed-cause card. The local scheduler now reclaims inactive model cards
+for deterministic rules and reports the fixed cohort separately.
+
+Bank-zero checks cover post-wait controller state and queued descriptors,
+not interrupt timing or immediate DMA. Save probes check all 8 KiB after
+every operation, including 36 record copy pairs per patch. No new linked
+coverage or power-cycle acceptance claimed. 328 unit tests and cartridge
+checks, including 1,410 frame comparisons, passed.

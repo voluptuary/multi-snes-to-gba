@@ -139,13 +139,13 @@ def probe_cases(image, leaf, slots):
             yield a, 0, 0, tuple(inputs)
 
 
-def native_result(machine, name, a, x, y, words, d, flags):
+def native_result(machine, name, a, x, y, words, d, flags, *, instruction_limit=10000):
     if not 0x100 <= d < 0x1ff0:
         raise ProbeError(f"{name}: unsupported caller D=${d:04X}")
     frame = pack(f"<{len(words)+3}H", d, 0xbeef, flags & 0xc3, *words)
     guard = b"\x5a\xa5"*4
     machine.cpu.mem_write(RAM, guard+frame+guard)
-    result = machine.call(name, a, x, y, RAM+len(guard))
+    result = machine.call(name, a, x, y, RAM+len(guard), instruction_limit=instruction_limit)
     raw = machine.cpu.mem_read(RAM, len(frame)+2*len(guard))
     if not raw.startswith(guard) or not raw.endswith(guard):
         raise ProbeError(f"{name}: out-of-frame store at {(a, x, y, words)}")

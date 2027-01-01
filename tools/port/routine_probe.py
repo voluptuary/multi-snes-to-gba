@@ -74,18 +74,22 @@ class Cartridge(Thumb):
 
 @contextmanager
 def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exits=(), rebuilt=None,
-                 entry_m8=False, writes=None):
+                 entry_m8=False, writes=None, low_page=False, bank_zero=None, with_sram=False):
     # Host-only reset shim in the in-memory $00:8141 mirror. D=$1D00
     # leaves room for local DP frames below it, S=$1FFF for return frames.
     if (not 0xc00000 <= entry <= 0xffffff or ret not in ("RTS", "RTL")
             or (entry_m8 and not set_flags)):
         raise ProbeError(f"${entry:06X}: unsupported source ABI")
     setup = bytes.fromhex("18 fb 78 d8 a9 7e 48 ab c2 30 a2 ff 1f 9a a9") + pack("<H", PROBE_D) + b"\x5b"
-    load = bytes.fromhex("c2 30 ad 00 00 ae 02 00 ac 04 00")
+    # Bank-zero queue cursors occupy $00/$01. Keep their caller's inputs
+    # outside both the queue and the private direct-page stack.
+    args = 0x1b00 if low_page else 0
+    load = b"\xc2\x30"+b"".join(pack("<BH", op, args+offset)
+                                for op, offset in ((0xad,0), (0xae,2), (0xac,4)))
     if set_flags:
         # Push one status byte before loading the three words. PLP restores
         # the requested arithmetic flags without changing A, X, Y or S.
-        load = bytes.fromhex("e2 20 ad 06 00 48") + load + b"\x28"
+        load = b"\xe2\x20\xad"+pack("<H", args+6)+b"\x48"+load+b"\x28"
     call = (b"\x20"+pack("<H", entry & 65535) if ret == "RTS"
             else b"\x22"+entry.to_bytes(3, "little"))
     begin = 0x8141+len(setup)+4
@@ -112,17 +116,26 @@ def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exit
         emu.rom[loop:loop+len(load)+len(call)+2] = load+call+bytes((0x80, 254+begin-stop))
         emu.watch(entry)
         emu.watch(resume)
+        if bank_zero:
+            emu.watch(bank_zero[0])
         if writes is not None:
             emu.watch(0x2100, 0x2143, kind="w", brk=False)
             emu.log_start(64)
 
-        def invoke(a: int, x: int = 0, y: int = 0, flags: int = 0, *, return_frames=3):
-            emu.wram[:6] = pack("<3H", a, x, y)
+        def invoke(a: int, x: int = 0, y: int = 0, flags: int = 0, *, return_frames=3, visits=1):
+            emu.wram[args:args+6] = pack("<3H", a, x, y)
             if set_flags:
-                emu.wram[6] = (flags & 0xc3) | 4 | (0x20 if entry_m8 else 0)
-            for expected in (entry, resume):
+                emu.wram[args+6] = (flags & 0xc3) | 4 | (0x20 if entry_m8 else 0)
+            interior = (bank_zero[0],)*visits if bank_zero else ()
+            for expected in (entry, *interior, resume):
                 hit = emu.run(return_frames if expected == resume else 3)
                 r = emu.regs()
+                if bank_zero and expected == bank_zero[0]:
+                    if (not hit or hit.pc != expected or r["pbpc"] != expected or r["e"]
+                            or r["db"] or r["d"] or r["x8"] or r["p"] & 8
+                            or bool(r["m8"]) != bank_zero[1]):
+                        raise ProbeError(f"{game} ${expected:06X}: invalid bank-zero call {r}")
+                    continue
                 if (not hit or hit.pc != expected or r["pbpc"] != expected or r["e"]
                         or r["db"] != 0x7e or r["d"] != PROBE_D or r["x8"] or r["p"] & 8):
                     raise ProbeError(f"{game} ${expected:06X}: wrong source contract {r}")
@@ -140,6 +153,11 @@ def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exit
                 writes[:] = [(hit.pc, hit.addr, hit.value) for hit in hits if 0x2100 <= hit.addr <= 0x2143]
             return r
 
-        yield emu.wram, invoke
+        if with_sram:
+            if len(emu.sram) != 8192:
+                raise ProbeError(f"{game}: unexpected source save geometry")
+            yield emu.wram, invoke, emu.sram
+        else:
+            yield emu.wram, invoke
     finally:
         emu.close()

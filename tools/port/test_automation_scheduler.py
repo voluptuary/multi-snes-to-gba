@@ -11,6 +11,33 @@ from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
+    def test_cohort_requires_every_title_even_when_blocker_key_disappears(self):
+        row = dict(cause="nested calls", blocker="call", entries=[
+            ["ebbr", "$C11111", "nested calls"], ["ebgsb", "$C11111", "nested calls"]])
+        lines = [json.dumps(row)]
+        passed = {("ebbr",0xc11111), ("ebgsb",0xc22222)}
+        self.assertEqual(lanes.cohort_progress(lines, passed), (1,0))
+        passed.add(("ebgsb",0xc11111))
+        self.assertEqual(lanes.cohort_progress(lines, passed), (1,1))
+        for invalid in ([], lines*2, [json.dumps(dict(row, entries=[]))]):
+            with self.assertRaises(ValueError):
+                lanes.cohort_progress(invalid, passed)
+
+    def test_new_local_contract_reclaims_only_inactive_model_work(self):
+        known = {str(n): dict(local={"composition": "digest"}) for n in range(1, 4)}
+        with self.db:
+            self.db.executemany("insert into cards(id,lane,state,failures,due) values(?,?,?,?,?)",
+                                [("3", "opencode", "ready", 1, 500),
+                                 ("2", "free", "parked", 3, 0),
+                                 ("1", "codex", "running", 0, 0)])
+            self.db.execute("insert into accounts values ('opencode',500,'hold')")
+        for key, failures in (("3", 1), ("2", 3)):
+            card, count, _ = lanes.claim(self.db, "local", self.cards, 0, known)
+            self.assertEqual((card["blocker"], count), (key, failures))
+            lanes.finish(self.db, key, "verified", revision="rev")
+        self.assertIsNone(lanes.claim(self.db, "local", self.cards, 0, known))
+        self.assertEqual(self.db.execute("select due from accounts").fetchone(), (500,))
+
     def test_local_batch_keeps_distinct_layouts_and_follows_new_dependencies(self):
         pending = {"3": dict(id="packed", local={"a": "1"}, variants={"word": {"a": "2"}}),
                    "1": dict(id="parent", local={"a": "3"})}
