@@ -21,7 +21,7 @@ import time
 from tools.disasm.opcodes import TERMINATORS
 from tools.port.earthbound_profile import analyze
 from tools.port import routine_workers as workers
-from tools.port import engineering_rules
+from tools.port import engineering_rules, probe_cache
 from tools.port.engineering_queue import Engineering
 from tools.port.check_transfers import check_transfer
 from tools.port.check_sprite_source import check as check_sprite_source
@@ -484,16 +484,18 @@ def report(db, note, *, status_path=_DEFAULT_STATUS):
     tmp.replace(status_path)
 
 
-def init_probe_pool(game, image, units):
+def init_probe_pool(game, image, units, fingerprint=None):
     global probe_inputs
-    probe_inputs = game, image, units
+    probe_inputs = game, image, units, fingerprint
 
 
 def run_probe(name):
-    game, image, units = probe_inputs
+    game, image, units, fingerprint = probe_inputs
     deadline = 600 if len(units[name][2]) >= 64 else 120
     with TemporaryDirectory(prefix="eb-probe-") as tmp:
-        return bounded(deadline, probe, Path(tmp), game, image, units, name)
+        key = sha256((fingerprint+name).encode()).hexdigest() if fingerprint else None
+        return probe_cache.cached(OUT / "probe-cache", key,
+                                  lambda: bounded(deadline, probe, Path(tmp), game, image, units, name))
 
 
 def load_recipe_units(db, game, image, transfers):
@@ -536,14 +538,15 @@ def process(db, ref, game, image, units, transfers):
     states = {addr: state for addr, _, state in rows}
     pending = {addr: json.loads(calls) for addr, calls, state in rows
                if state in ("pending", "running", "cooldown")}
-    count = int(os.environ.get("EB_PROBE_WORKERS", "3"))
+    count = int(os.environ.get("EB_PROBE_WORKERS", str(min(16, os.cpu_count() or 1))))
     if not 1 <= count <= 16:
         raise ValueError("EB_PROBE_WORKERS must be 1..16")
     active = {}
     retry = {}
     last_report = -float("inf")
+    fingerprint = probe_cache.fingerprint(ROOT, game, image, units)
     with ProcessPoolExecutor(count, mp_context=multiprocessing.get_context("fork"),
-                             initializer=init_probe_pool, initargs=(game, image, units)) as pool:
+                             initializer=init_probe_pool, initargs=(game, image, units, fingerprint)) as pool:
         while pending:
             now = time.monotonic()
             for addr, deps in pending.items():

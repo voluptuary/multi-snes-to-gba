@@ -52,3 +52,19 @@ class Automation(unittest.TestCase):
             self.assertIn("--resume", cli.call_args_list[0].args[0])
             self.assertIn("--run", cli.call_args_list[1].args[0])
             self.assertEqual(cli.call_count, 2)
+
+    def test_probe_cache_invalidates_and_ignores_failures(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from tools.port import probe_cache
+        cli = Mock(return_value=("verified", (10, "ab"*32)))
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for key in ("a", "a", "b", None):
+                probe_cache.cached(folder, key, cli)
+            self.assertEqual(cli.call_count, 3)
+            (folder / "a.json").write_text("bad")
+            cli.return_value = "failed", "compiler"
+            for _ in range(2):
+                self.assertEqual(probe_cache.cached(folder, "a", cli)[0], "failed")
+            self.assertEqual(cli.call_count, 5)

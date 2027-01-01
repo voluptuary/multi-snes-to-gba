@@ -85,14 +85,20 @@ collection-check: collection-check-start collection-recompile collection-audio-c
 	$(PYTHON) -m unittest discover -s tools/port -t . -p 'test_*.py'
 	$(MAKE) -C port menu-check reset-thumb-check
 	$(PYTHON) -m tools.port.menu_probe --both $(if $(filter 1,$(REFRESH)),--refresh)
-	$(PYTHON) -m tools.port.check_sprite_source
-	$(PYTHON) -m tools.port.check_sprite_link
-	$(PYTHON) -m tools.port.check_field
+	$(MAKE) -j3 check-sprite-source check-sprite-link check-field
 	$(PYTHON) -m tools.port.check_save_replay
 	$(PYTHON) -m tools.port.check_live
 	$(PYTHON) -m tools.port.check_walk_video
 	$(PYTHON) -m tools.port.check_menu_probe
 	$(PYTHON) -m tools.port.collection_report
+
+.PHONY: check-sprite-source check-sprite-link check-field
+check-sprite-source:
+	$(PYTHON) -m tools.port.check_sprite_source
+check-sprite-link:
+	$(PYTHON) -m tools.port.check_sprite_link
+check-field:
+	$(PYTHON) -m tools.port.check_field
 
 .PHONY: collection-audio-check
 collection-audio-check: build/test.so
