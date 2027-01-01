@@ -317,3 +317,13 @@ $C2:EACF	eb_both_leaf_c2eacf_probe	16	16	$7E	$C2	verified
 $F9:0CAB	eb_ebbr_rule_f90cab_probe	8	16	$7E	$F9	verified
 # Paired stores: M16 exit, N/Z from final byte ORA, V/C and high B preserved.
 $F3:B60C	eb_ebgsb_rule_f3b60c_probe	16	16	$7E	$F3	verified
+# Both patches, isolated RTL only. Negative head or offset 0..31 with negative next.
+# List bit updates exit M16 N=1 Z=0 V/C preserved. Search exits Z=1 N=0,
+# V preserved, C from last CMP (preserved if empty). No multi-node proof.
+$C0:943C	eb_both_rule_c0943c_probe	16	16	$7E	$C0	verified
+$C0:9451	eb_both_rule_c09451_probe	16	16	$7E	$C0	verified
+$C0:A21C	eb_both_rule_c0a21c_probe	16	16	$7E	$C0	verified
+# Both patches, isolated RTL only. Exit M8, V preserved, C iff selector nonzero.
+# N/Z from selected byte for 0..3; otherwise from final 16-bit CMP #3.
+$C2:B608	eb_both_rule_c2b608_probe	8	16	$7E	$C2	verified
+$C2:B639	eb_both_rule_c2b639_probe	8	16	$7E	$C2	verified

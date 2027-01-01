@@ -163,6 +163,8 @@ class Rule:
             lines.append(f"    const uint32_t {name}=out[{i}];")
         for name in self.inputs:
             lines.append(f"    (void){name};")
+        if isinstance(self, ListRule):
+            lines.append("    if (w0 < 32768u && (w0 > 31u || w2 < 32768u)) return 65535u;")
         if self.countdown:
             lines.append("    if (!(w0 & 16384u) || w1 == 1u) return 65535u;")
         for i, name in enumerate(self.outputs[1:]):
@@ -184,10 +186,96 @@ class Rule:
                                        for name, value in proposal.items()}))
 
 
+@dataclass(frozen=True)
+class ListRule(Rule):
+    """One bounded iteration, with all other list shapes rejected before writes."""
+    preconditions = ("Negative head (empty), or head 0..31 and negative next word. "
+                     "Indexed slots use offset zero when empty. Otherwise reject with $FFFF.")
+
+    def local_answer(self):
+        result = dict(a="a", x="x", y="y", p="p", w0="w0", w1="w1", w2="w2")
+        if self.instructions[0][1] == "LDX":
+            _, op, _, mask = self.instructions[3]
+            operator = {"AND": "&", "ORA": "|"}[op]
+            result.update(a="a if w0&32768 else w2", x="w0 if w0&32768 else w2",
+                          p="(p&65)|128", w1=f"w1 if w0&32768 else w1{operator}{mask}")
+        else:
+            result.update(a="0 if w0&32768 else (a if a==w1 else 0)",
+                          x="x if w0&32768 else w0",
+                          y="w0 if (w0&32768)|(a==w1) else w2",
+                          p="(p&64)|2|((p&1) if w0&32768 else (a>=w1))")
+        return result
+
+
+def list_rule(address, code):
+    if len(code) != 9:
+        return None
+    head, data, link = (code[i][3] for i in (0, 3, 5))
+    if code[0][1] == "LDX":
+        data, op, mask = code[2][3], code[3][1], code[3][3]
+        if op not in ("AND", "ORA"):
+            return None
+        expected = ((0,"LDX","abs",head), (3,"BMI","rel8",15), (5,"LDA","absx",data),
+                    (8,op,"immm",mask), (11,"STA","absx",data), (14,"LDA","absx",link),
+                    (17,"TAX","imp",0), (18,"BPL","rel8",241), (20,"RTL","imp",0))
+    else:
+        expected = ((0,"LDY","abs",head), (3,"BMI","rel8",11), (5,"TYX","imp",0),
+                    (6,"CMP","absx",data), (9,"BEQ","rel8",8), (11,"LDY","absx",link),
+                    (14,"BPL","rel8",245), (16,"LDA","immm",0), (19,"RTL","imp",0))
+    if tuple((pc-address, op, mode, v) for pc, op, mode, v in code) != expected:
+        return None
+    # Reserve both bytes at every possible offset; exclude probe stack and shim.
+    spans = sorted(((head, head+1), (data, data+32), (link, link+32)))
+    if not all(8 <= lo <= hi < 0x1c00 or 0x2000 <= lo <= hi < 65536 for lo, hi in spans):
+        return None
+    if any(left[1] >= right[0] for left, right in zip(spans, spans[1:])):
+        return None
+    return ListRule(address, "RTL", False, code, ((head, False), (data, True), (link, True)), index="w0")
+
+
+@dataclass(frozen=True)
+class SelectorRule(Rule):
+    @property
+    def exit_m8(self):
+        return True
+
+    def local_answer(self):
+        # REP #31 clears C. Nonzero selectors compare against 1..3;
+        # unmatched bytes retain NZ from the final 16-bit compare.
+        value, nz = "a&255", "0"
+        for i in reversed(range(4)):
+            byte = self.instructions[11+3*i][3]
+            value = f"{byte} if (a&255)=={i} else {value}"
+            nz = f"{(byte&128) | (2 if not byte else 0)} if (a&255)=={i} else {nz}"
+        return dict(a=value, x="x", y="y", p=f"(p&64)|((a&255)!=0)|({nz})")
+
+
+def selector_rule(address, code, m8):
+    if len(code) != 23:
+        return None
+    expected = [(0,"REP","imm8",49), (2,"AND","immm",255), (5,"BEQ","rel8",17)]
+    for i in range(1, 4):
+        expected.extend([(2+5*i,"CMP","immm",i), (5+5*i,"BEQ","rel8",17+i)])
+    expected.append((22,"BRA","rel8",22))
+    for i in range(4):
+        byte = code[11+3*i][3]
+        if not 0 <= byte <= 255:
+            return None
+        expected.extend([(24+6*i,"SEP","imm8",32), (26+6*i,"LDA","immm",byte)])
+        if i < 3:
+            expected.append((28+6*i,"BRA","rel8",16-6*i))
+    expected.extend([(46,"SEP","imm8",32), (48,"RTL","imp",0)])
+    if [(pc-address, op, mode, v) for pc, op, mode, v in code] == expected:
+        return SelectorRule(address, "RTL", m8, code)
+
+
 def recognize(address, code, m8):
     ret = code[-1][1]
     if ret not in ("RTL", "RTS"):
         return None
+    special = selector_rule(address, code, m8) or (not m8 and list_rule(address, code))
+    if special:
+        return special
     # Adjacent byte stores alias as word slots. Pack only proven contiguous
     # runs, keeping the untouched high byte of an odd final slot as a guard.
     stores = code[:-1]
@@ -284,14 +372,21 @@ def recognize(address, code, m8):
     return Rule(address, ret, entry, code, tuple(words), tuple(events), index)
 
 
-def discover(image, graph, rows):
+def discover(image, graph, rows, rejected=None):
     calls = CallGraph(image, graph.insns)
     for address, size, _, edges, _, status, _ in rows:
-        if (status not in ("untested", "needs framework") or not size or size > 64
-                or edges != "[]" or len(calls.contracts[address]) != 1):
+        if status not in ("untested", "needs framework"):
+            continue
+        if not size or size > 64 or edges != "[]" or len(calls.contracts[address]) != 1:
+            if rejected is not None:
+                rejected[address] = ("incomplete CFG" if not size else "nested calls" if edges != "[]"
+                                     else "ambiguous or missing caller" if len(calls.contracts[address]) != 1
+                                     else "over 64 bytes")
             continue
         kind, m8, x8 = next(iter(calls.contracts[address]))
         if x8 or address >> 16 != (address+size-1) >> 16:
+            if rejected is not None:
+                rejected[address] = "X8 entry" if x8 else "bank crossing"
             continue
         offset = address-BASE
         code = []
@@ -303,10 +398,14 @@ def discover(image, graph, rows):
             offset += ins.size
         if (offset != address-BASE+size or not code or code[-1][1] != ("RTL" if kind == "JSL" else "RTS")
                 or address & 65535 < 0x8170 and (address+size-1) & 65535 >= 0x8141):
+            if rejected is not None:
+                rejected[address] = "decode, width, return or shim conflict"
             continue
         rule = recognize(address, tuple(code), m8)
         if rule:
             yield rule
+        elif rejected is not None:
+            rejected[address] = "unsupported leaf"
 
 
 def verify(folder, game, image, rule, code):
@@ -323,6 +422,12 @@ def verify(folder, game, image, rule, code):
     events = []
     edges = (0, 1, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x61, 0x62, 0xa55a)
     cases = 128 if rule.fill else 512
+    if isinstance(rule, ListRule):
+        cases = 2048
+        for head, link in ((32, 65535), (32767, 65535), (0, 0), (31, 31)):
+            words = (head, 123, link)
+            if native_result(machine, name, 3, 4, 5, words, PROBE_D, 0xc3) != (65535, PROBE_D, 0xbeef, 0xc3, *words):
+                raise ProbeError(f"{game} {name}: list guard failed {words}")
     if rule.countdown:
         for words in ((0, 2), (0x8000, 0), (0x4000, 1)):
             if native_result(machine, name, 3, 4, 5, words, PROBE_D, 0xc3) != (65535, PROBE_D, 0xbeef, 0xc3, *words):
@@ -334,16 +439,26 @@ def verify(folder, game, image, rule, code):
             a = edges[n] if n < len(edges) else (n*197+0x5100) & 65535
             x, y = rng.randrange(65536), rng.randrange(65536)
             p = (n & 3) | ((n & 12) << 4)
-            if rule.index == "x":
+            if isinstance(rule, SelectorRule):
+                a = (a & 0xff00) | (n & 255)
+            if isinstance(rule, ListRule):
+                head = 0xffff if n < 512 else (n // 16) % 32
+                offset = head if head < 32 else 0
+            elif rule.index == "x":
                 x = (n // 16) % (rule.index_limit + 1)
+                offset = x
             elif rule.index:
                 a = (n // 16) % (rule.index_limit + 1)
-            offset = {"x": x, "a": a, "a*2": a*2, "a*4": a*4, "": 0}[rule.index]
+                offset = {"a": a, "a*2": a*2, "a*4": a*4}[rule.index]
+            else:
+                offset = 0
             locations = [base+idx*offset for base, idx in rule.words]
             if rule.fill:
                 base, length, _ = rule.fill
                 locations = list(range(base-2, base+length+2, 2))
             inputs = tuple(rng.randrange(65536) for _ in locations)
+            if isinstance(rule, ListRule):
+                inputs = (head, a if 512 <= n < 1024 else inputs[1], inputs[2] | 32768)
             if rule.countdown:
                 timer = edges[n] if n < len(edges) else inputs[1]
                 inputs = (inputs[0] | 0x4000, timer if timer != 1 else 2)

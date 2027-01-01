@@ -12,6 +12,49 @@ from tools.port import engineering_rules as rules
 
 
 class Expressions(TestCase):
+    def test_list_contract_requires_disjoint_slots_and_exact_edges(self):
+        code = ((0,"LDX","abs",16), (3,"BMI","rel8",15), (5,"LDA","absx",128),
+                (8,"AND","immm",255), (11,"STA","absx",128), (14,"LDA","absx",256),
+                (17,"TAX","imp",0), (18,"BPL","rel8",241), (20,"RTL","imp",0))
+        rule = rules.recognize(0, code, False)
+        self.assertEqual(rule.index, "w0")
+        self.assertEqual(rule.words, ((16, False), (128, True), (256, True)))
+        rendered = rule.render(json.dumps(rule.local_answer()))
+        self.assertLess(rendered.index("w0 > 31u"), rendered.index("out[0]="))
+        self.assertIn("w2 < 32768u", rendered)
+        self.assertIsNone(rules.recognize(0, code, True))
+        for i, value in ((0, 160), (1, 14), (4, 129), (5, 0x1be0), (5, 160), (7, 240)):
+            broken = list(code)
+            broken[i] = (*code[i][:3], value)
+            self.assertIsNone(rules.recognize(0, tuple(broken), False))
+
+    def test_search_contract_handles_miss_and_hit(self):
+        code = ((0,"LDY","abs",16), (3,"BMI","rel8",11), (5,"TYX","imp",0),
+                (6,"CMP","absx",256), (9,"BEQ","rel8",8), (11,"LDY","absx",128),
+                (14,"BPL","rel8",245), (16,"LDA","immm",0), (19,"RTL","imp",0))
+        rule = rules.recognize(0, code, False)
+        self.assertIn("a==w1", rule.local_answer()["a"])
+        self.assertIn("a>=w1", rule.local_answer()["p"])
+        self.assertIsNone(rules.recognize(0, code[:4]+((9,"BEQ","rel8",7),)+code[5:], False))
+
+    def test_selector_checks_every_jump_and_byte(self):
+        code = ((0,"REP","imm8",49), (2,"AND","immm",255), (5,"BEQ","rel8",17),
+                (7,"CMP","immm",1), (10,"BEQ","rel8",18), (12,"CMP","immm",2),
+                (15,"BEQ","rel8",19), (17,"CMP","immm",3), (20,"BEQ","rel8",20),
+                (22,"BRA","rel8",22), (24,"SEP","imm8",32), (26,"LDA","immm",128),
+                (28,"BRA","rel8",16), (30,"SEP","imm8",32), (32,"LDA","immm",0),
+                (34,"BRA","rel8",10), (36,"SEP","imm8",32), (38,"LDA","immm",12),
+                (40,"BRA","rel8",4), (42,"SEP","imm8",32), (44,"LDA","immm",42),
+                (46,"SEP","imm8",32), (48,"RTL","imp",0))
+        rule = rules.recognize(0, code, True)
+        self.assertTrue(rule.exit_m8)
+        rule.negative(json.dumps(rule.local_answer()))
+        for i, (_, op, _, value) in enumerate(code):
+            if op in ("BRA", "BEQ", "LDA"):
+                broken = list(code)
+                broken[i] = (*code[i][:3], 256 if op == "LDA" else value+1)
+                self.assertIsNone(rules.recognize(0, tuple(broken), True))
+
     def test_packed_byte_runs_keep_guard_and_width(self):
         code = tuple((i*3, "STZ", "absx", 16+i) for i in range(5)) + ((15, "RTL", "imp", 0),)
         rule = rules.recognize(0, code, True)

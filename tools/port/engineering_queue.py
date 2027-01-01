@@ -16,6 +16,8 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
                fill=rule.fill, writes=rule.effects, comparisons=evidence)
     if rule.countdown:
         abi["preconditions"] = "D+$7B bit 14 set, D+$81 != 1. Other paths return $FFFF unsupported."
+    if isinstance(rule, rules.ListRule):
+        abi["preconditions"] = rule.preconditions
     stem = f"port/probes/engineering/{rule.lane}_{rule.start:06x}_{'_'.join(games)}"
     git("read-tree", parent, cwd=folder)
     for ext, content in ((".c", "#include <stdint.h>\n"+code), (".json", json.dumps(abi, indent=2)+"\n")):

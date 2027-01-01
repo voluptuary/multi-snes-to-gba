@@ -14,3 +14,9 @@ Packed byte-store probes: EBBR $F90CAB and EBGSB $F3B60C each passed
 512 isolated Thumb vs patched SNES comparisons and rejected a complemented
 negative control. These are not linked gameplay checks. See the flag ledger
 for entry widths and the bounded index range.
+
+Both patches: isolated list probes $C0943C, $C09451 and $C0A21C passed
+2,048 comparisons each per title for empty and single-node lists, with
+out-of-contract guard checks. Byte selectors $C2B608 and $C2B639 passed
+512 each per title. All ten complemented controls failed as required.
+These checks do not establish caller, multi-node or linked gameplay coverage.

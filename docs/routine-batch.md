@@ -4,6 +4,7 @@ Use one scheduler. From the main checkout:
 
 ```sh
 python3 -m tools.port.automation doctor
+python3 -m tools.port.automation audit
 python3 -m tools.port.automation dry-run
 python3 -m tools.port.automation start
 python3 -m tools.port.automation status
@@ -55,7 +56,17 @@ resuming. Interrupted claims retain ownership and calls remain charged.
 
 ## Scheduling and acceptance
 
-Local packed-byte rules run before model calls. Free OpenCode models rotate
+`audit` classifies the current cards without reserving work or spending calls.
+Startup writes the ranked missing contracts to `build/routine-batch/contract-gaps.jsonl`.
+Each row lists the blocker, affected inventory count (not a projected gain),
+and rejected title/entry pairs with their first discovery restriction.
+Restart after changing discovery; unsupported cards never go to workers.
+
+Local packed-byte, bounded list and byte-selector rules run before model calls.
+List probes accept negative heads or one node at offset 0..31 with a negative
+successor. Other shapes reject before writes. Selector probes cover all 256
+low-byte values. Neither proves that gameplay callers meet the probe ABI.
+Free OpenCode models rotate
 by reservation count. OpenCode ChatGPT OAuth and Codex ChatGPT device login
 use distinct lanes. No alternate Codex home or API keys. Unsupported cards
 wait for a tested ABI. Free proposals go through the same verification as

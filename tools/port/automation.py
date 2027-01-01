@@ -1,4 +1,5 @@
 import argparse
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import fcntl
@@ -26,7 +27,7 @@ RECIPES = "port/recipes.json"
 LANES = ("free", "codex", "opencode")
 
 
-def contracts():
+def contracts(gaps=None):
     groups = {}
     blockers = {}
     for game, image in batch.verified_images():
@@ -35,8 +36,12 @@ def contracts():
         rows = list(batch.inventory(image, graph, units, summary, batch.discover_transfers(image, graph)))
         for addr, *_, reason in rows:
             blockers[game, addr] = batch._blocker_key(addr, reason)
-        for rule in batch.engineering_rules.discover(image, graph, rows):
+        rejected = {}
+        for rule in batch.engineering_rules.discover(image, graph, rows, rejected):
             groups.setdefault(rule, []).append(game)
+        if gaps is not None:
+            for addr, cause in rejected.items():
+                gaps[blockers[game, addr]].append((game, f"${addr:06X}", cause))
     result = {}
     for rule, games in groups.items():
         key = sha256(repr((rule, games)).encode()).hexdigest()
@@ -408,9 +413,39 @@ def import_history(db, path):
                            "do update set due=max(due,excluded.due)", (lane, due))
 
 
-def pending_contracts():
+def pending_contracts(gaps=None):
     accepted = json.loads(git("show", BRANCH+":"+RECIPES))
-    return {k: row for k, row in contracts().items() if row["id"] not in accepted}
+    return {k: row for k, row in contracts(gaps).items() if row["id"] not in accepted}
+
+
+def audit_contracts(*, publish=False):
+    """Rank missing contracts without creating claims or treating callers as gains."""
+    gaps = defaultdict(list)
+    known = pending_contracts(gaps)
+    cards = [json.loads(line) for line in (OUT / "task-cards.jsonl").read_text().splitlines()]
+    missing = []
+    counts = Counter()
+    for card in sorted(cards, key=lambda c: (-c["routines"], c["blocker"])):
+        key = card["blocker"]
+        if key in known:
+            counts["local" if known[key].get("local") else "model"] += 1
+            continue
+        entries = sorted(gaps.get(key, ()))
+        cause = " + ".join(sorted({row[2] for row in entries})) or "dependency or unmatched entry"
+        counts[cause] += 1
+        missing.append(dict(blocker=key, affected=card["routines"], cause=cause, entries=entries))
+    print(f"{len(cards)} cards: {counts['local']} local, {counts['model']} model, "
+          f"{len(missing)} missing contracts", flush=True)
+    for cause, count in counts.most_common():
+        if cause not in ("local", "model"):
+            print(f"{count:4}  {cause}")
+    for row in missing[:5]:
+        print(f"{row['affected']:4} affected: {row['blocker']} ({row['cause']})")
+    if publish:
+        tmp = OUT / "contract-gaps.tmp"
+        tmp.write_text("".join(json.dumps(row)+"\n" for row in missing))
+        tmp.replace(OUT / "contract-gaps.jsonl")
+    return known
 
 
 def migrate(db):
@@ -479,7 +514,7 @@ def run(once):
             raise RuntimeError("detach the integration checkout before starting lanes")
         doctor()
         verified(ROOT)
-        pending = pending_contracts()
+        pending = audit_contracts(publish=True)
         db = connect()
         migrate(db)
         recover(db)
@@ -533,7 +568,7 @@ def supervise():
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("start", "resume", "stop", "status", "once", "run",
-                                           "service", "dry-run", "doctor"))
+                                           "service", "dry-run", "doctor", "audit"))
     action = parser.parse_args(argv).action
     dedicated = ROOT.with_name(ROOT.name+"-automation")
     if ("worktree "+str(dedicated)) in git("worktree", "list", "--porcelain").splitlines():
@@ -544,11 +579,13 @@ def main(argv=None):
         os.execv(sys.executable, [sys.executable, "-m", "tools.port.automation", action])
     OUT.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = str(ROOT / "build/usr/bin")+os.pathsep+os.environ["PATH"]
-    if action not in ("status", "stop", "dry-run"):
+    if action not in ("status", "stop", "dry-run", "audit"):
         lib = ROOT / "build/usr/lib" / subprocess.check_output(["cc", "-dumpmachine"], text=True).strip()
         if lib.is_dir():
             os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(lib), os.getenv("LD_LIBRARY_PATH")]))
-    if action == "doctor":
+    if action == "audit":
+        audit_contracts()
+    elif action == "doctor":
         doctor()
         dry_run(preview_history=True)
     elif action == "dry-run":

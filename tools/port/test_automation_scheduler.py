@@ -11,6 +11,20 @@ from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
+    def test_gap_audit_ranks_missing_only_without_dispatch(self):
+        (self.root/"task-cards.jsonl").write_text("\n".join(map(json.dumps, self.cards)))
+        def inventory(gaps):
+            gaps["3"].append(("ebbr", "$123456", "nested calls"))
+            return {"2": {"local": {"a": "a"}}}
+        with patch.object(lanes, "pending_contracts", side_effect=inventory), \
+                patch.object(lanes, "request") as request:
+            self.assertEqual(set(lanes.audit_contracts(publish=True)), {"2"})
+            request.assert_not_called()
+        rows = list(map(json.loads, (self.root/"contract-gaps.jsonl").read_text().splitlines()))
+        self.assertEqual([row["blocker"] for row in rows], ["3", "1"])
+        self.assertEqual(rows[0]["cause"], "nested calls")
+        self.assertEqual(self.db.execute("select count(*) from cards").fetchone(), (0,))
+
     def test_free_answers_use_same_integration_and_escalate_only_on_failure(self):
         item = lanes.claim(self.db, "free", self.cards, 0)
         with patch.object(lanes, "git", return_value="base"), patch.object(lanes, "verified",
