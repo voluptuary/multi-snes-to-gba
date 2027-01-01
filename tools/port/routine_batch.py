@@ -631,11 +631,19 @@ def refresh_if_changed(db, initial, force=False):
 
 
 def watch(db, initial, failed):
+    retry = time.monotonic() + 900
     while True:
         report(db, f"Continuous mode: eligible queue exhausted; {failed} agent failures. "
                "Waiting for compiler or input changes. The full inventory is not certified.")
         time.sleep(60)
         refresh_if_changed(db, initial)
+        if time.monotonic() >= retry and db.execute("select 1 from models where disabled!=''").fetchone():
+            args = [sys.executable, '-u', '-m', 'tools.port.routine_batch', '--resume', '--agents', '--continuous']
+            if db.execute("select value from metadata where key='engineering'").fetchone() == ('True',):
+                with db:
+                    db.execute("update engineering set status='pending' where status='blocked'")
+                args.append('--engineering')
+            os.execv(sys.executable, args)
 
 
 def checkpoint(db):

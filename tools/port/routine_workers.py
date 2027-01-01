@@ -295,37 +295,36 @@ def setup(db, worktree):
                        "where model=? on conflict(model) do update set until=max(until,excluded.until)",
                        (route, old))
             db.execute("delete from models where model=?", (old,))
-    delay = 15
-    while True:
-        try:
-            discover_routes(db, worktree)
-            return
-        except (TemporaryFailure, subprocess.TimeoutExpired, ConnectionError):
-            print(f"Worker discovery unavailable; retry in {delay}s", flush=True)
-            time.sleep(delay)
-            delay = min(900, delay*2)
+    discover_routes(db, worktree)
 
 
 def discover_routes(db, worktree):
     with worktree("HEAD") as folder, TemporaryDirectory() as home:
-        env = environment(home)
-        permissions(folder, env)
-        available = launch(folder, env, ["models"]).splitlines()
-        if not any("/" in line for line in available):
-            raise TemporaryFailure("empty provider catalog")
-        plus = environment(home, plus=True)
-        permissions(folder, plus)
-        routes, auth_error = subscription(folder, plus)
-        device, device_error = codex.routes(folder, environment(home), CODEX)
-    with db:
-        for model in FREE+GPT+CODEX:
-            reason = "" if model in available else "not listed in isolated profile"
-            if model in GPT:
-                reason = "" if model in routes else auth_error or "missing from ChatGPT catalog"
-            if model in CODEX:
-                reason = "" if model in device else device_error or "missing from Codex catalog"
-            db.execute("insert into models(model,disabled) values(?,?) on conflict(model) "
-                       "do update set disabled=excluded.disabled", (model, reason))
+        def discover(group):
+            env = environment(home, plus=group == GPT)
+            if group == CODEX:
+                return codex.routes(folder, env, CODEX)
+            permissions(folder, env)
+            if group == GPT:
+                return subscription(folder, env)
+            available = launch(folder, env, ["models"]).splitlines()
+            if not any("/" in line for line in available):
+                raise TemporaryFailure("empty catalog")
+            return available, ""
+
+        for group in (CODEX, FREE, GPT):
+            for attempt in range(2):
+                try:
+                    available, reason = discover(group)
+                    break
+                except (TemporaryFailure, subprocess.SubprocessError, OSError, RuntimeError,
+                        LookupError, ValueError, TypeError, StopIteration) as exc:
+                    available, reason = (), f"discovery failed ({type(exc).__name__})"
+            with db:
+                for model in group:
+                    disabled = "" if model in available else reason or "missing from catalog"
+                    db.execute("insert into models(model,disabled) values(?,?) on conflict(model) "
+                               "do update set disabled=excluded.disabled", (model, disabled))
 
 
 def eligible(unit):
@@ -411,9 +410,11 @@ def self_test_routes():
     def record(name, fn):
         try:
             detail = fn()
+            if detail != "answer":
+                raise RuntimeError(f"unexpected self-test result ({detail})")
             rows.append((name, True, detail))
         except Exception as exc:
-            rows.append((name, False, f"{type(exc).__name__}: {exc}"))
+            rows.append((name, False, str(exc) if type(exc) is RuntimeError else type(exc).__name__))
 
     def opencode_call(model):
         with TemporaryDirectory(prefix="eb-selftest-") as home, TemporaryDirectory(prefix="eb-selftest-") as work:
@@ -434,9 +435,12 @@ def self_test_routes():
             if caps.get("archived"):
                 args.append("--archived")
             args.extend(["--model", model, "Reply with only: OK"])
+            permissions(folder, env)
+            if model in GPT and model not in subscription(folder, env)[0]:
+                raise RuntimeError("OAuth model unavailable")
             out = launch(folder, env, args, 60)
             state, answer = classify(out)
-            return f"state={state} answer={str(answer)[:200]}"
+            return state if state != "answer" or answer.strip() == "OK" else "invalid reply"
 
     def codex_call(model):
         with TemporaryDirectory(prefix="eb-selftest-") as home, TemporaryDirectory(prefix="eb-selftest-") as work:
@@ -447,7 +451,7 @@ def self_test_routes():
                 raise RuntimeError(reason or f"{model} unavailable")
             out = run_cli(folder, env, codex.command(model, "Reply with only: OK"), 60)
             state, answer = codex.classify(out)
-            return f"state={state} answer={str(answer)[:200]}"
+            return state if state != "answer" or answer.strip() == "OK" else "invalid reply"
 
     record(f"opencode-free:{FREE[0]}", lambda: opencode_call(FREE[0]))
     record(f"opencode-oauth:{GPT[0]}", lambda: opencode_call(GPT[0]))

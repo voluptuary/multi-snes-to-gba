@@ -1,0 +1,18 @@
+# Automation recovery
+Baseline main d42bd27, no running service. SQLite snapshot build/routine-batch/automation-1798768807.sqlite.
+STATUS reported 23/1929 isolated, 38 linked. Recount before accepting changes.
+
+- [x] 1 Bound discovery and run python3 -m tools.port.routine_service --self-test
+- [ ] 2 Replay recipes before sweep and consume new acceptance once
+- [ ] 3 Recover stale manifest, integrate verified output, guard handoffs
+- [ ] 4 Cache probes and parallelize independent checks
+- [ ] 5 Read live limits with reserve and fallback
+- [ ] 6 Schedule isolated account lanes, simulate failures, run one card each
+- [ ] 7 Correct input and service docs
+
+Resume at first unchecked item. Keep services stopped during edits. After each item run
+
+    export PATH="$PWD/build/usr/bin:$PATH"
+    make && make -C port contracts && python3 -m unittest discover -s tools/port -t . && git diff --check
+
+Run make collection-check after 3, 4, 6 and at finish. Commit explicit source paths locally only.
