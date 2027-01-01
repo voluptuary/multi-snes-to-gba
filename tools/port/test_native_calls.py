@@ -11,6 +11,7 @@ from tools.disasm.hirom import offset, trace
 from tools.port import engineering_rules as rules
 from tools.port import record_contracts as records
 from tools.port import stride_contracts as strides
+from tools.port import window_calls as windows
 from tools.port.native_calls import CallGraph
 from tools.port.native_leaf import UnsupportedLeaf
 from tools.port.routine_probe import ProbeError
@@ -28,6 +29,83 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_window_flow_validates_loop_stack_and_width_joins(self):
+        loop = [(1, "BRA", "rel8", 0), (2, "PHA", "imp", 0),
+                (3, "PLX", "imp", 0), (4, "BNE", "rel8", 0), (5, "RTL", "imp", 0)]
+        self.assertEqual(windows.flow_shapes(loop, {1: 4, 4: 2})[3], (False, (2,)))
+        for op in ((3, "NOP", "imp", 0), (3, "SEP", "imm8", 32)):
+            with self.assertRaises(UnsupportedLeaf):
+                windows.flow_shapes(loop[:2]+[op]+loop[3:], {1: 4, 4: 2})
+        join = [(1, "BEQ", "rel8", 0), (2, "SEP", "imm8", 32), (3, "RTL", "imp", 0)]
+        with self.assertRaisesRegex(UnsupportedLeaf, "width"):
+            windows.flow_shapes(join, {1: 3})
+        with self.assertRaisesRegex(UnsupportedLeaf, "escaping"):
+            windows.flow_shapes(join, {1: 100})
+        normalized = join[:2]+[(3, "REP", "imm8", 32), (4, "RTL", "imp", 0)]
+        self.assertEqual(windows.flow_shapes(normalized, {1: 3})[4], (False, ()))
+
+    def test_window_column_binding_uses_correct_patch_and_stride(self):
+        plan = windows.Plan("stats", (), False, False, 0, ())
+        with self.assertRaisesRegex(UnsupportedLeaf, "missing read-only"):
+            plan.constants(bytes(1024))
+        image = bytearray(0x155000+64*39)
+        image[0x155000+31:0x155000+35] = bytes([1, 2, 3, 4])
+        image[0x155000+70] = 5
+        self.assertEqual(plan.constants(image)[:3], (513, 1027, 5))
+        self.assertEqual(len(plan.constants(image)), 128)
+        image[0x155000+70] = 8
+        self.assertEqual(plan.constants(image)[2], 8)
+
+    def test_window_controller_cases_and_rejections(self):
+        slots = (*range(0x1d65, 0x1d8d, 2), 0x4212, 0x436c)
+        plan = windows.Plan("repeat", slots, False, False, 1024, ())
+        cases = set()
+        for n in range(0, plan.cases, 16):
+            _, _, values = plan.sample(n, 0, 0, [0]*len(slots))
+            w = dict(zip(slots, values))
+            self.assertEqual(w[0x4212] & 1, 0)
+            self.assertEqual(w[0x1d7b] & 0x4000, 0x4000)
+            self.assertNotEqual(w[0x1d81], 1)
+            self.assertEqual(w[0x1d87], 0x7e)
+            cases.add((w[0x1d85], w[0x436c], bool(w[0x1d7b]&0x8000)))
+        self.assertEqual(len(cases), 8)
+        self.assertEqual(len(list(plan.invalid())), 5)
+
+    def test_window_normalizes_accumulator_at_checked_call_boundary(self):
+        code = [(1, "SEP", "imm8", 32), (2, "JSR", "abs", 100),
+                (3, "REP", "imm8", 48), (4, "RTS", "imp", 0)]
+        shapes = windows.flow_shapes(code, {})
+        self.assertTrue(shapes[2][0])
+        self.assertFalse(shapes[3][0])
+        self.assertFalse(shapes[4][0])
+
+    def test_window_rejects_late_index_without_publishing_earlier_writes(self):
+        # JSR increment, save A, load unaligned word at index X and store it at Y.
+        body = "20 30 01 8d 00 32 bd 00 30 99 00 30 6b"
+        image, graph = program(body, "1a 60")
+        calls = CallGraph(image, graph.insns)
+        with patch.object(windows, "domain", return_value=("test", [(0x3000, 4)], (), 16, False)):
+            rule = rules.window_rule(calls, 0xc00110, 13, [0xc00130])
+        self.assertEqual(rule.layout.slots, (0x3000, 0x3002, 0x3200))
+        answer = json.dumps(rule.local_answer())
+        for broken in (False, True):
+            code = rule.negative(answer) if broken else rule.render(answer)
+            with TemporaryDirectory() as tmp:
+                so = Path(tmp)/"test.so"
+                run(["cc", "-shared", "-fPIC", "-Werror", "-Wall", "-Wextra", "-x", "c",
+                     "-o", so, "-"], input="#include <stdint.h>\n"+code, text=True, check=True)
+                call = CDLL(str(so)).rule_c00110
+                call.restype = c_uint16
+                call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+                initial = [0x1d00, 0xbeef, 1, 0x2211, 0x4433, 0]
+                for x, y in ((1, 3), (3, 0), (65535, 0)):
+                    out = (c_uint16*6)(*initial)
+                    self.assertEqual(call(5, x, y, out), 65535)
+                    self.assertEqual(list(out), initial)
+                out = (c_uint16*6)(*initial)
+                self.assertEqual(call(5, 1, 2, out), 0xccdd if broken else 0x3322)
+                self.assertEqual(list(out), [1, 2, 1, 0x2211, 0x3322, 6])
+
     def test_stride_search_proves_bounds_and_edges(self):
         # A synthetic four-element search, independent of source routine PCs.
         body = ("c2 31 0b 7b 69 f0 ff 5b a9 00 00 85 0e 80 16 "

@@ -99,6 +99,33 @@ columns. The latter two bounds are isolated ABI restrictions, not inferred
 gameplay limits. Every case family crosses all 16 entry NVZC combinations;
 the control flips returned carry without modifying invalid-input guards.
 
+The window compiler handles longer bounded callers (up to 448 bytes and
+256 decoded operations) after the simpler recognizers decline. It checks
+operand widths and stack contents at joins, including back edges, and
+lowers branches directly to native C control flow. It allows at most 128
+taken back edges. Bounds are checked before each indexed access. Stores,
+including helper updates, affect only a private frame until a successful
+return. Overlapping byte and word fields share little-endian backing words.
+Out-of-contract cases return $FFFF without publishing the frame.
+
+These are fixed D=$1D00, DBR=$7E **isolated** comparisons. Test families
+include four active records with eight selectors, six party rows with
+fourteen inventory positions, and six combatant rows. Equipment tests bind
+only selected columns of the first 64 rows from the applicable rebuilt
+image as extra read-only inputs. Threshold probes require A in {1,2,4},
+and permission and threshold probes require X < 64. Every extra input
+is checked unchanged. Neither recipe nor generated C embeds table bytes.
+
+The $C08496 contract requires $7E:4212 bit 0 clear and the existing
+$C0841B countdown contract. $C08456 writes only within a six-byte window
+at $7E:3000 or $7E:7FFE. Cases cover held/changed buttons, both repeat
+channels, merging, recording and pointer advancement across $8000.
+This does not cover the D=0, DBR=0 hardware path in $C08756.
+
+The number of ranked blockers can increase after verification: a new
+verified callee stops hiding its unverified parents. Compare title/entry
+pairs in the replay, not just the difference between two audit counts.
+
 Local verification batches currently claimable cards, retaining distinct
 per-title recipes for a shared blocker. Both candidate and merge replay
 must show a new verified entry for every title of every added recipe.

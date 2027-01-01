@@ -37,3 +37,12 @@ Stride callers: both patches passed 1,136 isolated cases for $C11354,
 1,344 for $C3E977 and 512 for $C43317. All 14 carry-flip controls failed.
 Combined offline replay reached 229 verified title/entry pairs, including
 14 from this change, with no losses. No additional linked coverage claimed.
+
+Window caller replay: 76 new title/entry pairs passed 110,560 isolated
+comparisons and rejected 76 corrupted returns. Offline replay grew from
+231 to 307 verified pairs without losses. Of the earlier 235 nested-call
+cards, 40 had every listed entry verified; 195 remain. The live pre-change
+audit had already reached 258 nested-call cards. Replay removed 45 and
+exposed 41 more, leaving 254, plus one mixed-cause card. No linked gains
+are inferred. In particular, $C08496 used the countdown path with WRAM
+bindings, not hardware polling. See docs/routine-batch.md for limits.

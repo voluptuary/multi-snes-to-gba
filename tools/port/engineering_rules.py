@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.port.native_calls import CallGraph
-from tools.port import record_contracts, stride_contracts
+from tools.port import record_contracts, stride_contracts, window_calls
 from tools.port.native_leaf import UnsupportedLeaf, lower, scalar_code
 from tools.port.routine_probe import ProbeError, PROBE_D, source_calls
 from tools.port.recompile import native_result
@@ -417,6 +417,29 @@ class StrideRule(ComposedRule):
         return self.render(answer).replace("\n    return ", "\n    out[2] ^= 1u; return ")
 
 
+@dataclass(frozen=True)
+class WindowRule(ComposedRule):
+    layout: window_calls.Plan = None
+
+    def negative(self, answer):
+        return self.render(answer).removesuffix("return a;\n}\n")+"return a^65535u;\n}\n"
+
+
+def window_rule(calls, address, size, edges):
+    leaf = calls.scan(address)
+    sites = tuple(sorted(calls.edges[address].items()))
+    if (leaf.end != address+size or len(leaf.exits) != 1
+            or {target for _, target in sites} != set(edges)):
+        raise UnsupportedLeaf("window extent or ABI")
+    layout, short, body = window_calls.compile_window(calls, leaf)
+    m8 = layout.kind == "repeat"
+    if leaf.entry_m != ((8,) if m8 else (16,)) or (not sites and layout.kind != "recording"):
+        raise UnsupportedLeaf("window caller width or missing dependency")
+    return WindowRule(address, leaf.ret, m8, tuple(window_calls.decode(calls.image, leaf)),
+                      tuple((v, False) for v in layout.slots), sites=sites, layout=layout,
+                      exit_m8=short, digest=sha256(body.encode()).hexdigest(), body=body)
+
+
 def compose(calls, address, size, edges):
     """Compose bounded record paths or link a straight-line caller to its scalar DAG."""
     leaf = calls.scan(address)
@@ -505,6 +528,13 @@ def discover(image, graph, rows, rejected=None):
                 continue
             except UnsupportedLeaf:
                 pass
+        if (size and size <= 448 and (edges != "[]" or size == 64)
+                and len(calls.contracts[address]) == 1):
+            try:
+                yield window_rule(calls, address, size, json.loads(edges))
+                continue
+            except UnsupportedLeaf:
+                pass
         if not size or size > 64 or edges != "[]" or len(calls.contracts[address]) != 1:
             if rejected is not None:
                 rejected[address] = ("incomplete CFG" if not size else "nested calls" if edges != "[]"
@@ -550,6 +580,14 @@ def verify(folder, game, image, rule, code):
     events = []
     edges = (0, 1, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x61, 0x62, 0xa55a)
     cases = 128 if rule.fill else 512
+    constants = ()
+    if isinstance(rule, WindowRule):
+        cases = rule.layout.cases
+        constants = rule.layout.constants(image)
+        for a, x, frame in rule.layout.invalid():
+            words = frame+constants
+            if native_result(machine, name, a, x, 5, words, PROBE_D, 0xc3) != (65535, PROBE_D, 0xbeef, 0xc3, *words):
+                raise ProbeError(f"{game} {name}: window guard failed")
     if isinstance(rule, StrideRule):
         cases = rule.layout.cases
         for a, x, words in rule.layout.invalid():
@@ -595,7 +633,7 @@ def verify(folder, game, image, rule, code):
                 base, length, _ = rule.fill
                 locations = list(range(base-2, base+length+2, 2))
             inputs = tuple(rng.randrange(65536) for _ in locations)
-            if isinstance(rule, StrideRule):
+            if isinstance(rule, (StrideRule, WindowRule)):
                 a, x, inputs = rule.layout.sample(n, a, x, inputs)
             if isinstance(rule, RecordRule):
                 a, inputs = rule.layout.sample(n, a, inputs)
@@ -611,8 +649,8 @@ def verify(folder, game, image, rule, code):
                 raise ProbeError(f"{game} {name}: source contract changed: {after}, events={events}")
             expected = (after["a"], after["x"], after["y"], after["p"] & 0xc3,
                         *(int.from_bytes(ram[pos:pos+2], "little") for pos in locations),
-                        *(value for _, _, value in events))
-            actual = native_result(machine, name, a, x, y, inputs+(0xbeef,)*len(events), PROBE_D, p)
+                        *constants, *(value for _, _, value in events))
+            actual = native_result(machine, name, a, x, y, inputs+constants+(0xbeef,)*len(events), PROBE_D, p)
             if actual != expected:
                 j = next(k for k, pair in enumerate(zip(expected, actual)) if pair[0] != pair[1])
                 return False, (f"{game} {name} case={n} a={a} x={x} y={y} p={p} inputs={inputs[:8]} "

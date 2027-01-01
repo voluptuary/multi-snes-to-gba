@@ -13,6 +13,13 @@ from tools.port import routine_workers as workers
 
 
 class WorkerTransport(TestCase):
+    def test_codex_preflight_timeout_disables_only_this_route(self):
+        with patch.object(workers.codex, "CLI", "codex"), patch.object(
+                subprocess, "check_output", side_effect=subprocess.TimeoutExpired("codex", 20)):
+            routes, reason = workers.codex.routes(None, {}, workers.CODEX)
+        self.assertFalse(routes)
+        self.assertIn("timed out", reason)
+
     def test_oauth_only_subscription(self):
         with patch.object(workers, "launch") as launch:
             for methods in ([], ["key"], ["oauth", "key"], ["oauth"]):

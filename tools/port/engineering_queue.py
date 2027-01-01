@@ -20,6 +20,10 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
         abi["preconditions"] = rule.preconditions
     if isinstance(rule, rules.ComposedRule):
         abi.update(fixed_d=rules.PROBE_D, call_sites=rule.sites, composition=rule.digest)
+    if isinstance(rule, rules.WindowRule):
+        abi.update(layout=rule.layout.kind, packed=rule.layout.packed, entry_a=rule.layout.bounds,
+                   readonly_columns=rule.layout.columns,
+                   preconditions="All accesses must fit the declared windows; rejection leaves frame unchanged.")
     if isinstance(rule, rules.StrideRule):
         abi.update(layout=rule.layout.kind, stride=rule.layout.step, count=rule.layout.count,
                    preconditions=rule.layout.preconditions)

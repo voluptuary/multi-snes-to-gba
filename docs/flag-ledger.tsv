@@ -360,3 +360,56 @@ $C3:E4EF	eb_both_rule_c3e4ef_probe	16	16	$7E	$C3	verified
 $C4:3317	eb_both_rule_c43317_probe	16	16	$7E	$C4	verified
 # RTL packed lookup A=1..6, X=1..14: NVZC clear after PLD.
 $C3:E977	eb_both_rule_c3e977_probe	16	16	$7E	$C3	verified
+# Window probes only, D=$1D00. All compare A, X, Y, NVZC, exit width and
+# declared fields. X16/M16 exit except M8 stats below. Framed exits restore
+# D via PLD (NZ clear); CV from the last affecting instruction on each path.
+# RTS recorder: C from comparisons, V unchanged; NZ from mask, count or
+# pointer. Repeat RTS: M8 entry, C from pad comparison, NZ from edge or INC.
+$C0:8456	eb_both_rule_c08456_probe	16	16	$7E	$C0	verified
+$C0:8496	eb_both_rule_c08496_probe	8	16	$7E	$C0	verified
+# RTL final product sum sets NVZC. RTS pointer increment sets NZ after ADC.
+$C0:9086	eb_both_rule_c09086_probe	16	16	$7E	$C0	verified
+$C1:042E	eb_both_rule_c1042e_probe	16	16	$7E	$C1	verified
+# Framed RTS record pair stores, CV from pointer offset.
+$C1:045D	eb_both_rule_c1045d_probe	16	16	$7E	$C1	verified
+$C1:0489	eb_both_rule_c10489_probe	16	16	$7E	$C1	verified
+# RTL forward and RTS length inherit C set and NVZ clear from chain count.
+$C1:0C49	eb_both_rule_c10c49_probe	16	16	$7E	$C1	verified
+$C1:2BD5	eb_both_rule_c12bd5_probe	16	16	$7E	$C1	verified
+# Framed RTS record field stores and decimal digits.
+$C1:0EB4	eb_both_rule_c10eb4_probe	16	16	$7E	$C1	verified
+$C1:0FEA	eb_both_rule_c10fea_probe	16	16	$7E	$C1	verified
+$C1:1F5A	eb_both_rule_c11f5a_probe	16	16	$7E	$C1	verified
+$C2:0D3F	eb_both_rule_c20d3f_probe	16	16	$7E	$C2	verified
+# Framed RTL record copies, party conditions, flags and unlink.
+$C2:0A20	eb_both_rule_c20a20_probe	16	16	$7E	$C2	verified
+$C2:0ABC	eb_ebgsb_rule_c20abc_probe	16	16	$7E	$C2	verified
+$C2:0F9A	eb_both_rule_c20f9a_probe	16	16	$7E	$C2	verified
+$C2:1034	eb_both_rule_c21034_probe	16	16	$7E	$C2	verified
+$C2:1628	eb_ebgsb_rule_c21628_probe	16	16	$7E	$C2	verified
+$C2:165E	eb_ebgsb_rule_c2165e_probe	16	16	$7E	$C2	verified
+$C2:BC5C	eb_ebgsb_rule_c2bc5c_probe	16	16	$7E	$C2	verified
+# Framed RTL M8 exit stats. PLD clears NZ, product preserves CV for low inputs.
+$C2:1857	eb_both_rule_c21857_probe	16	16	$7E	$C2	verified
+$C2:192B	eb_both_rule_c2192b_probe	16	16	$7E	$C2	verified
+$C2:1AEB	eb_both_rule_c21aeb_probe	16	16	$7E	$C2	verified
+$C2:1BA4	eb_both_rule_c21ba4_probe	16	16	$7E	$C2	verified
+$C2:1C5D	eb_both_rule_c21c5d_probe	16	16	$7E	$C2	verified
+$C2:1D95	eb_both_rule_c21d95_probe	16	16	$7E	$C2	verified
+# Framed RTS caps and searches; framed RTL inventory, equipment and rows.
+$C2:7126	eb_both_rule_c27126_probe	16	16	$7E	$C2	verified
+$C2:7191	eb_both_rule_c27191_probe	16	16	$7E	$C2	verified
+$C4:5637	eb_both_rule_c45637_probe	16	16	$7E	$C4	verified
+$C4:56E4	eb_both_rule_c456e4_probe	16	16	$7E	$C4	verified
+$C2:2351	eb_both_rule_c22351_probe	16	16	$7E	$C2	verified
+$C3:E9A0	eb_both_rule_c3e9a0_probe	16	16	$7E	$C3	verified
+$C3:EE14	eb_both_rule_c3ee14_probe	16	16	$7E	$C3	verified
+$C4:32B1	eb_both_rule_c432b1_probe	16	16	$7E	$C4	verified
+$C4:35E4	eb_both_rule_c435e4_probe	16	16	$7E	$C4	verified
+$C4:3874	eb_both_rule_c43874_probe	16	16	$7E	$C4	verified
+$C4:5ECE	eb_both_rule_c45ece_probe	16	16	$7E	$C4	verified
+$C4:A0CF	eb_both_rule_c4a0cf_probe	16	16	$7E	$C4	verified
+$C4:A15D	eb_both_rule_c4a15d_probe	16	16	$7E	$C4	verified
+# Frameless RTL NZ from final load; C from comparison, V preserved.
+$C4:A1F5	eb_both_rule_c4a1f5_probe	16	16	$7E	$C4	verified
+$EF:0000	eb_both_rule_ef0000_probe	16	16	$7E	$EF	verified

@@ -46,6 +46,9 @@ def routes(folder, env, models, home=None):
         available = {f"codex/{m['slug']}#{level['effort']}" for m in catalog
                      for level in m.get("supported_reasoning_levels", [])}
         return available.intersection(models), ""
+    except subprocess.TimeoutExpired:
+        # Fail this route closed without interrupting unrelated lanes.
+        return set(), "Codex login or tool check timed out"
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError):
         return set(), "cannot validate Codex login, tools or catalog"
 
