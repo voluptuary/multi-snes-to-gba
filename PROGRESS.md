@@ -71,8 +71,14 @@ cards and one mixed-cause card. These counts are not deployed. The
 cartridge check passed 1,410 frames and 1,486 event/state fields; it does
 not show linked sprite publication or GBA interrupt timing.
 
-Subsequent individual probes on each patch passed $C41A9E (2,832),
-$EF05A9 (96), $C0923E (8,192), $C07C5B (2,048), $C3E6F8 (896),
-$C104EE (880), and $C10F40 (528), including corrupted controls.
+Combined offline replay (build/combined-results) included $C41A9E (2,832),
+$EF05A9 (96), $C0923E (8,192), $C07C5B (2,048) and $C3E6F8 (896)
+per patch. From the same 305 baseline, 90 recipes added 140 isolated
+pairs, reaching 445 with no losses, 321,120 comparisons and 140 rejected
+controls. 86/235 fixed cards solved, 149 left. Dynamic audit: 305 nested
+plus one mixed-cause card. Not deployed.
+
+Individual probes on each patch passed $C104EE (880) and $C10F40 (528),
+including corrupted controls.
 Do not add these to replay coverage until the dependency sweep passes.
 337 unit tests passed with the record-open and clear probes enabled.
