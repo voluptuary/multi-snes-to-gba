@@ -21,7 +21,7 @@ import time
 from tools.disasm.opcodes import TERMINATORS
 from tools.port.earthbound_profile import analyze
 from tools.port import engineering_rules, probe_cache
-from tools.port.engineering_queue import Engineering
+from tools.port.engineering_queue import Engineering, commit_probe
 from tools.port.check_transfers import check_transfer
 from tools.port.check_sprite_source import check as check_sprite_source
 from tools.port.native_transfer import Transfer, discover_transfers, save_bindings
@@ -269,10 +269,8 @@ def publish(folder, ref, parent, game, unit, cases, digest):
     tree = git("write-tree", cwd=folder)
     if tree == git("rev-parse", parent+"^{tree}"):
         return "already published"
-    commit = git("commit-tree", tree, "-p", parent, "-m",
-                 f"{game} ${leaf.start:06X}: {cases} probe cases; Thumb {digest}", cwd=folder)
-    git("update-ref", ref, commit, parent)
-    return commit
+    return commit_probe(git, folder, parent, ref, tree,
+                        f"{game} ${leaf.start:06X}: {cases} probe cases; Thumb {digest}")
 
 
 def export_inventory(db):

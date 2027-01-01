@@ -9,6 +9,16 @@ from tempfile import TemporaryDirectory
 from tools.port import engineering_rules as rules
 
 
+def commit_probe(git, folder, parent, ref, tree, message):
+    # Unlike git commit, commit-tree ignores commit.gpgSign. Use Git's own
+    # configured key and signer, and never advance the ref if signing fails.
+    signing = git("config", "--type=bool", "--default=false", "--get", "commit.gpgSign", cwd=folder)
+    options = ("-S",) if signing == "true" else ()
+    commit = git("commit-tree", *options, tree, "-p", parent, "-m", message, cwd=folder)
+    git("update-ref", ref, commit, parent)
+    return commit
+
+
 def publish(git, folder, parent, ref, rule, code, games, evidence):
     """Publish only regenerated C and trusted ABI/evidence metadata, never worker files."""
     abi = dict(entry=f"${rule.start:06X}", lane=rule.lane, games=games,
@@ -84,10 +94,8 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
     tree = git("write-tree", cwd=folder)
     if tree == git("rev-parse", parent+"^{tree}"):
         return parent
-    commit = git("commit-tree", tree, "-p", parent, "-m",
-                 f"{rule.lane} ${rule.start:06X}: isolated {'/'.join(games)} comparisons", cwd=folder)
-    git("update-ref", ref, commit, parent)
-    return commit
+    return commit_probe(git, folder, parent, ref, tree,
+                        f"{rule.lane} ${rule.start:06X}: isolated {'/'.join(games)} comparisons")
 
 
 def init_comparisons(images, bounded):

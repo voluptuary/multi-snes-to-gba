@@ -140,6 +140,17 @@ class Expressions(TestCase):
 
 
 class Publishing(TestCase):
+    def test_signed_probe_never_falls_back_or_moves_ref_on_signer_failure(self):
+        from unittest.mock import Mock, call
+
+        git = Mock(side_effect=["true", subprocess.CalledProcessError(1, "git commit-tree")])
+        with self.assertRaises(subprocess.CalledProcessError):
+            queue.commit_probe(git, "work", "parent", "ref", "tree", "probe")
+        self.assertEqual(git.call_args_list, [
+            call("config", "--type=bool", "--default=false", "--get", "commit.gpgSign", cwd="work"),
+            call("commit-tree", "-S", "tree", "-p", "parent", "-m", "probe", cwd="work"),
+        ])
+
     def test_publish_only_trusted_blobs(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -151,6 +162,7 @@ class Publishing(TestCase):
             git("init", "-q")
             git("config", "user.email", "test@example.invalid")
             git("config", "user.name", "Test")
+            git("config", "commit.gpgSign", "false")
             (folder / "keep.txt").write_text("keep\n")
             git("add", "keep.txt")
             git("commit", "-qm", "base")

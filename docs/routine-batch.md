@@ -30,6 +30,16 @@ change, synchronize the same tooling commit onto `auto/integration` without
 replacing its recipes, then synchronize the detached automation worktree.
 Never reset that branch or delete queue state to clear a failure.
 
+The scheduler resolves branch tips at runtime. Prior revision IDs in logs
+and evidence are historical, not queue keys. After a history rewrite, keep
+the recipe tree and queue intact, synchronize the detached checkout, then
+run `doctor` before `resume`. Do not rewrite SQLite rows.
+
+Recipe and probe commits use the workspace Git identity. If `commit.gpgSign`
+is enabled, the configured Git signer must work unattended in the scheduler's
+environment. Signing failure stops publication; no unsigned retry is made.
+Git signatures are independent of source comparisons and account login.
+
 For a new checkout, supply the inputs and dependencies in README.md, create
 `auto/integration` from the baseline if missing, and initialize the baseline
 in the automation worktree **while stopped**:
