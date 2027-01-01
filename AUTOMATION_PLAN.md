@@ -6,7 +6,7 @@ STATUS reported 23/1929 isolated, 38 linked. Recount before accepting changes.
 - [x] 2 Replay recipes before sweep and consume new acceptance once
 - [x] 3 Recover stale manifest, integrate verified output, guard handoffs
 - [x] 4 Cache probes and parallelize independent checks
-- [ ] 5 Read live limits with reserve and fallback
+- [x] 5 Read live limits with reserve and fallback
 - [ ] 6 Schedule isolated account lanes, simulate failures, run one card each
 - [ ] 7 Correct input and service docs
 

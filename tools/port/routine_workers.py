@@ -11,7 +11,7 @@ import signal
 import subprocess
 from tempfile import TemporaryDirectory
 import time
-from tools.port import routine_codex as codex
+from tools.port import routine_codex as codex, routine_limits
 
 
 FREE = ("opencode/deepseek-v4.1-flash-free", "opencode/flint-v1.1-free", "opencode/iceman-free")
@@ -303,7 +303,10 @@ def discover_routes(db, worktree):
         def discover(group):
             env = environment(home, plus=group == GPT)
             if group == CODEX:
-                return codex.routes(folder, env, CODEX)
+                routes, error = codex.routes(folder, env, CODEX)
+                if routes:
+                    db.execute("create temp table if not exists live_limits(enabled integer)")
+                return routes, error
             permissions(folder, env)
             if group == GPT:
                 return subscription(folder, env)
@@ -339,7 +342,7 @@ def usage(db, model, now):
     defaults = {"LUNA": (50, 500), "TERRA": (10, 50), "ASTRA": (2, 10)}
     for window, default in zip((18000, 604800), defaults[name]):
         cap = int(os.getenv(f"{prefix}{name}_{window}", default))
-        times = [t for t, in db.execute("select started from calls where model=? and started>? "
+        times = [t for t, in db.execute("select started from calls where model=? and outcome!='refused' and started>? "
                                        "order by started", (model, now-window))]
         yield window, cap, times
 
@@ -352,6 +355,11 @@ def budget(db, model, now):
             return None
         if len(times) >= cap:
             ready = max(ready, times[-cap]+window)
+    if model in CODEX and db.execute(
+            "select 1 from sqlite_temp_master where name='live_limits'").fetchone():
+        due = routine_limits.live(codex.CLI, codex.HOME, now)
+        if due is not None:
+            return due
     return ready
 
 

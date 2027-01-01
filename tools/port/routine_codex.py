@@ -79,7 +79,7 @@ def classify(output):
                 answer = item.get("text")
                 if not isinstance(answer, str):
                     return "transient", 30
-            elif item.get("type") != "reasoning":
+            elif item.get("type") not in ("reasoning", "error"):
                 return "disabled", "Codex produced a non-text action"
         if event.get("type") == "turn.completed" and answer:
             if re.search(r"(?i)\b(i cannot|i can't|unable to|i refuse|i won't)\b", answer):

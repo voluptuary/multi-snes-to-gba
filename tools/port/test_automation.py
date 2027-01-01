@@ -15,7 +15,8 @@ class Automation(unittest.TestCase):
             workers.setup(db, lambda _: nullcontext(Path(".")))
             self.assertEqual(fake.call_count, 4)
             self.assertEqual(db.execute("select count(*) from models where disabled=''").fetchone(), (3,))
-            self.assertIn("discovery failed", "\n".join(workers.stats(db)))
+            with patch.object(workers.routine_limits, "live", return_value=None):
+                self.assertIn("discovery failed", "\n".join(workers.stats(db)))
             fake.side_effect = None
             with patch.object(workers, "launch", return_value="\n".join(workers.FREE)), \
                     patch.object(workers, "subscription", return_value=(workers.GPT, "")):
@@ -68,3 +69,20 @@ class Automation(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(probe_cache.cached(folder, "a", cli)[0], "failed")
             self.assertEqual(cli.call_count, 5)
+
+    def test_live_reserve_and_nonfatal_error(self):
+        from tools.port import routine_limits
+        snapshot = {"primary": {"usedPercent": 85, "resetsAt": 123},
+                    "secondary": {"usedPercent": 2, "resetsAt": 1000}}
+        with patch.dict("os.environ", EB_RESERVE_PERCENT="15"):
+            self.assertEqual(routine_limits.due(snapshot, 100), 123)
+            self.assertIsNone(routine_limits.due(snapshot, 123))
+        output = '\n'.join(['{"type":"item.completed","item":{"type":"error"}}',
+                            '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}',
+                            '{"type":"turn.completed"}'])
+        self.assertEqual(workers.codex.classify(output), ("answer", "OK"))
+        db = sqlite3.connect(":memory:")
+        with patch.object(workers, "discover_routes"):
+            workers.setup(db, None)
+        db.execute("insert into calls values(?, 'x', 1, 99, 'refused')", (workers.CODEX[0],))
+        self.assertFalse(next(workers.usage(db, workers.CODEX[0], 100))[2])
