@@ -226,7 +226,7 @@ def request(folder, model, unit, diagnostic):
         return "failed", str(error)
 
 
-def proposal(folder, model, title, prompt, code=""):
+def proposal(folder, model, title, prompt, code="", *, codex_home=None):
     if model not in FREE+GPT+CODEX:
         raise ValueError("unapproved route")
     target = folder / "routine.c"
@@ -234,7 +234,7 @@ def proposal(folder, model, title, prompt, code=""):
     with TemporaryDirectory(prefix="eb-home-") as home:
         env = environment(home, plus=model in GPT)
         if model in CODEX:
-            routes, reason = codex.routes(folder, env, CODEX)
+            routes, reason = codex.routes(folder, env, CODEX, codex_home)
             if model not in routes:
                 return "disabled", reason or "missing from Codex catalog"
         else:

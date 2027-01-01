@@ -210,8 +210,16 @@ def recognize(address, code, m8):
             events.append((pc, value))
             if not m8:
                 events.append((pc, value+1))
-        elif not ((mode == "immm" and op in ("LDA", "AND", "ORA", "EOR", "SBC"))
-                  or (mode == "imp" and op in ("ASL", "XBA", "TXA", "TYA", "SEC", "DEC", "INC"))):
+        elif mode == "rel8" and op in ("BEQ", "BNE", "BCC", "BCS", "BMI", "BPL"):
+            target = pc+2+value
+            if not 0 < value < 128 or target not in {ins[0] for ins in code[j+1:]}:
+                return None
+            if any(ins[2] not in ("immm", "imp") or ins[1] in ("PHP", "PLP", "TAX")
+                   for ins in code[j+1:] if ins[0] < target):
+                return None
+        elif not ((mode == "immm" and op in ("LDA", "AND", "ORA", "EOR", "SBC", "BIT", "CMP", "ADC"))
+                  or (mode == "imp" and op in ("ASL", "XBA", "TXA", "TYA", "SEC", "DEC", "INC",
+                                                "CLC", "LSR", "ROL", "ROR", "CLV"))):
             return None
     if saved or m8 or not (words or events):
         return None

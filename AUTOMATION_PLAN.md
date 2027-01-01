@@ -7,7 +7,8 @@ STATUS reported 23/1929 isolated, 38 linked. Recount before accepting changes.
 - [x] 3 Recover stale manifest, integrate verified output, guard handoffs
 - [x] 4 Cache probes and parallelize independent checks
 - [x] 5 Read live limits with reserve and fallback
-- [ ] 6 Schedule isolated account lanes, simulate failures, run one card each
+- [x] 6 Schedule isolated account lanes and simulate failures
+- [ ] Finish with python3 -m tools.port.agent_lane once in a detached checkout
 - [ ] 7 Correct input and service docs
 
 Replay recovered 185 isolated pairs including eight current recipe IDs. Three obsolete IDs stay inert.

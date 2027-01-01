@@ -25,11 +25,12 @@ def version():
 
 
 
-def routes(folder, env, models):
+def routes(folder, env, models, home=None):
     if not CLI:
         return set(), "Codex CLI unavailable"
     # The CLI manages the device login. Never copy, export or parse tokens.
-    env["CODEX_HOME"] = str(HOME)
+    home = home or HOME
+    env["CODEX_HOME"] = str(home)
 
     def check(*args):
         return subprocess.check_output([CLI, *args], cwd=folder, env=env, text=True,
@@ -41,7 +42,7 @@ def routes(folder, env, models):
         features = check("features", "list", *DISABLE)
         if not all(re.search(rf"^{key}\s+.+\s+false\s*$", features, re.M) for key in OFF):
             return set(), "Codex tool restrictions not effective"
-        catalog = json.loads((HOME / "models_cache.json").read_text())["models"]
+        catalog = json.loads((home / "models_cache.json").read_text())["models"]
         available = {f"codex/{m['slug']}#{level['effort']}" for m in catalog
                      for level in m.get("supported_reasoning_levels", [])}
         return available.intersection(models), ""

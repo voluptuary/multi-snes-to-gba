@@ -751,7 +751,7 @@ def main():
         path = OUT / ("replay.sqlite" if args.replay else "inventory.sqlite" if args.inventory else "manifest.sqlite")
         if args.resume and not path.exists():
             raise RuntimeError("no manifest to resume")
-        db = sqlite3.connect(path, timeout=30)
+        db = sqlite3.connect(":memory:" if args.replay else path, timeout=30)
         db.execute("pragma synchronous=FULL")
         if db.execute("pragma quick_check").fetchone() != ("ok",):
             raise RuntimeError("manifest integrity failure; inspect checkpoint before recovery")
@@ -851,6 +851,15 @@ def main():
             failed = db.execute("select count(*) from routines where status='failed'").fetchone()[0]
         if engineering:
             engineering.refresh_once(refresh)
+        if args.replay and not failed:
+            stage = path.with_suffix(".tmp")
+            stage.unlink(missing_ok=True)
+            snapshot = sqlite3.connect(stage)
+            try:
+                db.backup(snapshot)
+            finally:
+                snapshot.close()
+            stage.replace(path)
         if args.continuous:
             watch(db, initial, failed)
         report(db, f"Eligible queue finished; {failed} failed or blocked; "
