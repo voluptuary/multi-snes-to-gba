@@ -162,6 +162,27 @@ def check_harness(tree):
                    cwd=tree, check=True, timeout=30)
 
 
+def private_inputs():
+    """Only the selected inputs, never a user's entire input directory."""
+    from tools.port.collection_source import PATCHES, patch_source
+    from tools.port.launcher_art import start_path
+
+    yield ROOT / "tools/bin/asar", "tools/bin/asar"
+    yield ROOT / "tools/bin/snes9x_libretro.so", "tools/bin/snes9x_libretro.so"
+    source = "build/inputs/EarthBound (USA).sfc"
+    yield Path(os.getenv("EARTHBOUND", ROOT / source)), source
+    selector = "build/inputs/Mother 1+2 (Japan).gba"
+    yield ROOT / selector, selector
+    patches = patch_source()
+    if patches.is_dir():
+        for _, name, _ in PATCHES:
+            yield patches / (name+".bps"), "build/inputs/"+name+".bps"
+    else:
+        yield patches, "build/Patches070326.zip"
+    image = start_path()
+    yield image, image.relative_to(ROOT)
+
+
 @contextmanager
 def checkout(base):
     with TemporaryDirectory(prefix="eb-card-") as tmp:
@@ -169,17 +190,11 @@ def checkout(base):
         git("worktree", "add", "--detach", "-q", str(tree), base)
         try:
             provision(tree)
-            for name in ("tools/bin", "build/inputs/EarthBound (USA).sfc", "build/inputs/Mother 1+2 (Japan).gba",
-                         "build/Patches070326.zip", "build/tebc-start.jpg"):
-                src, dst = ROOT / name, tree / name
+            for src, name in private_inputs():
+                dst = tree / name
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                if src.is_dir():
-                    shutil.copytree(src, dst)
-                else:
-                    shutil.copy2(src, dst)
-                for path in [dst, *dst.rglob("*")]:
-                    if path.is_file():
-                        path.chmod(path.stat().st_mode & ~0o222)
+                shutil.copy2(src, dst)
+                dst.chmod(dst.stat().st_mode & ~0o222)
             for name in ("build/01 EBBR.sfc", "build/02 EBGSB.sfc", "build/collection",
                          "build/native/menu-cart.bin", "build/native/menu-probe.bin",
                          "build/native/menu-cart.elf", "build/native/menu-probe.elf",
@@ -214,12 +229,15 @@ def verified(folder):
 
 
 def gates(tree, log, collection=False):
+    env = os.environ.copy()
+    for key in ("EARTHBOUND", "TEBC_PATCHES"):
+        env.pop(key, None)  # checkout staged the selected inputs under their canonical names
     with log.open("ab") as stream:
         for command in (["make"], ["make", "-C", "port", "contracts"], ["git", "diff", "--check", "HEAD"],
                         [sys.executable, "-m", "unittest", "discover", "-s", "tools/port", "-t", "."],
                         *([["make", "collection-check"]] if collection else []),
                         [sys.executable, "-m", "tools.port.routine_batch", "--replay"]):
-            subprocess.run(command, cwd=tree, check=True, stdout=stream, stderr=subprocess.STDOUT,
+            subprocess.run(command, cwd=tree, env=env, check=True, stdout=stream, stderr=subprocess.STDOUT,
                            timeout=5400)
     return verified(tree)
 
@@ -483,6 +501,13 @@ def cohort_progress(lines, passed):
     return len(cards), sum(entries <= passed for entries in cards.values())
 
 
+def baseline_cards():
+    """One immutable regression group per line; no imported claims or results."""
+    for line in (ROOT / "port/nested-calls.txt").read_text().splitlines():
+        entries = [[*pair.split(":"), "nested calls"] for pair in line.split()]
+        yield json.dumps(dict(blocker=line, cause="nested calls", entries=entries))
+
+
 def audit_contracts(*, publish=False):
     """Rank missing contracts without creating claims or treating callers as gains."""
     gaps = defaultdict(list)
@@ -510,8 +535,9 @@ def audit_contracts(*, publish=False):
     for row in missing[:5]:
         print(f"{row['affected']:4} affected: {row['blocker']} ({row['cause']})")
     cohort = OUT / "nested-cohort.jsonl"
-    if cohort.is_file():
-        total, done = cohort_progress(cohort.read_text().splitlines(), verified(OUT.parent.parent))
+    if cohort.is_file() or (OUT / "replay.sqlite").is_file():
+        lines = cohort.read_text().splitlines() if cohort.is_file() else baseline_cards()
+        total, done = cohort_progress(lines, verified(OUT.parent.parent))
         print(f"Fixed nested-call cohort: {done}/{total} verified; {total-done} remaining")
         reached = total == done == 235 and nested == 0
         print("Nested-call target:", "reached" if reached else "open")
@@ -566,6 +592,60 @@ def doctor():
     with checkout(base) as tree:
         check_harness(tree)
     print("Private mGBA harness built and loaded", flush=True)
+
+
+def check_baseline():
+    isolated = verified(ROOT)
+    with sqlite3.connect((OUT / "replay.sqlite").as_uri()+"?mode=ro", uri=True) as db:
+        linked = batch.linked_verified(db)
+        recipes = {key: json.loads(answer) for key, answer in db.execute("select id,answer from recipes")}
+    check_local_gains(ROOT, recipes, isolated)
+    expected = json.loads((ROOT / RECIPES).read_text())
+    # Three historical expressions predate the current rule identities. They
+    # are retained on main, but cannot be counted as replayed comparisons.
+    for key in ("624b63f30dce735213244d0362837f006a66d1811b033edbd1fe29f56abad0d9",
+                "988a76bdf131faaaa53efa3a28619516f4cf378b5fcfb9f33aeb624485256a80",
+                "cca74e0ce686b4540001c58b77be997db1a20e5d72698a5e23224ac877a5fad4"):
+        if key not in recipes:
+            expected.pop(key, None)
+    if expected != recipes:
+        raise ValueError("recipe replay differs from checkout")
+    for line in (ROOT / "port/coverage-floor.txt").read_text().splitlines():
+        scope, game, *entries = line.split()
+        actual = {"isolated": isolated, "linked": linked}[scope]
+        for pc in entries:
+            if (game, int(pc, 16)) not in actual:
+                raise ValueError(f"missing {scope} baseline: {game} ${pc}")
+    print(f"Reproduced {len(recipes)} active recipes; {len(isolated)} isolated, {len(linked)} linked")
+
+
+def setup():
+    """Build a fork's first queue offline. Never replace an existing deployment."""
+    with (OUT / "service.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        head = git("rev-parse", "HEAD")
+        if git("status", "--porcelain", "--untracked-files=no"):
+            raise RuntimeError("setup requires a clean checkout")
+        if git("branch", "--list", BRANCH) or any(
+                (OUT / name).exists() for name in ("lanes.sqlite", "merging", "manifest.sqlite")):
+            raise RuntimeError("existing automation workspace; use doctor, not setup")
+        git("var", "GIT_AUTHOR_IDENT")
+        git("var", "GIT_COMMITTER_IDENT")
+        for src, name in private_inputs():
+            if not str(name).startswith("tools/") and not src.is_file():
+                raise FileNotFoundError(src)
+        if not (ROOT / "tools/bin/snes9x_libretro.so").is_file():
+            subprocess.run(["make", "emu"], cwd=ROOT, check=True)
+        subprocess.run(["make", "collection-check"], cwd=ROOT, check=True)
+        subprocess.run([sys.executable, "-m", "tools.port.routine_batch", "--replay"],
+                       cwd=ROOT, check=True)
+        check_baseline()
+        if git("rev-parse", "HEAD") != head or git("status", "--porcelain", "--untracked-files=no"):
+            raise RuntimeError("checkout changed during setup")
+        git("branch", BRANCH, head)
+        doctor()
+        audit_contracts(publish=True)
+        dry_run()
 
 
 def local_claims(db, cards, pending, before):
@@ -680,7 +760,7 @@ def supervise():
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("start", "resume", "stop", "status", "once", "run",
-                                           "service", "dry-run", "doctor", "audit"))
+                                           "service", "dry-run", "doctor", "audit", "setup"))
     action = parser.parse_args(argv).action
     dedicated = ROOT.with_name(ROOT.name+"-automation")
     if ("worktree "+str(dedicated)) in git("worktree", "list", "--porcelain").splitlines():
@@ -695,7 +775,9 @@ def main(argv=None):
         lib = ROOT / "build/usr/lib" / subprocess.check_output(["cc", "-dumpmachine"], text=True).strip()
         if lib.is_dir():
             os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(lib), os.getenv("LD_LIBRARY_PATH")]))
-    if action == "audit":
+    if action == "setup":
+        setup()
+    elif action == "audit":
         audit_contracts()
     elif action == "doctor":
         doctor()

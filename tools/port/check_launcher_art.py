@@ -2,7 +2,7 @@
 from ctypes import CDLL, c_uint8
 from zlib import crc32
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image
 
 from tools.port.launcher_art import BUILD, credits_image, label, question, start_image
 from tools.port.menu_probe import MENU_CART
@@ -55,9 +55,7 @@ def main(checks, images, cartridge=MENU_CART):
     checks.check("credits", 215, credits, credits_image())
     checks.check("card-transition", 292, capture(77), black)
     title = capture(68)
-    errors = ImageStat.Stat(ImageChops.difference(title, start_image()))
-    if max(errors.mean) > 6 or max(errors.rms) > 14:
-        raise ValueError(f"unexpected splash colors: {errors.mean}, {errors.rms}")
+    checks.check("start", 360, title, start_image())
     preview = Image.new("RGB", (1200, 160))
     for i, image in enumerate((mark, credits, title)):
         preview.paste(image, (240*i, 0))

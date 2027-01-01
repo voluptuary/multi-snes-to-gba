@@ -1,5 +1,6 @@
 """Prepare both SNES rebuilds from one unheadered EarthBound (USA) source."""
 from os import environ
+from contextlib import nullcontext
 from pathlib import Path
 from zipfile import ZipFile
 from zlib import crc32
@@ -11,6 +12,16 @@ from tools.port.earthbound_profile import analyze
 
 
 PATCHES = (("ebbr", "01 EBBR", 0x51bc901b), ("ebgsb", "02 EBGSB", 0xf096a9ad))
+
+
+def patch_source():
+    """A partial loose pair must fail, never mix revisions with a fallback ZIP."""
+    if "TEBC_PATCHES" in environ:
+        return Path(environ["TEBC_PATCHES"])
+    build = ROOT / "build"
+    if any((build / "inputs" / (name+".bps")).exists() for _, name, _ in PATCHES):
+        return build / "inputs"
+    return build / "Patches070326.zip"
 
 
 def clean_source(*, required=True):
@@ -28,11 +39,11 @@ def prepare():
     source = clean_source(required=False)
     if source is None:
         print("Using previously prepared US patch outputs; set EARTHBOUND to rebuild from source.")
-    patches = Path(environ.get("TEBC_PATCHES", build / "Patches070326.zip"))
+    patches = patch_source()
     outputs = {}
-    with ZipFile(patches) as archive:
+    with (nullcontext() if patches.is_dir() else ZipFile(patches)) as archive:
         for _, name, expected in PATCHES:
-            patch = archive.read(name+".bps")
+            patch = archive.read(name+".bps") if archive else (patches / (name+".bps")).read_bytes()
             if (patch[:4] != b"BPS1" or crc32(patch[:-4]) != int.from_bytes(patch[-4:], "little")
                     or int.from_bytes(patch[-12:-8], "little") != 0xdc9bb451
                     or int.from_bytes(patch[-8:-4], "little") != expected):

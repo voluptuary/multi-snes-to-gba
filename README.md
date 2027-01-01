@@ -44,20 +44,27 @@ runs the ROM-free baseline. It checks native port contracts, builds a
 host HAL smoke test, syntax-checks selected GBA sources, and compiles the
 generator. It does not build a cartridge or prove gameplay.
 
-The development collection build needs:
+### Reproduce the main branch from a fork
 
-- A clean, unheadered North American `EarthBound (USA).sfc` image.
-- The EBBR and EBGSB BPS patches from the local patch archive.
-- Local defaults are `build/inputs/EarthBound (USA).sfc` and
-  `build/Patches070326.zip`. Set `EARTHBOUND` or `TEBC_PATCHES` to use other
-  local paths.
-- `build/inputs/Mother 1+2 (Japan).gba` for selector artwork and packaging only.
-- `build/tebc-start.jpg` as a separate launcher splash file. The patch ZIP
-  does not contain this image.
+Clone the fork with Git. Create `build/inputs/` and put these five **local**
+files there, with the names shown. No private archive or password is needed.
+
+| File | Required input |
+| --- | --- |
+| `EarthBound (USA).sfc` | Unheadered 3 MiB image, CRC32 `DC9BB451` |
+| `01 EBBR.bps` | US patch producing CRC32 `51BC901B` |
+| `02 EBGSB.bps` | US patch producing CRC32 `F096A9AD` |
+| `Mother 1+2 (Japan).gba` | Selector artwork and packaging only, CRC32 `0A44569C` |
+| `start.png` | Your own 240×160 RGB splash, converted to GBA BGR555 |
+
+The loose patches take precedence over `build/Patches070326.zip`; do not
+mix them. `EARTHBOUND` and `TEBC_PATCHES` can override the source and patch
+directory or ZIP. `build/tebc-start.jpg` still works if `start.png` is absent.
 
 System dependencies (WSL2 Ubuntu 24.04):
 
-- Python 3 with `pip` packages: `Pillow` (launcher art), `numpy` and
+- Git with a configured commit identity, build-essential, CMake and Python
+  3.12 with `pip` packages: `Pillow` (launcher art), `numpy` and
   `unicorn` (ARM/GBA test harnesses used by some port checks).
 - Asar (`tools/bin/asar` is used by the build when present).
 - ARM GNU toolchain: `gcc-arm-none-eabi`, `binutils-arm-none-eabi`, and
@@ -65,7 +72,24 @@ System dependencies (WSL2 Ubuntu 24.04):
 - mGBA development libraries/headers (`libmgba-dev`, providing
   `mgba/core/core.h` and `libmgba`) for `build/test.so` and mGBA harnesses.
 - The instrumented SNES9x libretro core at `tools/bin/snes9x_libretro.so`
-  for source-side comparisons.
+  for source-side comparisons. Setup builds this and Asar from their pinned
+  upstream sources if missing, requiring network access on the first build.
+
+From a clean clone, after installing the dependencies:
+
+```sh
+python3 -m tools.port.automation setup
+```
+
+This runs the full development gate, rebuilds the isolated comparison queue
+from `port/recipes.json`, checks the required entries and creates a local
+`auto/integration` branch. Expect a long first run. It needs no model login,
+does not start workers or push anything, and refuses to reset deployed state.
+The initial checkpoint covers 471/1,929 isolated entries, 38 linked entries
+and 92/235 fixed nested-call cards. Counts overlap; they are not game completion.
+The audit can improve as new recipes land. Account logins, reservations,
+work history and caches are **not** copied. See [automation](docs/routine-batch.md)
+before using the optional live lanes (tmux, OpenCode and Codex).
 
 Keep all ROM images, extracted game content, generated cartridges, passwords,
 and login data out of version control.

@@ -33,10 +33,8 @@ static void startup(void)
     IO(0x20) = IO(0x26) = 256;
     LOAD(0x06000000, credits);
     splash(0x403);
-    LOAD(0x06008000, start_tiles);
-    LOAD(0x06000000, start_map);
-    LOAD(0x05000000, start_pal);
-    splash(0x100);
+    LOAD(0x06000000, start_pixels);
+    splash(0x403);
 }
 
 static void position(uint16_t game, int16_t x, int16_t y)

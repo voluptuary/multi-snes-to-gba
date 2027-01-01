@@ -11,6 +11,28 @@ from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
+    def test_fork_baselines_are_complete_without_local_state(self):
+        cards = list(lanes.baseline_cards())
+        pairs = [(game, int(pc[1:],16)) for line in cards
+                 for game, pc, _ in json.loads(line)["entries"]]
+        self.assertEqual(len(pairs), 367)
+        self.assertEqual(len(set(pairs)), len(pairs))
+        self.assertEqual(lanes.cohort_progress(cards, set()), (235,0))
+        self.assertEqual(lanes.cohort_progress(cards, set(pairs)), (235,235))
+        floor = {"isolated": set(), "linked": set()}
+        for line in (lanes.ROOT/"port/coverage-floor.txt").read_text().splitlines():
+            scope, game, *entries = line.split()
+            floor[scope].update((game, int(pc,16)) for pc in entries)
+        self.assertEqual(len(floor["isolated"]), 471)
+        self.assertEqual(len(floor["linked"]), 38)
+        self.assertEqual(lanes.cohort_progress(cards, floor["isolated"]), (235,92))
+
+    def test_setup_never_touches_deployed_queue(self):
+        with patch.object(lanes, "git", return_value=""), patch.object(lanes.subprocess, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "existing automation"):
+                lanes.setup()
+            run.assert_not_called()
+
     def test_plan_hidden_prerequisites_before_visible_caller(self):
         def local(addr, *needs):
             return dict(local={"composition":"x"}, pairs=[("ebbr",addr)], requires=needs)

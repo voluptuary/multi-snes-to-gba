@@ -23,9 +23,11 @@ separate.
 ## Workspace and recovery
 
 Commands use the registered sibling worktree ending in `-automation` when
-present. Keep it detached at the same commit as the main checkout. Keep
+present. A fresh fork needs only one checkout. If using a sibling, keep
+it detached at the same commit as the main checkout. Keep
 `auto/integration` local and not checked out. It may advance by verified
-recipe commits; keep those recipe commits distinct from `main`. When tools
+recipe commits; publish verified recipe data to `main`, never push the
+integration or probe branches. When tools
 change, synchronize the same tooling commit onto `auto/integration` without
 replacing its recipes, then synchronize the detached automation worktree.
 Never reset that branch or delete queue state to clear a failure.
@@ -40,16 +42,22 @@ is enabled, the configured Git signer must work unattended in the scheduler's
 environment. Signing failure stops publication; no unsigned retry is made.
 Git signatures are independent of source comparisons and account login.
 
-For a new checkout, supply the inputs and dependencies in README.md, create
-`auto/integration` from the baseline if missing, and initialize the baseline
-in the automation worktree **while stopped**:
+For a fresh Git clone, supply the five local inputs and dependencies in
+[README.md](../README.md). While stopped, in the checkout containing the inputs:
 
 ```sh
-export PATH="$PWD/build/usr/bin:$PATH"
-export LD_LIBRARY_PATH="$PWD/build/usr/lib/$(cc -dumpmachine)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-make collection-check
-python3 -m tools.port.routine_batch --replay
+python3 -m tools.port.automation setup
+python3 -m tools.port.automation audit
 ```
+
+Setup runs `make collection-check` and `routine_batch --replay`, verifies the
+active recipes including their corrupted-output controls and checks each
+title/address in `port/coverage-floor.txt` in its original scope. This file
+lists regression requirements, not results. The initial 202 recipes include
+three historical keys not used by the current compiler. Only the other 199
+count toward active recipe replay. Setup also runs the private harness check,
+regenerates the ranked gaps, and previews eligible work without model calls.
+After setup, use `doctor`, not `setup`, to check an existing deployment.
 
 The offline batch handles discovery, compilation, cached probes, source
 comparisons and replay only. `--inventory` is discovery, not verification.
@@ -72,9 +80,10 @@ Each row lists the blocker, affected inventory count (not a projected gain),
 and rejected title/entry pairs with their first discovery restriction.
 Restart after changing discovery; unsupported cards never go to workers.
 The scheduler refreshes this report again after the local integration pass.
-For a fixed baseline, retain a copy of the original report as
-`build/routine-batch/nested-cohort.jsonl` in the automation checkout. This
-optional, local-only file is never overwritten by the scheduler. `audit`
+The fixed regression set in `port/nested-calls.txt` lists one card per
+line with all its original title/address pairs. Existing deployments with
+`build/routine-batch/nested-cohort.jsonl` keep their original local baseline.
+The scheduler never overwrites that file. `audit`
 counts a nested-call card only when **all** its original title/address
 pairs are verified in the current replay. Discovery and rank changes do
 not count. A new deterministic contract can reclaim an inactive model
@@ -83,7 +92,7 @@ card without removing call history, account holds or failure counts.
 The nested-call target requires all 235 fixed cards and zero dynamic
 gaps containing a nested call. A mixed card counts once. A supported
 sibling sharing a blocker key does not remove a rejected entry from
-the gap report. Without the fixed cohort file there is no success verdict.
+the gap report. Discovery alone cannot establish a success verdict.
 
 `EB_PROBE_WORKERS` also limits concurrent engineering comparisons.
 Each title runs in a private directory with its own source and control

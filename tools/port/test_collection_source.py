@@ -15,8 +15,10 @@ from unittest import mock
 from zipfile import ZipFile
 from zlib import crc32
 
+from PIL import Image
+
 from tools.port import collection_source as collection_source
-from tools.port import launcher_art, menu_probe
+from tools.port import automation, launcher_art, menu_probe
 
 # Real repository root, used only for the optional verified local cache.
 REAL_ROOT = collection_source.ROOT
@@ -101,6 +103,40 @@ class SourceInputTests(SourceGuardTestCase):
 
 
 class PatchStructureTests(SourceGuardTestCase):
+    def test_loose_inputs_private_allowlist_and_no_mixing_with_zip(self):
+        folder = self.tmp / "build/inputs"
+        folder.mkdir(parents=True)
+        (folder / "unrelated.txt").touch()
+        (folder / "02 EBGSB.bps").touch()
+        (folder / "start.png").touch()
+        write_zip(self.tmp / "build/Patches070326.zip", {"01 EBBR.bps": b"bad"})
+        with self.assertRaisesRegex(FileNotFoundError, "01 EBBR.bps"):
+            collection_source.prepare()
+        with mock.patch.object(automation, "ROOT", self.tmp), \
+                mock.patch.object(launcher_art, "BUILD", self.tmp / "build"):
+            selected = {str(dest) for src, dest in automation.private_inputs()}
+        self.assertEqual(selected, {"tools/bin/asar", "tools/bin/snes9x_libretro.so",
+            "build/inputs/01 EBBR.bps", "build/inputs/02 EBGSB.bps",
+            "build/inputs/EarthBound (USA).sfc", "build/inputs/Mother 1+2 (Japan).gba",
+            "build/inputs/start.png"})
+        (folder / "01 EBBR.bps").write_bytes(structural_patch(0xF096A9AD))
+        with self.assertRaisesRegex(ValueError, "01 EBBR: wrong US source or patch revision"):
+            collection_source.prepare()
+
+    def test_custom_mode3_image_precedes_legacy_jpeg(self):
+        with mock.patch.object(launcher_art, "BUILD", self.tmp):
+            (self.tmp / "inputs").mkdir()
+            (self.tmp / "tebc-start.jpg").write_bytes(b"not an image")
+            path = self.tmp / "inputs/start.png"
+            Image.new("RGB", (256,224)).save(path)
+            with self.assertRaisesRegex(ValueError, "240x160"):
+                launcher_art.start_image()
+            im = Image.new("RGB", (240,160), (255, 7, 0))
+            im.putpixel((239,159), (0,8,248))
+            im.save(path)
+            self.assertEqual(launcher_art.bitmap(launcher_art.start_image()),
+                             [31]*38399 + [31*1024+32])
+
     def test_patch_wrong_magic(self):
         self.set_patches({"01 EBBR.bps": b"NOPE" + bytes(40)})
         with self.assertRaises(ValueError) as ctx:

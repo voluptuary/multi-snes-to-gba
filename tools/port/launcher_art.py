@@ -12,7 +12,6 @@ from tools.port.contracts import ROOT
 BUILD = ROOT / "build"
 OUT = BUILD / "native"
 # Local scratch layouts, not offsets in the output cartridge.
-START_TILES, START_MAP, START_PAL = 0, 0x8000, 0x8800
 CART_TILES, CART_MAP, CART_PAL = 0, 0x8800, 0x9800
 
 
@@ -44,17 +43,21 @@ def credits_image():
         return im.convert("RGB")
 
 
+def start_path():
+    custom = BUILD / "inputs/start.png"
+    return custom if custom.is_file() else BUILD / "tebc-start.jpg"
+
+
 def start_image():
-    path = BUILD / "tebc-start.jpg"
-    if path.exists():
-        image = Image.open(path)
-    else:
+    path = start_path()
+    if not path.exists():
         archive = ROOT / "port/tebc.zip"
         with ZipFile(archive if archive.exists() else BUILD / "tebc.zip") as z:
-            image = Image.open(BytesIO(z.read("tebc-start.jpg", environ.get("TEBC_PASSWORD", "").encode())))
-    if image.size != (240, 160):
-        raise ValueError("tebc-start.jpg must be the native 240x160 image")
-    return image.convert("RGB")
+            path = BytesIO(z.read("tebc-start.jpg", environ.get("TEBC_PASSWORD", "").encode()))
+    with Image.open(path) as image:
+        if image.size != (240, 160):
+            raise ValueError("start image must be 240x160")
+        return image.convert("RGB")
 
 
 def write_palette(rom, address, colors):
@@ -114,34 +117,9 @@ def prompt(rom):
             rom[addr:addr+32] = tile(list(block.getdata()))
 
 
-def splash(rom):
-    image = start_image()
-    # Reserve separate color ramps for the blue globe and the gold letters.
-    # Collapse near-identical JPEG reds so the background stays solid.
-    image.putdata([(201, 15, 16) if abs(r-201)+abs(g-15)+abs(b-16) < 30 else (r, g, b)
-                   for r, g, b in image.getdata()])
-    groups = [[], []]
-    for y in range(20):
-        for x in range(30):
-            box = (8*x, 8*y, 8*x+8, 8*y+8)
-            groups[16 <= x <= 19 and 2 <= y <= 6].append((x, y, image.crop(box)))
-    tiles = {}
-    for bank, cells in enumerate(groups):
-        strip = Image.new("RGB", (8, len(cells)*8))
-        for i, (_, _, block) in enumerate(cells):
-            strip.paste(block, (0, i*8))
-        indexed = strip.quantize(15, kmeans=2, dither=Image.Dither.NONE)
-        pal = indexed.getpalette()
-        rounded = [min(c+4, 255) for c in pal[:45]]
-        write_palette(rom, START_PAL+bank*32, zip(rounded[::3], rounded[1::3], rounded[2::3]))
-        pixels = indexed.tobytes()
-        for i, (x, y, _) in enumerate(cells):
-            raw = tile([v+1 for v in pixels[i*64:i*64+64]])
-            n = tiles.setdefault(raw, len(tiles)+1)
-            if n >= 300:
-                raise ValueError("start image exceeds the original splash tile budget")
-            rom[START_TILES+n*32:START_TILES+n*32+32] = raw
-            pack_into("<H", rom, START_MAP+2*(32*y+x), n | bank << 12)
+def bitmap(image):
+    """Mode 3: one native BGR555 word per pixel, independent of artwork."""
+    return [(r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10) for r, g, b in image.getdata()]
 
 
 # Hand-hinted cap letters, one byte per column, low bit at the top.
@@ -283,18 +261,12 @@ def cartridges(rom):
 def launcher_header():
     OUT.mkdir(parents=True, exist_ok=True)
     logo, mark, mark_map, mark_pal, bg, bg_map, bg_pal = selector_assets()
-    start = bytearray(0x8840)
-    splash(start)
     selector = bytearray(0x9860)
     selector[:len(bg)] = bg
     selector[0x8000:0x8800] = bg_map
     selector[CART_PAL:CART_PAL+32] = bg_pal
     prompt(selector)
     cartridges(selector)
-    # Mode 3 preserves every BGR555 credit pixel without quantization
-    # to an indexed palette. The other screens use their native tilemaps.
-    credits = [(r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10)
-               for r, g, b in credits_image().getdata()]
     with (OUT / "eb_launcher.h").open("w") as out:
         def table(name, data):
             if not isinstance(data, list):
@@ -304,10 +276,8 @@ def launcher_header():
         table("mark_tiles", mark)
         table("mark_map", mark_map)
         table("mark_pal", mark_pal)
-        table("credits", credits)
-        table("start_tiles", start[:300*32])
-        table("start_map", start[START_MAP:START_PAL])
-        table("start_pal", start[START_PAL:])
+        table("credits", bitmap(credits_image()))
+        table("start_pixels", bitmap(start_image()))
         table("selector_tiles", selector[:0x8000])
         table("selector_maps", selector[0x8000:CART_PAL])
         table("selector_pal", selector[CART_PAL:])

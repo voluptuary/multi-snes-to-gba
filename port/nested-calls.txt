@@ -1,0 +1,235 @@
+ebbr:$C08496 ebgsb:$C08496
+ebbr:$C104EE
+ebbr:$C09086 ebgsb:$C09086
+ebgsb:$C21628
+ebbr:$C12DD5 ebgsb:$C12DD5
+ebbr:$C21857 ebgsb:$C21857
+ebgsb:$C43874
+ebbr:$C08616 ebgsb:$C08616
+ebbr:$C186B1 ebgsb:$C186B1
+ebbr:$C1C165 ebgsb:$C1C165
+ebbr:$C435E4 ebgsb:$C435E4
+ebgsb:$C43E31
+ebbr:$C4958E ebgsb:$C4958E
+ebbr:$C09237 ebgsb:$C09237
+ebbr:$C2192B ebgsb:$C2192B
+ebbr:$C3E521
+ebbr:$C45637 ebgsb:$C45637
+ebbr:$C49496 ebgsb:$C49496
+ebbr:$C113D1
+ebgsb:$C20A20
+ebbr:$C20A20
+ebbr:$C43874
+ebbr:$C032EC ebgsb:$C032EC
+ebbr:$C203C3 ebgsb:$C203C3
+ebbr:$C241DC ebgsb:$C241DC
+ebbr:$C4A67E ebgsb:$C4A67E
+ebbr:$EF0734 ebgsb:$EF0734
+ebbr:$EF088F ebgsb:$EF088F
+ebbr:$C45E96 ebgsb:$C45E96
+ebbr:$C00391 ebgsb:$C00391
+ebbr:$C08B26 ebgsb:$C08B26
+ebbr:$C09C3B ebgsb:$C09C3B
+ebbr:$C1196A ebgsb:$C1196A
+ebbr:$C12E42 ebgsb:$C12E42
+ebbr:$C1AC4A ebgsb:$C1AC4A
+ebbr:$C1ACA1 ebgsb:$C1ACA1
+ebbr:$C1C1BA ebgsb:$C1C1BA
+ebbr:$C1F805 ebgsb:$C1F805
+ebbr:$C200D9
+ebgsb:$C200D9
+ebbr:$C20D3F ebgsb:$C20D3F
+ebbr:$C20F58 ebgsb:$C20F58
+ebbr:$C21034 ebgsb:$C21034
+ebbr:$C27126 ebgsb:$C27126
+ebbr:$C27191 ebgsb:$C27191
+ebbr:$C2DB3F ebgsb:$C2DB3F
+ebbr:$C3EE14 ebgsb:$C3EE14
+ebbr:$C43EF8
+ebbr:$C4487C ebgsb:$C4487C
+ebbr:$C44E61 ebgsb:$C44E61
+ebbr:$C456E4 ebgsb:$C456E4
+ebbr:$C4A1F5 ebgsb:$C4A1F5
+ebbr:$C4C45F ebgsb:$C4C45F
+ebbr:$EF0000 ebgsb:$EF0000
+ebbr:$EF05A9 ebgsb:$EF05A9
+ebbr:$EF06A2 ebgsb:$EF06A2
+ebbr:$C0400E
+ebbr:$C10BA1
+ebbr:$C10F40
+ebgsb:$C208B8
+ebgsb:$C2165E
+ebbr:$C447FB
+ebbr:$C451FA
+ebbr:$C012ED ebgsb:$C012ED
+ebbr:$C013F6 ebgsb:$C013F6
+ebbr:$C02668 ebgsb:$C02668
+ebbr:$C08141 ebgsb:$C08141
+ebbr:$C08147 ebgsb:$C08147
+ebbr:$C0814B ebgsb:$C0814B
+ebbr:$C092F5 ebgsb:$C092F5
+ebbr:$C09321 ebgsb:$C09321
+ebbr:$C095F2 ebgsb:$C095F2
+ebbr:$C0966F ebgsb:$C0966F
+ebbr:$C096AA ebgsb:$C096AA
+ebbr:$C0993D ebgsb:$C0993D
+ebbr:$C099C3 ebgsb:$C099C3
+ebbr:$C09A0E ebgsb:$C09A0E
+ebbr:$C09A5C ebgsb:$C09A5C
+ebbr:$C09B09 ebgsb:$C09B09
+ebbr:$C0A11C ebgsb:$C0A11C
+ebbr:$C0B67F ebgsb:$C0B67F
+ebbr:$C0E9BA ebgsb:$C0E9BA
+ebbr:$C0F33C ebgsb:$C0F33C
+ebbr:$C10CB6
+ebbr:$C1163C
+ebbr:$C12012 ebgsb:$C12012
+ebbr:$C12070 ebgsb:$C12070
+ebbr:$C12D17 ebgsb:$C12D17
+ebbr:$C1A1D8 ebgsb:$C1A1D8
+ebbr:$C1ADB4 ebgsb:$C1ADB4
+ebbr:$C1AF74 ebgsb:$C1AF74
+ebbr:$C1B5B6 ebgsb:$C1B5B6
+ebbr:$C1C452 ebgsb:$C1C452
+ebbr:$C1CBCD
+ebbr:$C1CFC6
+ebbr:$C1D109 ebgsb:$C1D109
+ebbr:$C1D9E9 ebgsb:$C1D9E9
+ebbr:$C1E57F ebgsb:$C1E57F
+ebbr:$C1F6E3 ebgsb:$C1F6E3
+ebbr:$C20ABC
+ebgsb:$C20ABC
+ebbr:$C20B65
+ebbr:$C20F9A ebgsb:$C20F9A
+ebbr:$C21AEB ebgsb:$C21AEB
+ebbr:$C21BA4 ebgsb:$C21BA4
+ebbr:$C21C5D ebgsb:$C21C5D
+ebbr:$C21D95 ebgsb:$C21D95
+ebbr:$C21E03 ebgsb:$C21E03
+ebbr:$C222D3 ebgsb:$C222D3
+ebbr:$C22351 ebgsb:$C22351
+ebbr:$C229BB ebgsb:$C229BB
+ebbr:$C22A3A ebgsb:$C22A3A
+ebbr:$C2311B ebgsb:$C2311B
+ebbr:$C23BCF ebgsb:$C23BCF
+ebbr:$C23D05 ebgsb:$C23D05
+ebbr:$C23E8A ebgsb:$C23E8A
+ebbr:$C23F6C ebgsb:$C23F6C
+ebbr:$C24821 ebgsb:$C24821
+ebbr:$C26634 ebgsb:$C26634
+ebbr:$C27550 ebgsb:$C27550
+ebbr:$C2AF1F ebgsb:$C2AF1F
+ebbr:$C2B6EB ebgsb:$C2B6EB
+ebbr:$C2B930 ebgsb:$C2B930
+ebbr:$C2BB18 ebgsb:$C2BB18
+ebbr:$C2C92D ebgsb:$C2C92D
+ebbr:$C2D121 ebgsb:$C2D121
+ebbr:$C2E08E ebgsb:$C2E08E
+ebbr:$C2E116 ebgsb:$C2E116
+ebbr:$C2E6B6 ebgsb:$C2E6B6
+ebbr:$C2EAEA ebgsb:$C2EAEA
+ebbr:$C2F0D1 ebgsb:$C2F0D1
+ebbr:$C2F121 ebgsb:$C2F121
+ebbr:$C2F917 ebgsb:$C2F917
+ebbr:$C2FD99 ebgsb:$C2FD99
+ebbr:$C3E9A0 ebgsb:$C3E9A0
+ebbr:$C3F3C5 ebgsb:$C3F3C5
+ebbr:$C40B75 ebgsb:$C40B75
+ebbr:$C432B1 ebgsb:$C432B1
+ebbr:$C43739
+ebbr:$C437B8
+ebbr:$C438B1
+ebbr:$C43E31
+ebbr:$C442AC
+ebbr:$C45ECE ebgsb:$C45ECE
+ebbr:$C49208 ebgsb:$C49208
+ebbr:$C492D2 ebgsb:$C492D2
+ebbr:$C496F9 ebgsb:$C496F9
+ebbr:$C49740 ebgsb:$C49740
+ebbr:$C49CC3 ebgsb:$C49CC3
+ebbr:$C49D1E ebgsb:$C49D1E
+ebbr:$C4A0CF ebgsb:$C4A0CF
+ebbr:$C4A15D ebgsb:$C4A15D
+ebbr:$C4A7B0 ebgsb:$C4A7B0
+ebbr:$C4ACCE ebgsb:$C4ACCE
+ebbr:$C4D2A8 ebgsb:$C4D2A8
+ebbr:$C4D989 ebgsb:$C4D989
+ebbr:$C4F07D ebgsb:$C4F07D
+ebbr:$C4F554 ebgsb:$C4F554
+ebbr:$EF077B ebgsb:$EF077B
+ebbr:$EF0A68 ebgsb:$EF0A68
+ebbr:$EF0B9E ebgsb:$EF0B9E
+ebgsb:$F38940 ebgsb:$F38948
+ebbr:$F8178E ebbr:$F8179C
+ebbr:$C008C3
+ebbr:$C00E16
+ebbr:$C018F3
+ebbr:$C06662
+ebbr:$C0922B
+ebgsb:$C099DD
+ebbr:$C0E815
+ebbr:$C10A85
+ebbr:$C10DF6
+ebbr:$C10EB4
+ebgsb:$C10EB4
+ebbr:$C10FEA
+ebgsb:$C10FEA
+ebbr:$C1101C
+ebbr:$C11887
+ebgsb:$C11F5A
+ebbr:$C11F5A
+ebbr:$C11F8A
+ebgsb:$C11F8A
+ebbr:$C12BD5
+ebbr:$C1323B
+ebbr:$C1BB71
+ebbr:$C1CA72
+ebgsb:$C1CE85
+ebbr:$C1ED5B
+ebbr:$C202AC
+ebbr:$C2032B
+ebbr:$C208B8
+ebbr:$C213AC
+ebgsb:$C213AC
+ebbr:$C2BC5C
+ebgsb:$C2BC5C
+ebbr:$C436D7
+ebgsb:$C436D7
+ebbr:$C43B15
+ebgsb:$C43B15
+ebbr:$C43BB9
+ebbr:$C43D95
+ebbr:$C43F77
+ebbr:$C445E1
+ebbr:$C44C8C
+ebbr:$C4507A
+ebbr:$C4B7A5
+ebbr:$C4B923
+ebbr:$C4BAF6
+ebbr:$C4BD9A
+ebbr:$C4DAD2
+ebbr:$C4E7AE
+ebbr:$EF0115
+ebbr:$EF016F
+ebgsb:$EF016F
+ebbr:$EFE175
+ebbr:$F399E2
+ebgsb:$F3ACA9
+ebgsb:$F3B4CA
+ebgsb:$F3B8BD
+ebgsb:$F3B9DE
+ebbr:$F3FEA5
+ebbr:$F478C0
+ebbr:$F7ED4D
+ebbr:$F8165A
+ebbr:$F81737
+ebbr:$F89A38
+ebbr:$F89A3E
+ebbr:$F8CC54
+ebbr:$F8CE34
+ebbr:$F8D839
+ebbr:$F8D86F
+ebbr:$F8F8A4
+ebbr:$F90581
+ebbr:$F90BD5
+ebbr:$F90C22
