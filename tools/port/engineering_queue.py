@@ -14,7 +14,7 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
     """Publish only regenerated C and trusted ABI/evidence metadata, never worker files."""
     abi = dict(entry=f"${rule.start:06X}", lane=rule.lane, games=games,
                scope="isolated Thumb; not linked gameplay", entry_m=8 if rule.m8 else 16,
-               x=16, dbr="$7E", pbr=f"${rule.start >> 16:02X}", ret=rule.ret,
+               exit_m=8 if rule.exit_m8 else 16, x=16, dbr="$7E", pbr=f"${rule.start >> 16:02X}", ret=rule.ret,
                words=rule.words, index=rule.index, index_max=rule.index_limit,
                index_offset_max={"a*2": 2, "a*4": 4}.get(rule.index, 1)*rule.index_limit
                if rule.index else None,

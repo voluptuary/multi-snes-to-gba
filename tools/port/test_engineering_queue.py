@@ -16,6 +16,24 @@ from tools.port import routine_workers as workers
 
 
 class Expressions(TestCase):
+    def test_packed_byte_runs_keep_guard_and_width(self):
+        code = tuple((i*3, "STZ", "absx", 16+i) for i in range(5)) + ((15, "RTL", "imp", 0),)
+        rule = rules.recognize(0, code, True)
+        self.assertTrue(rule.exit_m8)
+        self.assertEqual(rule.words, ((16, True), (18, True), (20, True)))
+        self.assertEqual(rule.local_answer()["w2"], "w2&65280")
+        self.assertIsNone(rules.recognize(0, code, False))
+        self.assertIsNone(rules.recognize(0, code[:2]+code[3:], True))
+
+    def test_packed_immediate_pair_preserves_b_and_sets_nz(self):
+        seq = (("SEP","imm8",32), ("LDA","immm",1), ("STA","abs",8192),
+               ("LDA","immm",0), ("ORA","immm",128), ("STA","abs",8193),
+               ("REP","imm8",32), ("RTL","imp",0))
+        rule = rules.recognize(0, tuple((i,*ins) for i,ins in enumerate(seq)), False)
+        self.assertFalse(rule.exit_m8)
+        self.assertEqual(rule.local_answer(), dict(a="(a&65280)|128", x="x", y="y",
+                                                   p="(p&65)|128", w0="32769"))
+
     def test_direct_page_and_indexed_contracts(self):
         rule = rules.recognize(0, ((0, "REP", "imm8", 16), (2, "LDA", "dp", 14),
                                    (4, "STA", "abs", 133), (7, "RTL", "imp", 0)), False)

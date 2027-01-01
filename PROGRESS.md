@@ -9,3 +9,8 @@ Purpose: record verified EarthBound native-port contracts, comparisons, coverage
 Entry contracts live in [the ledger](docs/flag-ledger.tsv). For earlier evidence see
 [progress](docs/history/PROGRESS.md) and [combined checks](docs/history/combined.md).
 Current work starts in [NEXT.md](NEXT.md). Sprite gameplay integration remains open.
+
+Packed byte-store probes: EBBR $F90CAB and EBGSB $F3B60C each passed
+512 isolated Thumb vs patched SNES comparisons and rejected a complemented
+negative control. These are not linked gameplay checks. See the flag ledger
+for entry widths and the bounded index range.

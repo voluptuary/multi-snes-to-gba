@@ -65,6 +65,28 @@ class Rule:
     countdown: bool = False
 
     @property
+    def exit_m8(self):
+        return self.m8 and len(self.instructions) > 1 and all(
+            ins[1:3] == ("STZ", "absx") for ins in self.instructions[:-1])
+
+    def local_answer(self):
+        """Only for the packed stores admitted by recognize(); still run all gates."""
+        if self.exit_m8:
+            stores = len(self.instructions)-1
+            words = {f"w{i}": "0" if 2*i+1 < stores else f"w{i}&65280"
+                     for i in range(len(self.words))}
+            return dict(a="a", x="x", y="y", p="p", **words)
+        if (len(self.instructions) == 8 and len(self.words) == 1 and
+                tuple(ins[1] for ins in self.instructions) ==
+                ("SEP", "LDA", "STA", "LDA", "ORA", "STA", "REP", self.ret) and
+                self.instructions[5][3] == self.instructions[2][3]+1):
+            lo, hi, mask = (self.instructions[i][3] for i in (1, 3, 4))
+            value = hi | mask
+            flags = (value & 128) | (2 if not value else 0)
+            return dict(a=f"(a&65280)|{value}", x="x", y="y", p=f"(p&65)|{flags}",
+                        w0=str(lo | value << 8))
+
+    @property
     def lane(self):
         return "hardware" if self.effects else "compiler"
 
@@ -166,6 +188,24 @@ def recognize(address, code, m8):
     ret = code[-1][1]
     if ret not in ("RTL", "RTS"):
         return None
+    # Adjacent byte stores alias as word slots. Pack only proven contiguous
+    # runs, keeping the untouched high byte of an odd final slot as a guard.
+    stores = code[:-1]
+    if m8 and stores and all(ins[1:3] == ("STZ", "absx") for ins in stores):
+        base = stores[0][3]
+        if (8 <= base and base+len(stores)+32 <= 0x1c00 and
+                all(v == base+i for i, (_, _, _, v) in enumerate(stores))):
+            return Rule(address, ret, True, code,
+                        words=tuple((base+i, True) for i in range(0, len(stores), 2)), index="x")
+        return None
+    if not m8 and len(code) == 8:
+        lo, hi, mask, dest = (code[j][3] for j in (1, 3, 4, 2))
+        if (0x2000 <= dest < 0xffff and max(lo, hi, mask) <= 255 and
+                tuple(ins[1:] for ins in stores) == (
+                    ("SEP", "imm8", 32), ("LDA", "immm", lo), ("STA", "abs", dest),
+                    ("LDA", "immm", hi), ("ORA", "immm", mask), ("STA", "abs", dest+1),
+                    ("REP", "imm8", 32))):
+            return Rule(address, ret, False, code, words=((dest, False),))
     if (m8 and ret == "RTS" and code[-1][0] == address+58 and
             tuple((pc-address, op, mode, v) for pc, op, mode, v in code[:7]) == (
                 (0, "REP", "imm8", 48), (2, "LDA", "dp", 123), (4, "BEQ", "rel8", 42),
@@ -207,7 +247,8 @@ def recognize(address, code, m8):
                 ("REP", "imm8", 49), ("LDY", "immx", 0), ("ASL", "imp", 0), ("ASL", "imp", 0)):
             index = "a*4"
         elif mode in ("abs", "absx", "dp") and op in (
-                "LDA", "ORA", "AND", "STA", "STX", "STY", "STZ", "SBC", "EOR", "ADC", "CMP", "BIT"):
+                "LDA", "ORA", "AND", "STA", "STX", "STY", "STZ", "SBC", "EOR", "ADC", "CMP", "BIT",
+                "ASL", "LSR", "ROL", "ROR", "INC", "DEC", "TRB", "TSB", "CPX", "CPY", "LDY"):
             if mode == "dp" and 0 <= value <= 255:
                 value += PROBE_D
             elif mode == "dp" or not (8 <= value <= 0x1bdd or 0x2000 <= value <= 0xffde):
@@ -309,7 +350,7 @@ def verify(folder, game, image, rule, code):
             for addr, value in zip(locations, inputs):
                 ram[addr:addr+2] = value.to_bytes(2, "little")
             after = invoke(a, x, y, p)
-            if after["m8"] or tuple((pc, addr) for pc, addr, _ in events) != rule.effects:
+            if bool(after["m8"]) != rule.exit_m8 or tuple((pc, addr) for pc, addr, _ in events) != rule.effects:
                 raise ProbeError(f"{game} {name}: source contract changed: {after}, events={events}")
             expected = (after["a"], after["x"], after["y"], after["p"] & 0xc3,
                         *(int.from_bytes(ram[pos:pos+2], "little") for pos in locations),

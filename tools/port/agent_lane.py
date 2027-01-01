@@ -22,7 +22,7 @@ SESSION = "eb-lanes"
 LOCK = threading.Lock()
 MERGE = threading.Lock()
 RECIPES = "port/recipes.json"
-B_HOME = Path.home() / ".codex-b"
+LANES = ("free", "codex", "opencode")
 
 
 def contracts():
@@ -41,7 +41,7 @@ def contracts():
         key = sha256(repr((rule, games)).encode()).hexdigest()
         for game in games:
             result[blockers[game, rule.start]] = dict(id=key, inputs=rule.inputs, outputs=rule.outputs,
-                                                       prompt=rule.prompt(""))
+                                                       prompt=rule.prompt(""), local=rule.local_answer())
     return result
 
 
@@ -65,9 +65,12 @@ def claim(db, lane, cards, now, known=None):
             key = card["blocker"]
             if key not in known:
                 continue
+            if bool(known[key].get("local")) != (lane == "local"):
+                continue
             db.execute("insert or ignore into cards(id,lane,state) values(?,?,'ready')", (key, lane))
-            row = db.execute("update cards set state='running' where id=? and lane=? and state='ready' "
-                             "and due<=? returning failures,reason", (key, lane, now)).fetchone()
+            row = db.execute("update cards set state='running',lane=? where id=? and "
+                             "(lane=? or (lane='escalate' and ?!='free')) and state='ready' "
+                             "and due<=? returning failures,reason", (lane, key, lane, lane, now)).fetchone()
             if row:
                 return card, *row
 
@@ -78,9 +81,11 @@ def finish(db, key, reason, delay=0, revision=None):
                    "when ? is not null then 'merged' when failures+?>=3 then 'parked' else 'ready' end "
                    "where id=?", (int(not delay and not revision), reason[:400], time.time()+delay,
                                   revision, revision, int(not delay and not revision), key))
+        if not delay and not revision and reason != "refused":
+            db.execute("update cards set lane='escalate' where id=? and lane='free' and state='ready'", (key,))
 
 
-def status(db, known=None):
+def status(db, known=None, *, publish=True):
     with LOCK:
         path = ROOT / "STATUS.md"
         head = path.read_text().split("## Account lanes")[0] if path.exists() else "# Routine batch"
@@ -92,7 +97,7 @@ def status(db, known=None):
             supported = sum(json.loads(line)["blocker"] in known for line in cards)
             lines += ["", f"{supported} cards with verification contracts, "
                       f"{len(cards)-supported} analysis-only cards excluded from premium lanes."]
-        for lane in ("codex", "opencode"):
+        for lane in ("local", *LANES, "escalate"):
             lines += ["", "### "+lane, ""]
             account = db.execute("select due,reason from accounts where lane=?", (lane,)).fetchone()
             if account and account[0] > time.time():
@@ -102,6 +107,8 @@ def status(db, known=None):
                 if state == "ready" and known is not None and key not in known:
                     state = "excluded from premium queue"
                 lines.append(f"- {key} | {state} | {failures} failures | {reason or ''}")
+        if not publish:
+            return "\n".join(lines)
         tmp = path.with_suffix(".lanes.tmp")
         tmp.write_text("\n".join(lines)+"\n")
         tmp.replace(path)
@@ -112,12 +119,27 @@ def git(*args, cwd=ROOT):
                                    text=True, stderr=subprocess.PIPE).strip()
 
 
+def provision(tree):
+    """Mirror only the local host harness dependencies, never a prebuilt test.so."""
+    usr = ROOT / "build/usr"
+    if (usr / "include/mgba/core/core.h").exists():
+        (tree / "build").mkdir(exist_ok=True)
+        (tree / "build/usr").symlink_to(usr.resolve(), target_is_directory=True)
+
+
+def check_harness(tree):
+    subprocess.run(["make", "build/test.so"], cwd=tree, check=True, timeout=120)
+    subprocess.run([sys.executable, "-c", "import ctypes; ctypes.CDLL('./build/test.so')"],
+                   cwd=tree, check=True, timeout=30)
+
+
 @contextmanager
 def checkout(base):
     with TemporaryDirectory(prefix="eb-card-") as tmp:
         tree = Path(tmp) / "tree"
         git("worktree", "add", "--detach", "-q", str(tree), base)
         try:
+            provision(tree)
             for name in ("tools/bin", "build/inputs/EarthBound (USA).sfc", "build/inputs/Mother 1+2 (Japan).gba",
                          "build/Patches070326.zip", "build/tebc-start.jpg"):
                 src, dst = ROOT / name, tree / name
@@ -205,9 +227,12 @@ def integrate(base, key, answer, before, log):
                 if not current < merged or not after <= merged:
                     raise ValueError("coverage loss during merge")
                 revision = git("rev-parse", "HEAD", cwd=merge)
-                for name in ("replay.sqlite", "task-cards.jsonl"):
+                for name in ("replay.sqlite", "task-cards.jsonl", "routines.tsv", "STATUS.md"):
+                    source = merge / name if name == "STATUS.md" else merge / "build/routine-batch" / name
+                    if not source.exists() and name in ("routines.tsv", "STATUS.md"):
+                        continue
                     tmp = OUT / (name+".new")
-                    shutil.copyfile(merge / "build/routine-batch" / name, tmp)
+                    shutil.copyfile(source, tmp)
                 (OUT / "merging").write_text(revision)
                 git("update-ref", "refs/heads/"+BRANCH, revision, parent)
                 complete_merge()
@@ -219,10 +244,10 @@ def complete_merge():
     if journal.exists():
         with LOCK:
             if journal.read_text() == git("rev-parse", BRANCH):
-                for name in ("replay.sqlite", "task-cards.jsonl"):
+                for name in ("replay.sqlite", "task-cards.jsonl", "routines.tsv", "STATUS.md"):
                     tmp = OUT / (name+".new")
                     if tmp.exists():
-                        tmp.replace(OUT / name)
+                        tmp.replace((ROOT if name == "STATUS.md" else OUT) / name)
             journal.unlink()
 
 
@@ -236,6 +261,8 @@ def budget(db, lane, model, home):
     row = db.execute("select due from accounts where lane=?", (lane,)).fetchone()
     if row and row[0] > now:
         return row[0]
+    if model in workers.FREE:
+        return 0
     fallback = 0
     for window, cap, _ in workers.usage(db, model, now):
         if cap <= 0:
@@ -248,7 +275,7 @@ def budget(db, lane, model, home):
     if home:
         live = routine_limits.live(workers.codex.CLI, home, now)
         if live is not None:
-            return live
+            return max(live, fallback)
     return fallback
 
 
@@ -270,7 +297,19 @@ def call(db, lane, model, prompt, home):
 def attempt(db, lane, item, home, models):
     card, failures, diagnostic = item
     blocker = card["blocker"]
-    model = models[2 if failures >= 2 else 1]
+    if lane == "free":
+        now = time.time()
+        cooling = dict(db.execute("select lane,due from accounts where due>?", (now,)))
+        ready = [m for m in models if m not in cooling]
+        if not ready:
+            due = min(cooling[m] for m in models)
+            pause(db, lane, due, "free routes unavailable")
+            finish(db, blocker, "free routes unavailable", max(1, due-now))
+            return
+        model = min(ready, key=lambda m: db.execute(
+            "select count(*) from calls where model=?", (m,)).fetchone()[0])
+    else:
+        model = models[2 if failures >= 2 else 1]
     due = budget(db, lane, model, home)
     if due > time.time():
         pause(db, lane, due, "reserve or fallback cap")
@@ -286,13 +325,12 @@ def attempt(db, lane, item, home, models):
     prompt = contract["prompt"]
     if diagnostic:
         prompt += "\nPrevious result: "+diagnostic
-    with checkout(base) as tree:
-        state, detail = call(db, lane, model, prompt, home)
-        if git("status", "--porcelain", cwd=tree):
-            raise ValueError("unexpected worker diff")
+    # request() already creates an isolated, restricted worker worktree.
+    state, detail = call(db, lane, model, prompt, home)
     if state in ("limit", "timeout", "transient", "disabled"):
         delay = float(detail) if state != "disabled" else 900
-        pause(db, lane, time.time()+delay, state)
+        route = model if lane == "free" and state != "limit" else lane
+        pause(db, route, time.time()+delay, state)
         finish(db, blocker, state, delay)
         return
     if state != "answer":
@@ -307,43 +345,10 @@ def attempt(db, lane, item, home, models):
     finish(db, blocker, "verified", revision=revision)
 
 
-def notes(stop):
-    folder = ROOT / "build/notes"
-    folder.mkdir(exist_ok=True)
-    while not stop.is_set():
-        with LOCK:
-            cards = [json.loads(line) for line in (OUT / "task-cards.jsonl").read_text().splitlines()]
-            known = json.loads((OUT / "contracts.json").read_text())
-        for model in workers.FREE:
-            if stop.is_set():
-                return
-            for card in cards:
-                key = card["blocker"]
-                path = folder / (sha256((key+model).encode()).hexdigest()+".txt")
-                if path.exists():
-                    continue
-                contract = known.get(key)
-                prompt = contract["prompt"] if contract else "Give a bounded analysis in 100 words. "+key
-                try:
-                    state, answer = request("notes", model, prompt, None)
-                    if state == "answer":
-                        if contract:
-                            obj = json.loads(answer)
-                            if not isinstance(obj, dict) or set(obj) != set(contract["outputs"]):
-                                break
-                            for value in obj.values():
-                                batch.engineering_rules.expression(value, contract["inputs"])
-                        path.write_text(key+"\n"+answer[:8192])
-                except (ValueError, OSError, RuntimeError, workers.TemporaryFailure, subprocess.SubprocessError):
-                    pass
-                break
-        stop.wait(900)
-
-
 def loop(lane, once, stop):
     db = connect()
-    home = workers.codex.HOME if lane == "codex" else B_HOME if B_HOME.is_dir() else None
-    models = workers.CODEX if home else workers.GPT
+    home = workers.codex.HOME if lane == "codex" else None
+    models = {"free": workers.FREE, "codex": workers.CODEX, "opencode": workers.GPT}[lane]
     while not stop.is_set():
         with LOCK:
             cards = [json.loads(line) for line in (OUT / "task-cards.jsonl").read_text().splitlines()]
@@ -355,32 +360,21 @@ def loop(lane, once, stop):
             print(lane, "claimed", item[0]["blocker"], flush=True)
             try:
                 attempt(db, lane, item, home, models)
-            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError,
-                    workers.TemporaryFailure) as exc:
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
+                stop.set()
+                finish(db, item[0]["blocker"], "infrastructure: "+type(exc).__name__, delay=60)
+                raise
+            except workers.TemporaryFailure:
+                pause(db, lane, time.time()+120, "transport error")
+                finish(db, item[0]["blocker"], "transport error", delay=120)
+            except (ValueError, RuntimeError) as exc:
                 reason = type(exc).__name__
-                if isinstance(exc, subprocess.CalledProcessError):
-                    reason = "merge conflict" if "cherry-pick" in exc.cmd else "failed gate: "+str(exc.cmd[0])
-                elif isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
+                if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
                     reason = str(exc)[:400]
                 finish(db, item[0]["blocker"], reason)
             state, reason = db.execute("select state,reason from cards where id=?",
                                        (item[0]["blocker"],)).fetchone()
             print(lane, state, reason, flush=True)
-        if item and not once:
-            row = db.execute("select reason from cards where id=? and state='parked'",
-                             (item[0]["blocker"],)).fetchone()
-            if row and budget(db, lane, models[0], home) <= time.time():
-                try:
-                    state, result = call(db, lane, models[0], "Summarize this failed card log in one sentence. "
-                                         +item[0]["blocker"]+" "+row[0], home)
-                    if state == "answer":
-                        folder = ROOT / "build/notes"
-                        folder.mkdir(exist_ok=True)
-                        (folder / f"{lane}-{time.time_ns()}.txt").write_text(result[:2048])
-                    elif state == "limit":
-                        pause(db, lane, time.time()+result, state)
-                except (OSError, RuntimeError, workers.TemporaryFailure, subprocess.SubprocessError):
-                    pass
         status(db)
         if once:
             return
@@ -393,28 +387,86 @@ def recover(db):
         db.execute("update calls set outcome='interrupted' where outcome='running'")
 
 
+def import_history(db, path):
+    """Bring forward rolling reservations without opening the old manifest for writing."""
+    if not path.is_file():
+        return
+    with sqlite3.connect(path.as_uri()+"?mode=ro", uri=True) as old, db:
+        if not old.execute("select 1 from sqlite_master where name='calls'").fetchone():
+            return
+        for model, started, outcome in old.execute(
+                "select model,started,outcome from calls where started>?", (time.time()-604800,)):
+            lane = "codex" if model in workers.CODEX else "opencode" if model in workers.GPT else "free"
+            db.execute("insert into calls select ?,?,0,?,? where not exists "
+                       "(select 1 from calls where model=? and started=?)",
+                       (model, lane, started, outcome, model, started))
+        if old.execute("select 1 from sqlite_master where name='models'").fetchone():
+            for model, due in old.execute("select model,until from models where until>?", (time.time(),)):
+                lane = "codex" if model in workers.CODEX else "opencode" if model in workers.GPT else "free"
+                db.execute("insert into accounts values(?,?,'prior cooldown') on conflict(lane) "
+                           "do update set due=max(due,excluded.due)", (lane, due))
+
+
 def pending_contracts():
     accepted = json.loads(git("show", BRANCH+":"+RECIPES))
     return {k: row for k, row in contracts().items() if row["id"] not in accepted}
 
 
-def dry_run():
+def migrate(db):
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).parent
+    for folder in {OUT, common / "build/routine-batch"}:
+        import_history(db, folder / "manifest.sqlite")
+        hold = folder / "codex-not-before"
+        if hold.exists():
+            with db:
+                db.execute("insert into accounts values('codex',?,'manual hold') on conflict(lane) "
+                           "do update set due=max(due,excluded.due)", (int(hold.read_text()),))
+
+
+def dry_run(*, preview_history=False):
     db = connect(memory=True)
     path = OUT / "lanes.sqlite"
     if path.exists():
         with sqlite3.connect(path.as_uri()+"?mode=ro", uri=True) as source:
             source.backup(db)
+    if preview_history:
+        migrate(db)
     known = pending_contracts()
     cards = [json.loads(line) for line in (OUT / "task-cards.jsonl").read_text().splitlines()]
     count = sum(card["blocker"] in known for card in cards)
     print(f"{count}/{len(cards)} supported, {len(cards)-count} excluded from premium lanes")
     now = time.time()
-    for lane in ("codex", "opencode"):
+    for lane in ("local", "codex", "opencode", "free"):
         if db.execute("select 1 from accounts where lane=? and due>?", (lane, now)).fetchone():
             print(lane, "cooling down")
             continue
         item = claim(db, lane, cards, now, known)
         print(lane, item[0]["blocker"] if item else "no eligible card")
+
+
+def doctor():
+    """No model calls. Exercise the same private checkout used by integration."""
+    base = git("rev-parse", BRANCH)
+    if git("diff", "--name-only", "HEAD", base, "--", "tools", "Makefile", "port", ":(exclude)port/recipes.json"):
+        raise RuntimeError("automation code differs from integration; synchronize before starting")
+    with checkout(base) as tree:
+        check_harness(tree)
+    print("Private mGBA harness built and loaded", flush=True)
+
+
+def local_pass(db, pending):
+    while True:
+        cards = [json.loads(line) for line in (OUT / "task-cards.jsonl").read_text().splitlines()]
+        item = claim(db, "local", cards, time.time(), pending)
+        if not item:
+            return
+        key = item[0]["blocker"]
+        contract = pending[key]
+        print("local verification:", key, flush=True)
+        revision = integrate(git("rev-parse", BRANCH), contract["id"], contract["local"],
+                             verified(ROOT), OUT / "local.log")
+        finish(db, key, "verified", revision=revision)
+        del pending[key]
 
 
 def run(once):
@@ -424,18 +476,19 @@ def run(once):
         complete_merge()
         if "branch refs/heads/"+BRANCH in git("worktree", "list", "--porcelain"):
             raise RuntimeError("detach the integration checkout before starting lanes")
+        doctor()
         verified(ROOT)
         pending = pending_contracts()
+        db = connect()
+        migrate(db)
+        recover(db)
+        local_pass(db, pending)
         tmp = OUT / "contracts.tmp"
         tmp.write_text(json.dumps(pending))
         tmp.replace(OUT / "contracts.json")
-        db = connect()
-        recover(db)
         stop = threading.Event()
         with ThreadPoolExecutor(3) as pool:
-            jobs = [pool.submit(loop, lane, once, stop) for lane in ("codex", "opencode")]
-            if not once:
-                jobs.append(pool.submit(notes, stop))
+            jobs = [pool.submit(loop, lane, once, stop) for lane in LANES]
             try:
                 while not all(job.done() for job in jobs):
                     for job in jobs:
@@ -448,30 +501,38 @@ def run(once):
                 stop.set()
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("start", "stop", "status", "once", "run", "dry-run"))
-    action = parser.parse_args().action
+    parser.add_argument("action", choices=("start", "resume", "stop", "status", "once", "run", "dry-run", "doctor"))
+    action = parser.parse_args(argv).action
     dedicated = ROOT.with_name(ROOT.name+"-automation")
     if ("worktree "+str(dedicated)) in git("worktree", "list", "--porcelain").splitlines():
         print(f"Using lane state in {dedicated}", flush=True)
         os.chdir(dedicated)
-        os.execv(sys.executable, [sys.executable, "-m", "tools.port.agent_lane", action])
+        if action not in ("status", "stop") and git("rev-parse", "HEAD", cwd=dedicated) != git("rev-parse", "HEAD"):
+            raise RuntimeError("automation checkout is stale; synchronize it before starting")
+        os.execv(sys.executable, [sys.executable, "-m", "tools.port.automation", action])
     OUT.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = str(ROOT / "build/usr/bin")+os.pathsep+os.environ["PATH"]
-    if action == "dry-run":
-        dry_run()
-    elif action == "start":
+    if action not in ("status", "stop", "dry-run"):
+        lib = ROOT / "build/usr/lib" / subprocess.check_output(["cc", "-dumpmachine"], text=True).strip()
+        if lib.is_dir():
+            os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [str(lib), os.getenv("LD_LIBRARY_PATH")]))
+    if action == "doctor":
+        doctor()
+        dry_run(preview_history=True)
+    elif action == "dry-run":
+        dry_run(preview_history=True)
+    elif action in ("start", "resume"):
         subprocess.run(["tmux", "new-session", "-d", "-s", SESSION, "-c", str(ROOT),
-                        sys.executable, "-m", "tools.port.agent_lane", "run"], check=True)
+                        sys.executable, "-m", "tools.port.routine_service"], check=True)
         print("Lane log:", OUT / "lanes.log")
     elif action == "stop":
         subprocess.run(["tmux", "send-keys", "-t", SESSION, "C-c"], check=True)
     elif action == "status":
         running = subprocess.run(["tmux", "has-session", "-t", SESSION], stderr=subprocess.DEVNULL)
         print("running" if not running.returncode else "stopped")
-        status(connect(), pending_contracts() if running.returncode else None)
-        print((ROOT / "STATUS.md").read_text().split("## Account lanes")[-1])
+        print(status(connect(), pending_contracts() if running.returncode else None, publish=False))
     else:
         if action == "run":
             with (OUT / "lanes.log").open("a") as log:
@@ -482,6 +543,10 @@ def main():
             run(action == "once")
         except KeyboardInterrupt:
             print(time.ctime(), "account lanes stopped", flush=True)
+        except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError):
+            import traceback
+            traceback.print_exc()
+            raise SystemExit(2)
 
 
 if __name__ == "__main__":

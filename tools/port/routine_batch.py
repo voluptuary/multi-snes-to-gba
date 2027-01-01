@@ -695,6 +695,11 @@ def main():
     for option in ("preflight", "inventory", "run", "resume", "replay", "self-test"):
         mode.add_argument("--"+option, action="store_true")
     args = parser.parse_args()
+    if args.agents or args.continuous:
+        if not (args.run or args.resume):
+            parser.error("offline checks never dispatch agents")
+        from tools.port.automation import main as automate
+        return automate(["run" if args.continuous else "once"])
     if args.self_test:
         rows = workers.self_test_routes()
         ok = True
@@ -714,7 +719,6 @@ def main():
     flock(lock, LOCK_EX | LOCK_NB)
     db = None
     try:
-        initial = watch_key() if args.continuous else None
         images = dict(verified_images())
         plans, candidates = {}, {}
         engineering = None
@@ -812,45 +816,13 @@ def main():
                    status_path=OUT / "inventory-status.md")
             print(f"Inventory status: {OUT / 'inventory-status.md'} (STATUS.md unchanged)", flush=True)
             return
-        if args.agents:
-            checkpoint(db)
-            workers.setup(db, worker_worktree)
-            hold = OUT / "codex-not-before"
-            if hold.exists():
-                with db:
-                    until = int(hold.read_text())
-                    db.executemany("update models set until=max(until,?) where model=?",
-                                   [(until, model) for model in workers.CODEX])
-        if args.continuous:
-            db.execute("create table if not exists watch_state(initial text)")
-            if args.resume:
-                row = db.execute("select initial from watch_state").fetchone()
-                if row:
-                    initial = row[0]
-            with db:
-                db.execute("delete from watch_state")
-                db.execute("insert into watch_state values(?)", (initial,))
-        refresh = (lambda force=False: refresh_if_changed(db, initial, force)) if args.continuous else None
-        # Run both controls and one request per lane before long scalar sweeps.
-        # Further work is multiplexed with the ordinary simplification queue.
         if engineering:
             engineering.replay()
-            for _ in range(0 if args.replay else 8):
-                if not engineering.turn()[0]:
-                    break
-            # An answer must reach verification before the full compiler
-            # sweep, even when the eighth turn ended just after a response.
             engineering.settle_verification()
         for game, image in images.items():
             process(db, ref, game, image, plans[game][0], plans[game][2])
         routine_blocked = db.execute("select count(*) from routines where status='blocked'").fetchone()[0]
-        if args.agents:
-            failed = agent_dispatch(db, ref, images, plans, worker_worktree, bounded, probe, publish,
-                                    git, report, engineering, refresh)
-        else:
-            failed = db.execute("select count(*) from routines where status='failed'").fetchone()[0]
-        if engineering:
-            engineering.refresh_once(refresh)
+        failed = db.execute("select count(*) from routines where status='failed'").fetchone()[0]
         if args.replay and not failed:
             stage = path.with_suffix(".tmp")
             stage.unlink(missing_ok=True)
@@ -860,11 +832,9 @@ def main():
             finally:
                 snapshot.close()
             stage.replace(path)
-        if args.continuous:
-            watch(db, initial, failed)
         report(db, f"Eligible queue finished; {failed} failed or blocked; "
                f"{routine_blocked} routines blocked by unverified dependencies. "
-               "See `build/routine-batch/manifest.sqlite`.")
+               f"See `build/routine-batch/{path.name}`.")
         return bool(failed)
     except (Exception, KeyboardInterrupt) as error:
         note = f"Stopped: {type(error).__name__}: {error}"

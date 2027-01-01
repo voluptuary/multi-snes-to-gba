@@ -11,6 +11,62 @@ from tools.port import agent_lane as lanes
 
 
 class LaneTest(unittest.TestCase):
+    def test_free_answers_use_same_integration_and_escalate_only_on_failure(self):
+        item = lanes.claim(self.db, "free", self.cards, 0)
+        with patch.object(lanes, "git", return_value="base"), patch.object(lanes, "verified",
+                return_value={1}), patch.object(lanes, "request", return_value=("answer", '{"a":"a"}')), \
+                patch.object(lanes, "integrate", return_value="rev") as gate:
+            lanes.attempt(self.db, "free", item, None, lanes.workers.FREE)
+            gate.assert_called_once_with("base", "3", {"a": "a"}, {1}, self.root/"free.log")
+        lanes.claim(self.db, "free", self.cards, 0)
+        lanes.finish(self.db, "2", "limit", delay=30)
+        self.assertIsNone(lanes.claim(self.db, "codex", [self.cards[1]], 10**12))
+        lanes.finish(self.db, "2", "bad output")
+        self.assertEqual(lanes.claim(self.db, "opencode", self.cards, 10**12)[1], 1)
+
+    def test_legacy_budget_migration_is_idempotent_and_live_cannot_raise_caps(self):
+        import time
+        path = self.root/"legacy.sqlite"
+        now = time.time()
+        model = lanes.workers.CODEX[0]
+        with sqlite3.connect(path) as old:
+            old.execute("create table calls(model,started,outcome)")
+            old.execute("insert into calls values(?,?,'running')", (model, now))
+        for _ in range(2):
+            lanes.import_history(self.db, path)
+        self.assertEqual(self.db.execute("select count(*) from calls").fetchone(), (1,))
+        with patch.object(lanes.workers, "usage", return_value=[(18000, 1, [])]), \
+                patch.object(lanes.routine_limits, "live", return_value=0):
+            self.assertEqual(lanes.budget(self.db, "codex", model, self.root), now+18000)
+
+    def test_local_contract_never_spends_a_call(self):
+        known = {"3": dict(id="x", local={"a":"a"})}
+        self.assertIsNone(lanes.claim(self.db, "free", self.cards, 0, known))
+        (self.root/"task-cards.jsonl").write_text(json.dumps(self.cards[2]))
+        with patch.object(lanes, "git"), patch.object(lanes, "verified"), \
+                patch.object(lanes, "integrate", return_value="rev"), patch.object(lanes, "request") as cli:
+            lanes.local_pass(self.db, known)
+            cli.assert_not_called()
+        self.assertEqual(self.db.execute("select revision from cards").fetchone(), ("rev",))
+
+    def test_private_harness_provision(self):
+        header = self.root/"build/usr/include/mgba/core/core.h"
+        header.parent.mkdir(parents=True)
+        header.touch()
+        tree = self.root/"private"
+        tree.mkdir()
+        with patch.object(lanes, "ROOT", self.root):
+            lanes.provision(tree)
+        self.assertTrue((tree/header.relative_to(self.root)).samefile(header))
+        self.assertFalse((tree/"build/test.so").exists())
+
+    def test_legacy_agent_commands_use_one_runner(self):
+        import sys
+        with patch.object(sys, "argv", ["batch", "--run", "--agents", "--continuous"]), \
+                patch("tools.port.automation.main") as runner:
+            lanes.batch.main()
+            runner.assert_called_once_with(["run"])
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)

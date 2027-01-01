@@ -15,9 +15,9 @@ python3 -m unittest discover -s tools/port -t . -p 'test_*.py'
 ```
 
 ## Batch
-Routine batch is stopped until task 7/manual restart is confirmed.
-Manifest backup: `build/routine-batch/pre-patch.sqlite`.
-Before restarting after a `tools/` change, stop the batch first; use `--refresh`.
+Use `python3 -m tools.port.automation status` for live state. One scheduler
+owns the queue. Stop it before changing tools, synchronize the automation
+worktree, then run `doctor` and `resume`. See [operations](docs/routine-batch.md).
 
 ## Active assignments
 - Manual handoff: [HANDOFF.md](HANDOFF.md) is IDLE (no worker assignment).

@@ -313,3 +313,7 @@ $C0:AE56	eb_both_leaf_c0ae56_probe	16	16	$7E	$C0	verified
 $C0:B65F	eb_both_leaf_c0b65f_probe	16	16	$7E	$C0	verified
 $C1:AD0A	eb_both_leaf_c1ad0a_probe	16	16	$7E	$C1	verified
 $C2:EACF	eb_both_leaf_c2eacf_probe	16	16	$7E	$C2	verified
+# Isolated packed byte probes only. STZ run: X=0..31, M8 exit, NVZC preserved.
+$F9:0CAB	eb_ebbr_rule_f90cab_probe	8	16	$7E	$F9	verified
+# Paired stores: M16 exit, N/Z from final byte ORA, V/C and high B preserved.
+$F3:B60C	eb_ebgsb_rule_f3b60c_probe	16	16	$7E	$F3	verified

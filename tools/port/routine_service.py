@@ -1,6 +1,5 @@
-"""Supervise one continuous local batch. Explicit stops and gate failures are final."""
+"""Crash monitor for the unified automation worker. No scheduling or model calls."""
 import argparse
-from fcntl import flock, LOCK_EX, LOCK_NB
 import os
 from pathlib import Path
 import signal
@@ -17,12 +16,9 @@ def supervise(refresh=False, engineering=False):
     failures = []
     refreshed = refresh
     while True:
-        mode = "--resume" if not refresh and (OUT / "manifest.sqlite").exists() else "--run"
+        mode = "--resume" if not refresh and (failures or (OUT / "lanes.sqlite").exists()) else "--run"
         refresh = False  # Subsequent crash recovery must resume, not reset jobs.
-        command = [sys.executable, "-u", "-m", "tools.port.routine_batch",
-                   mode, "--agents", "--continuous"]
-        if engineering:
-            command.append("--engineering")
+        command = [sys.executable, "-u", "-m", "tools.port.automation", mode]
         proc = subprocess.Popen(command, cwd=ROOT, start_new_session=True)
         try:
             code = proc.wait()
@@ -59,31 +55,22 @@ def stop(*_):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refresh", action="store_true",
-                        help="rebuild inventory once after tool changes; retain quotas and cache")
+                        help="compatibility flag; startup always rediscovers contracts")
     parser.add_argument("--engineering", action="store_true",
-                        help="include verified compiler and hardware proposal lanes")
+                        help="compatibility flag; engineering is always enabled")
     parser.add_argument("--self-test", action="store_true",
-                        help="make one small real call per worker route, then exit")
+                        help="report the replacement diagnostic commands")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = str(ROOT / "build/usr/bin")+os.pathsep+os.environ["PATH"]
-    with (OUT / "service.lock").open("a") as lock:
-        flock(lock, LOCK_EX | LOCK_NB)
-        if args.self_test:
-            from tools.port import routine_workers as workers
-            rows = workers.self_test_routes()
-            ok = True
-            for route, passed, detail in rows:
-                status = "PASS" if passed else "FAIL"
-                print(f"{status} {route}: {detail}", flush=True)
-                ok = ok and passed
-            return 0 if ok else 1
-        signal.signal(signal.SIGTERM, stop)
-        signal.signal(signal.SIGHUP, stop)
-        try:
-            return supervise(args.refresh, args.engineering)
-        except KeyboardInterrupt:
-            return 130
+    if args.self_test:
+        raise SystemExit("Use automation doctor for offline checks; routine_batch --self-test makes real calls")
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGHUP, stop)
+    try:
+        return supervise(args.refresh, args.engineering)
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":
