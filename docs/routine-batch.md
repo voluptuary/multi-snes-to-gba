@@ -33,7 +33,10 @@ Keep this process separate from manual work in `HANDOFF.md`.
 
 ## Continuous service
 
-`EB_PROBE_WORKERS` sets the local process pool size (default 3, range 1–16).
+`EB_PROBE_WORKERS` sets the process pool size (default CPU count capped at 16,
+range 1–16). Successful probes are cached under `build/routine-batch/probe-cache`
+by image, generated units, harness and toolchain. Corrupt entries are misses.
+Preflight and engineering controls run independently of the cache.
 Ready probes run in private directories. The coordinator publishes verified
 results and unlocks callers. Probe reports refresh every five seconds during
 active scheduling and at sweep completion. Engineering can overlap one
@@ -45,8 +48,11 @@ Per account, rolling five-hour / weekly caps are Luna low 50/500, Terra
 medium 10/50 and Astra low 2/10. Override with EB_LUNA_18000 or
 EB_LUNA_604800 for OpenCode and EB_CODEX_LUNA_18000 or EB_CODEX_LUNA_604800
 for Codex. Substitute TERRA or ASTRA as needed. Zero disables that route.
-Quota cools only the affected account. Failure or refusal consumes the tier.
-STATUS.md shows local reservations and next expiry, independent of provider limits.
+Codex reads both windows with `account/rateLimits/read`. Set
+`EB_RESERVE_PERCENT` to change the 15% reserve. At the reserve the lane
+waits until reset. The caps apply when readings are missing or stale and
+for OpenCode OAuth, which has no Codex device session. Refusals do not
+consume local quota. Zero caps still disable a route.
 
 The optional `routine_service` watches for eligible work and changed inputs.
 Run one service for the shared checkout. It owns the SQLite manifest and build
@@ -57,6 +63,49 @@ For service flags, limits, and routing, inspect
 `python3 -m tools.port.routine_service --help` and
 `tools/port/routine_workers.py`. Never place credentials in this document
 or a worker prompt.
+
+On a tools-only mismatch the batch backs up SQLite to `stale-*.sqlite`
+and signals the supervisor to rebuild once. Other gate errors stop it.
+Export a stopped snapshot with `python3 -m tools.port.export_recipes SNAPSHOT`.
+Review the JSON before updating `port/recipes.json`. Only matching contract IDs
+are replayed. Each expression goes through the trusted renderer and both
+positive and negative comparisons. A changed manual HANDOFF.md gets a new
+claim. Repeating identical content will not dispatch again, even after a crash.
+
+## Account lanes
+
+Use a clean automation checkout with no other batch active, local inputs as
+listed in README, and a local `auto/integration` branch. Keep that branch
+free of checkouts so Git can advance it safely. From a detached checkout
+of that revision, initialize the cartridge links and coverage once.
+
+```sh
+export PATH="$PWD/build/usr/bin:$PATH"
+make collection-check
+python3 -m tools.port.routine_batch --replay
+python3 -m tools.port.agent_lane start
+python3 -m tools.port.agent_lane status
+python3 -m tools.port.agent_lane stop
+```
+
+The tmux session is `eb-lanes`. Use `once` instead of `start` for one card
+per ready lane. After reboot run `start` again. Claims, reservations, delays
+and parked reasons persist in `build/routine-batch/lanes.sqlite`. Interrupted
+cards stay with their account. The second lane uses OpenCode OAuth unless
+`~/.codex-b` exists, in which case it uses that Codex home.
+
+Terra takes the first two attempts and Astra the third. Luna summarizes
+parked failures in continuous mode. The three free models return bounded
+proposals or analysis notes under `build/notes`. Only declarations for
+recognized contracts can change the recipe file. Other blockers receive
+analysis and require engineering work to add a safe ABI. The scheduler
+accepts no worker patches, test edits or comparison changes.
+
+Private worktrees hold the inputs. Worker CLIs receive only a restricted
+proposal directory and prompt. The scheduler compares complete isolated
+address sets, runs the gates again on a serialized cherry-pick with
+`collection-check`, then advances only the local integration ref. Inspect
+the lane logs under `build/routine-batch` and merge that ref yourself.
 
 Isolated Thumb comparisons establish only routine-level coverage. They do not
 establish linked gameplay or full-game fidelity. `make collection-check`

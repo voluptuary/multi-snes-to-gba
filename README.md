@@ -50,9 +50,9 @@ The development collection build needs:
 - Local defaults are `build/inputs/EarthBound (USA).sfc` and
   `build/Patches070326.zip`. Set `EARTHBOUND` or `TEBC_PATCHES` to use other
   local paths.
-- `TEBC_PASSWORD` or `build/tebc-start.jpg` for the launcher splash art.
-  `TEBC_PASSWORD` is the password for the encrypted `tebc-start.jpg` entry in
-  the patch archive; keep it out of version control.
+- `build/inputs/Mother 1+2 (Japan).gba` for selector artwork and packaging only.
+- `build/tebc-start.jpg` as a separate launcher splash file. The patch ZIP
+  does not contain this image.
 
 System dependencies (WSL2 Ubuntu 24.04):
 
