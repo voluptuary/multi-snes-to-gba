@@ -70,6 +70,16 @@ pairs are verified in the current replay. Discovery and rank changes do
 not count. A new deterministic contract can reclaim an inactive model
 card without removing call history, account holds or failure counts.
 
+The nested-call target requires all 235 fixed cards and zero dynamic
+gaps containing a nested call. A mixed card counts once. A supported
+sibling sharing a blocker key does not remove a rejected entry from
+the gap report. Without the fixed cohort file there is no success verdict.
+
+`EB_PROBE_WORKERS` also limits concurrent engineering comparisons.
+Each title runs in a private directory with its own source and control
+builds. The parent publishes in recipe order after all titles for that
+recipe pass. Use one worker to run comparisons serially.
+
 Local packed-byte, bounded list, byte-selector and composed caller rules run
 before model calls.
 List probes accept negative heads or one node at offset 0..31 with a negative
@@ -217,6 +227,35 @@ over the caller and its private callees, binds the box and tile columns
 from the applicable patch, and rejects a busy row queue before mutation.
 The isolated watchdogs are 60,000 Thumb instructions and 12 SNES frames.
 No live UI, timing or linked coverage is implied.
+
+Row erase ($C43739) and scroll ($C437B8) use eight selectors and four
+records. Width is 1..8, height is 2, 4 or 6, and the 96-byte tile window
+starts at $3000. The mask helper receives only the patch's classification
+and bit-mask columns. The erase helper receives no ROM columns. Both
+helpers update the caller's private copy before it commits the result.
+
+The $C2F0D1 probe accepts lists of zero through eight indices in 1..32.
+It reads the word at offset 28 of each 94-byte row, then calls $C2EFFD
+with a mapped index in 1..32. The helper uses the patch-specific
+five-byte table. The comparison includes the first truncation above 32.
+
+The command ring ($C0ABE0) tests all command bytes and eight cursors.
+Only command zero writes $2143. Other commands update the ring and
+toggle byte. The $C0AC01 and $C0AC0C probes check the single port
+writes directly. For $C0AFCD, indices 0..9 select four byte columns.
+Compare the adjacent WRAM bytes and both ordered writes to $2130 and
+$2131. These are source register events, not sound or display output.
+
+For $C097DC and $C099DD the action table must contain the entry and
+the indexed JSR at $C0952B must use M16/X16. The host binds a 16-byte
+script window at $7E:3000 and Y in 0..12. $C09D03 pops an even byte
+offset from 0..138 or reports a negative free head. $C099DD inserts
+the node after a distinct active offset and consumes two script bytes
+even on failure. EBBR $C097DC consumes one more byte on either path.
+EBGSB $C097DC instead updates a word and clears a companion field
+for selectors 0..7. Compare the whole bound arrays, including unselected
+nodes, on both paths. $C10C72 forwards to the checked position caller
+only after both REP instructions and the return ABI are established.
 
 The descriptor probes compare the queue path only. At $C0865F inside
 the wrappers, check D=0, DBR=0 and M16/X16. Relocate the shim arguments

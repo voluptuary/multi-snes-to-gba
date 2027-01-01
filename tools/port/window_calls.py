@@ -27,13 +27,16 @@ class Plan:
 
     @property
     def columns(self):
+        if self.kind in ("sprite_cost", "sprite_budget"):
+            costs = ((self.table, 162, 0, 162, 1),)
+            return costs if self.kind == "sprite_cost" else costs + ((0xd59589,94,28,2,33),)
         # Only host bindings contain table bytes. A recipe and its generated
         # source carry column geometry, never extracted game content.
         if self.kind == "save_init":
             return ((0xef0591,24,0,24,1),)
         if self.kind == "flag_read":
             return ((0xc4562f,10,0,10,1),)
-        if self.kind in ("tile_mask","tile_release"):
+        if self.kind in ("tile_mask","tile_release","scroll","erase_current"):
             return ((0xc43915,1026,0,1026,1),(0xc44ad7,32,0,32,1))
         if self.kind == "measure":
             return ((0xc3f054,12,0,4,4),)
@@ -75,6 +78,12 @@ class Plan:
 
     def invalid(self):
         words = (0x5aa5,)*len(self.slots)
+        if self.kind == "sprite_budget":
+            for count, last in ((9,1), (8,0), (8,33)):
+                bad = list(words)
+                start = self.slots.index(0x9f8a)
+                bad[start:start+9] = [count, *([1]*7), last]
+                yield 0, 0, tuple(bad)
         for lo, hi in self.bounds:
             for a in (lo-1, hi+1):
                 if 0 <= a <= 65535:
@@ -87,6 +96,14 @@ class Plan:
             yield 0x3000, 30, words
         if self.kind in ("tiles", "erase"):
             yield 0, 3, words
+        if self.kind in ("scroll", "erase_current"):
+            _, _, valid = self.sample(0, 0, 0, words)
+            for addr, value in ((0x865a, 9), (0x865c, 7), (0x8660, 3)):
+                if self.kind == "scroll" and addr == 0x8660:
+                    continue
+                bad = list(valid)
+                bad[self.slots.index(addr)] = value
+                yield 0, 0, tuple(bad)
         if self.kind == "equip_update":
             yield 1, 15, words
         if self.kind == "select":
@@ -145,8 +162,13 @@ class Plan:
             j = self.slots.index(base)
             w[j] = (w[j] & ~(255 << shift)) | (value << shift)
 
+        if self.kind == "sprite_budget":
+            put(0x9f8a, row%9)
+            for i in range(8):
+                put(0x9f8c+2*i, 1+(row//9 + (i if n&1 else 0))%32)
         if self.kind in ("pointer", "record", "export", "import", "length", "position",
-                         "tiles", "erase", "highlight", "cursor", "move", "measure"):
+                         "tiles", "erase", "highlight", "cursor", "move", "measure",
+                         "scroll", "erase_current"):
             selector, record = row % 8, row//8 % 4
             for i in range(8):
                 value = (record+i-selector) % 4
@@ -154,7 +176,7 @@ class Plan:
                     byte(0x88e4+i, value)
                 else:
                     put(0x88e4+2*i, value)
-            if self.kind in ("position", "erase"):
+            if self.kind in ("position", "erase", "scroll", "erase_current"):
                 a = selector
             elif self.kind == "import":
                 a = 0x9c8a
@@ -175,13 +197,20 @@ class Plan:
                 a = selector if row & 32 else 0
                 head = 65535 if row >= 64 else selector
                 put(0x867b+82*record, head)
-            if self.kind in ("tiles", "erase", "highlight"):
+            if self.kind in ("tiles", "erase", "highlight", "scroll", "erase_current"):
                 base = 0x8650+82*record
                 width = 1+row%8
                 put(base+10, width)
                 put(base+53, 0x3000)
                 x = row//8 % 3
-                if self.kind == "tiles":
+                if self.kind in ("scroll", "erase_current"):
+                    x = row//32
+                    put(base+12, 2*(1+x))
+                    put(base+16, x)
+                    for i in range(2*width):
+                        put(0x3000+2*i+(4*x*width if self.kind == "erase_current" else 0),
+                            (0, 64, 65, 1023, 65535)[(n+i)%5])
+                elif self.kind == "tiles":
                     a = row%width
                     put(0x3000+4*x*width+2*a, (65,79,64,65535)[row%4])
                 elif self.kind == "highlight":
@@ -404,7 +433,12 @@ def domain(code, helpers):
     windows, bounds = [], []
     cases = 1024
     sentinel = ("CMP", "immm", 65535) in ops
-    if not helpers and not indexed and {0xa1,0xa3,0x200,0x2b} <= values and len(code) == 18:
+    if not helpers and not indexed and {0xf10741,0xe94c0f} & values and ops[0] == ("DEC","imp",0):
+        kind, bounds = "sprite_cost", [(1,32)]
+    elif helpers == {"scalar","nested:sprite_cost"} and indexed == {0x9f8c} and (
+            {0x9f8a,0xd59589,94,32} <= values):
+        kind, windows, cases = "sprite_budget", [(0x9f8c,16)], 9*32*16
+    elif not helpers and not indexed and {0xa1,0xa3,0x200,0x2b} <= values and len(code) == 18:
         kind, cases = "reserve", 2048
     elif not helpers and {0x5d58,0x116a,24,30,0x7fff} <= values and indexed == {0}:
         kind, windows = "unflag", [(0x119a,12)]
@@ -542,6 +576,10 @@ def domain(code, helpers):
         elif {0xc3f054,0xc3f056,0xb4ce} <= values and 21 in indexed:
             kind, bounds, cases = "measure", [(0,16)], 2176
             windows.append((0x3000,18))
+        elif {"nested:tile_mask", "nested:erase"} <= helpers and {0x8685,0x865a,0} <= indexed:
+            kind = "scroll" if 0x865c in indexed else "erase_current"
+            bounds, cases = [(0,7)], 8*4*3*16
+            windows.append((0x3000, 96))
         elif 0x8685 in indexed and 0x865a in indexed and 0 in indexed:
             kind, bounds = "erase", [(0,7)]
             windows.append((0x3000, 96))
@@ -744,6 +782,10 @@ def emit_transfer(emit, index, windows, frame, reject, kind):
 def nested_helpers(ops):
     """Admissible child layouts for one additional level of window calls."""
     values = {v for _, _, v in ops}
+    if {0x9f8a,0x9f8c,0xd59589} <= values:
+        return {"sprite_cost"}
+    if {0x8685,0x865a,0xc44af7,0xc436d7} <= values:
+        return {"tile_mask","erase"}
     if 0x7f7900 in values and 0x7800 in values:
         return {"delta"}
     if 0x3ff in values and 0x40 in values and len(ops) == 7:
@@ -909,7 +951,12 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
         if len(tables) != 1 or not tables <= {0xf68211,0xd57b68}:
             raise UnsupportedLeaf("ambiguous eligibility table")
         table = tables.pop()
-    if kind == "search":
+    if kind == "sprite_cost":
+        tables = {v for _, op, mode, v in code if (op, mode) == ("LDA","abslx")}
+        if len(tables) != 1 or not tables <= {0xf10741,0xe94c0f} or leaf.ret != "RTS":
+            raise UnsupportedLeaf("ambiguous sprite cost table")
+        table = tables.pop()
+    if kind in ("search", "sprite_budget"):
         table = next(iter(nested.values())).table
     plan = Plan(kind, slots, packed, sentinel, cases, bounds, table)
     if poll is not None:
@@ -917,7 +964,7 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
             raise UnsupportedLeaf("unbound poll visits")
         plan = poll_contracts.ClearPlan(kind,slots,packed,sentinel,cases,bounds,
                                         pad=poll.pad,pad_entry=poll.pad_entry)
-    if any(sub.columns != plan.columns for sub in nested.values()):
+    if any(sub.columns != plan.columns[:len(sub.columns)] for sub in nested.values()):
         raise UnsupportedLeaf("nested constant layout")
     index = {v+j: 2*i+j for i, v in enumerate(slots) for j in range(2)}
     lines = []
@@ -957,6 +1004,19 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
         emit(f"const uint8_t *header=save+8192; uint32_t start=first*{record}u;")
     emit(f"uint16_t w[{count}];")
     emit(f"for (unsigned i=0; i<{count}; ++i) w[i]=out[i+3];")
+    if kind == "sprite_budget":
+        start = slots.index(0x9f8a)
+        emit(f"if (w[{start}]>8u) {reject}")
+        emit(f"for (unsigned i=0; i<w[{start}]; ++i) "
+             f"if (!w[{start+1}+i] || w[{start+1}+i]>32u) {reject}")
+    if kind in ("scroll", "erase_current"):
+        selector = f"((uint8_t*)(w+{slots.index(0x88e4)}))[first]" if packed else f"w[{slots.index(0x88e4)}+first]"
+        emit(f"uint16_t id={selector}; if (id>=4u) {reject}")
+        emit(f"uint16_t *r=w+{slots.index(0x8650)}+41*id;")
+        emit(f"if (!r[5] || r[5]>8 || r[6]<2 || r[6]>6 || (r[6]&1) || "
+             f"(((uint8_t*)r)[53]|(((uint8_t*)r)[54]<<8))!=0x3000) {reject}")
+        if kind == "erase_current":
+            emit(f"if (r[8]>=r[6]/2u) {reject}")
     if kind == "reset_rows":
         emit(f"if (w[{slots.index(0x9e2b)}]) {reject}")
     if kind == "row_clear":
@@ -1039,7 +1099,7 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
                     if (code[i+1][1:3] != ("LDY","dp") or code[i+2][1:] != ("REP","imm8",32)
                             or code[i+1][0] in targets):
                         raise UnsupportedLeaf("unproven M8 helper exit")
-                size = sum(span*rows//2 for _, _, _, span, rows in plan.columns)
+                size = sum(span*rows//2 for _, _, _, span, rows in nested[target].columns)
                 emit_nested(emit, target, args, slots, size, PROBE_D-frame, reject)
                 continue
             if abi == "copy":
@@ -1230,6 +1290,10 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
             for base, stride, start, span, rows in plan.columns:
                 if val == base:
                     if width == 16:
+                        if kind == "sprite_budget" and val == 0xd59589:
+                            emit(f"if (x>32u*94u+28u || x%94u!=28u) {reject}")
+                            emit(f"b=out[{offset//2}+x/94u];")
+                            break
                         if kind == "eligible":
                             emit(f"if (x>=768u || x%12u!=2u) {reject}")
                             emit(f"b=out[{3+count}+x/12u];")

@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.port.native_calls import CallGraph
+from tools.port import action_contracts
 from tools.port import (poll_contracts, queue_contracts, record_contracts, record_open, sprite_contracts, stream_contracts,
                         stride_contracts, window_calls)
 from tools.port.native_leaf import UnsupportedLeaf, lower, scalar_code
@@ -75,7 +76,16 @@ class Rule:
             ins[1:3] == ("STZ", "absx") for ins in self.instructions[:-1])
 
     def local_answer(self):
-        """Only for the packed stores admitted by recognize(); still run all gates."""
+        ops = tuple(row[1:] for row in self.instructions)
+        if not self.m8 and ops == (("SEP","imm8",32), ("LDA","immm",87),
+                ("STA","absl",0x2143), ("REP","imm8",48), ("RTL","imp",0)):
+            return dict(a="(a&65280)|87", x="x", y="y", p="p&65", e0="87")
+        if not self.m8 and ops == (("SEP","imm8",32), ("ORA","abs",0x1acb),
+                ("STA","absl",0x2141), ("LDA","immm",128), ("EOR","abs",0x1acb),
+                ("STA","abs",0x1acb), ("REP","imm8",48), ("RTL","imp",0)):
+            return dict(a="(a&65280)|((w0^128)&255)", x="x", y="y",
+                        p="(p&65)|((w0^128)&128)|(2 if (w0&255)==128 else 0)",
+                        w0="w0^128", e0="(a|w0)&255")
         if self.exit_m8:
             stores = len(self.instructions)-1
             words = {f"w{i}": "0" if 2*i+1 < stores else f"w{i}&65280"
@@ -441,6 +451,85 @@ class DualIndexRule(WindowRule):
     """Both index widths, with REP normalizing X and Y at entry."""
 
 
+@dataclass(frozen=True)
+class PortPlan(window_calls.Plan):
+    @property
+    def columns(self):
+        if self.kind == "color_ports":
+            return tuple((base,10,0,10,1) for base in (0xc0aff1,0xc0affc,0xc0b006,0xc0b010))
+        return ()
+
+    def sample(self, n, a, x, inputs):
+        if self.kind == "color_ports":
+            return n//16, x, inputs
+        row = n//16
+        cursor, command = divmod(row, 256)
+        return (a&0xff00)|command, x, ((inputs[0]&0xff00)|cursor, *inputs[1:])
+
+    def invalid(self):
+        if self.kind == "color_ports":
+            yield 10, 0, (0,)
+        else:
+            yield 1, 0, (8,0,0,0,0,0)
+
+
+def port_rule(calls, address, size):
+    if calls.contracts[address] != {("JSL",False,False)}:
+        raise UnsupportedLeaf("port entry")
+    if address == 0xc0afcd:
+        plan = PortPlan("color_ports",(0x1a,),False,False,160,((0,9),))
+        ops = [("TAX","imp",0), ("SEP","imm8",32)]
+        for col, dest in zip(plan.columns, (0x1a,0x1b,0x2130,0x2131)):
+            ops.extend([("LDA","abslx",col[0]), ("STA","abs" if dest<256 else "absl",dest)])
+        ops.extend([("REP","imm8",32), ("RTL","imp",0)])
+        body = """
+{
+    if (first>9u) return 65535u;
+    (void)second;
+    const uint8_t *t=(const uint8_t*)(out+4)+first;
+    uint16_t a=t[30];
+    out[0]=first; out[1]=third;
+    out[2]=(out[2]&65u)|(a&128u)|(!a<<1);
+    out[3]=t[0]|(t[10]<<8);
+    out[24]=t[20]; out[25]=a;
+    return a;
+}
+"""
+    else:
+        plan = PortPlan("command_ring",(0xca,0x1ac2,0x1ac4,0x1ac6,0x1ac8,0x1aca),
+                        False,False,8*256*16,())
+        ops = [("SEP","imm8",48), ("CMP","immm",0), ("BEQ","rel8",27),
+               ("LDX","abs",0xca), ("ORA","abs",0x1aca), ("STA","absx",0x1ac2),
+               ("TXA","imp",0), ("INC","imp",0), ("AND","immm",7), ("STA","abs",0xca),
+               ("LDA","immm",128), ("EOR","abs",0x1aca), ("STA","abs",0x1aca),
+               ("REP","imm8",48), ("RTL","imp",0), ("SEP","imm8",32),
+               ("LDA","immm",87), ("STA","absl",0x2143), ("REP","imm8",48), ("RTL","imp",0)]
+        body = """
+{
+    uint16_t x=second&255u, a=87;
+    if (first&255u) {
+        x=out[3]&255u;
+        if (x>7u) return 65535u;
+        ((uint8_t*)(out+4))[x]=first|out[8];
+        out[3]=(out[3]&65280u)|((x+1)&7u);
+        out[8]^=128u; a=out[8]&255u;
+    } else out[9]=87;
+    out[0]=x; out[1]=third&255u;
+    out[2]=(out[2]&64u)|1u|(a&128u)|(!a<<1);
+    a|=first&65280u;
+    return a;
+}
+"""
+    code,end = queue_contracts.path(calls,address,ops)
+    if end != address+size:
+        raise UnsupportedLeaf("port extent")
+    effects = tuple((pc,v) for pc,op,mode,v in code if (op,mode)==("STA","absl"))
+    rule = WindowRule(address,"RTL",False,tuple(code),tuple((v,False) for v in plan.slots),
+                      effects,layout=plan)
+    body = rule.signature+body
+    return replace(rule,digest=sha256(body.encode()).hexdigest(),body=body)
+
+
 def sprite_rule(calls, address, size, edges):
     plan, code, sites = sprite_contracts.recognize(calls,address,size,edges)
     cls = {sprite_contracts.CLEAR:DualWindowRule,
@@ -501,14 +590,7 @@ def action_rule(calls, address, edges):
     """Prove the indexed short-call ABI without inventing a direct JSR site."""
     if address >> 16 != 0xc0 or calls.contracts.get(address) or len(edges) != 1:
         raise UnsupportedLeaf("action root")
-    dispatch = calls.insns.get(0x952b)
-    if not dispatch or dispatch.m or dispatch.x:
-        raise UnsupportedLeaf("action dispatch widths")
-    queue_contracts.path(calls, 0xc09529, [
-        ("ASL","imp",0), ("TAX","imp",0), ("JSR","absindx",0x9558)])
-    if not any(calls.image[pos:pos+2] == (address & 65535).to_bytes(2, "little")
-               for pos in range(0x9558, 0x95e2, 2)):
-        raise UnsupportedLeaf("missing action table entry")
+    action_contracts.dispatch(calls,address)
     child, = edges
     if child >> 16 != address >> 16:
         raise UnsupportedLeaf("action child bank")
@@ -572,6 +654,21 @@ def window_rule(calls, address, size, edges):
     sites = tuple(sorted(calls.edges[address].items()))
     if {target for _, target in sites} != set(edges):
         raise UnsupportedLeaf("window extent or ABI")
+    if size == 7 and leaf.entry_m == (16,) and leaf.ret == "RTL" and len(sites) == 1:
+        target = sites[0][1]
+        code, _ = queue_contracts.path(calls, address, [
+            ("REP","imm8",49), ("JSL","absl",target), ("RTL","imp",0)])
+        child = calls.scan(target)
+        if child.ret != "RTL" or child.entry_m != (16,) or len(child.exits) != 1:
+            raise UnsupportedLeaf("forwarded window ABI")
+        queue_contracts.path(calls, target, [("REP","imm8",49)])
+        layout, short, body = window_calls.compile_window(calls, child)
+        if short or layout.kind != "move":
+            raise UnsupportedLeaf("forwarded window layout")
+        body = body.replace(f"rule_{target:06x}", f"rule_{address:06x}")
+        return WindowRule(address, leaf.ret, False, tuple(code),
+                          tuple((v, False) for v in layout.slots), sites=sites, layout=layout,
+                          digest=sha256(body.encode()).hexdigest(), body=body)
     if fragments is None and not sites and size in (18,30):
         plan, effects, body = poll_contracts.vblank_wait(calls, leaf)
         return DualWindowRule(address, leaf.ret, False, tuple(window_calls.decode(calls.image, leaf)),
@@ -721,6 +818,22 @@ def discover(image, graph, rows, rejected=None):
     for address, size, _, edges, _, status, _ in rows:
         if status not in ("untested", "needs framework"):
             continue
+        if size and address in (action_contracts.POP, action_contracts.INSERT, action_contracts.ACTION):
+            try:
+                plan,code,sites = action_contracts.recognize(calls,address,size,json.loads(edges))
+                rule = WindowRule(address,"RTS",False,code,tuple((v,False) for v in plan.slots),
+                                  sites=sites,layout=plan)
+                body = action_contracts.emit(plan,rule.signature)
+                yield replace(rule,digest=sha256(body.encode()).hexdigest(),body=body)
+                continue
+            except UnsupportedLeaf:
+                pass
+        if address in (0xc0abe0,0xc0afcd) and edges == "[]":
+            try:
+                yield port_rule(calls,address,size)
+                continue
+            except UnsupportedLeaf:
+                pass
         if address in record_open.DIGESTS:
             try:
                 yield open_rule(calls,address,size,json.loads(edges))
@@ -868,6 +981,8 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
             instruction_limit = 100000
         if rule.layout.kind == "tile_release":
             instruction_limit = 32000
+        if rule.layout.kind in ("scroll", "erase_current"):
+            instruction_limit = 240000
         if isinstance(rule.layout, sprite_contracts.SpritePlan):
             instruction_limit = 40000
         if isinstance(rule.layout, stream_contracts.StreamPlan):
@@ -945,6 +1060,9 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
                 a, x, inputs = rule.layout.sample(n, a, x, inputs)
             if isinstance(rule, WindowRule) and rule.layout.kind == "search":
                 y = n//16 % 64
+            if isinstance(rule, WindowRule) and isinstance(rule.layout, action_contracts.ActionPlan):
+                if rule.layout.kind != "action_pop":
+                    y = n//16 % 13
             if isinstance(rule, WindowRule) and rule.layout.kind == "sprite_emit":
                 y = (0, 32, 224, 240, 65535)[n%5]
             if entry_x8:
@@ -970,14 +1088,17 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
             if bank_zero and rule.layout.kind == "row_clear":
                 visits = int(inputs[rule.layout.slots.index(0x89ca)] != 65535)
             after = invoke(a, x, y, p, visits=visits, return_frames=return_frames)
-            if bool(after["m8"]) != rule.exit_m8 or tuple((pc, addr) for pc, addr, _ in events) != rule.effects:
+            effects = rule.effects
+            if isinstance(rule, WindowRule) and rule.layout.kind == "command_ring" and a&255:
+                effects = ()
+            if bool(after["m8"]) != rule.exit_m8 or tuple((pc, addr) for pc, addr, _ in events) != effects:
                 raise ProbeError(f"{game} {name}: source contract changed: {after}, events={events}")
             expected = (after["a"], after["x"], after["y"], after["p"] & 0xc3,
                         *(int.from_bytes(ram[pos:pos+2], "little") for pos in locations),
                         *(unpack("<4096H", save) if with_sram else ()),
-                        *constants, *(value for _, _, value in events))
+                        *constants, *(value for _, _, value in events), *((0xbeef,)*(len(rule.effects)-len(events))))
             native_y = y | 256 if shift and rule.m8 else y
-            actual = native_result(machine, name, a, x, native_y, inputs+constants+(0xbeef,)*len(events),
+            actual = native_result(machine, name, a, x, native_y, inputs+constants+(0xbeef,)*len(rule.effects),
                                    PROBE_D, p, instruction_limit=instruction_limit)
             if actual != expected:
                 j = next(k for k, pair in enumerate(zip(expected, actual)) if pair[0] != pair[1])

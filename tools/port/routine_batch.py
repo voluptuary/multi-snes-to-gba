@@ -521,6 +521,13 @@ def load_recipe_units(db, game, image, transfers):
     return out
 
 
+def probe_workers():
+    count = int(os.environ.get("EB_PROBE_WORKERS", str(min(16, os.cpu_count() or 1))))
+    if not 1 <= count <= 16:
+        raise ValueError("EB_PROBE_WORKERS must be 1..16")
+    return count
+
+
 def process(db, ref, game, image, units, transfers):
     units = units | {row.name: (row, row.emit(), ()) for row in transfers.values()}
     recipe_units = load_recipe_units(db, game, image, transfers)
@@ -536,9 +543,7 @@ def process(db, ref, game, image, units, transfers):
     states = {addr: state for addr, _, state in rows}
     pending = {addr: json.loads(calls) for addr, calls, state in rows
                if state in ("pending", "running", "cooldown")}
-    count = int(os.environ.get("EB_PROBE_WORKERS", str(min(16, os.cpu_count() or 1))))
-    if not 1 <= count <= 16:
-        raise ValueError("EB_PROBE_WORKERS must be 1..16")
+    count = probe_workers()
     active = {}
     retry = {}
     last_report = -float("inf")
@@ -689,7 +694,7 @@ def main():
             print(f"Inventory status: {OUT / 'inventory-status.md'} (STATUS.md unchanged)", flush=True)
             return
         if engineering:
-            engineering.replay()
+            engineering.replay(workers=probe_workers())
         for game, image in images.items():
             process(db, ref, game, image, plans[game][0], plans[game][2])
         routine_blocked = db.execute("select count(*) from routines where status='blocked'").fetchone()[0]

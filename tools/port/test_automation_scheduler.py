@@ -102,6 +102,24 @@ class LaneTest(unittest.TestCase):
         self.assertEqual(rows[0]["cause"], "nested calls")
         self.assertEqual(self.db.execute("select count(*) from cards").fetchone(), (0,))
 
+    def test_mixed_gap_survives_a_known_sibling_and_complete_cohort(self):
+        (self.root/"task-cards.jsonl").write_text(json.dumps(self.cards[2]))
+        (self.root/"nested-cohort.jsonl").write_text("\n".join(
+            json.dumps(dict(blocker=str(i), cause="nested calls",
+                            entries=[["ebbr", f"${0xc00000+i:06X}", "nested calls"]]))
+            for i in range(235)))
+        def inventory(gaps):
+            gaps["3"].extend([("ebbr", "$C12345", "nested calls"),
+                              ("ebgsb", "$C12345", "ambiguous or missing caller")])
+            return {"3": {"local": {"a": "a"}}}
+        with patch.object(lanes, "pending_contracts", side_effect=inventory), \
+                patch.object(lanes, "verified", return_value={("ebbr",0xc00000+i) for i in range(235)}), \
+                patch("builtins.print") as report:
+            lanes.audit_contracts(publish=True)
+            report.assert_any_call("Dynamic nested-call gaps: 1 including 1 mixed")
+            report.assert_any_call("Nested-call target:", "open")
+        self.assertEqual(len(json.loads((self.root/"contract-gaps.jsonl").read_text())["entries"]), 2)
+
     def test_free_answers_use_same_integration_and_escalate_only_on_failure(self):
         item = lanes.claim(self.db, "free", self.cards, 0)
         with patch.object(lanes, "git", return_value="base"), patch.object(lanes, "verified",

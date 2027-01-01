@@ -80,5 +80,22 @@ plus one mixed-cause card. Not deployed.
 
 Individual probes on each patch passed $C104EE (880) and $C10F40 (528),
 including corrupted controls.
-Do not add these to replay coverage until the dependency sweep passes.
 337 unit tests passed with the record-open and clear probes enabled.
+
+The record dependency sweep reached 449 isolated pairs with no losses.
+The row, budget and port sweep reached 463. The action and forwarding
+sweep (build/action-results) retained all 463 and reached 471. Relative
+to the deployed 305 baseline, 110 recipes gained 166 pairs with 427,952
+comparisons and 166 rejected controls. Both $C097DC action variants
+verified. EBBR advances Y by three even when allocation fails.
+
+Post-replay audit: 92/235 fixed cards verified, 143 remaining. There
+are 327 dynamic nested-call gaps, zero mixed. The target remains open.
+Both patches have mutual calls between $C1196A and $C186B1 and among
+$C216DB, $C228F8 and $C229BB. Neither group has a verified bounded
+recursive contract. Keep dependency checks in force.
+
+343 unit tests, make, contracts, byte-identical resets and the cartridge
+check passed. File menu and menu probe reports matched 3,759 and 1,410
+frames respectively, including 1,486 event/state fields checked on each
+link. The new isolated probes add no linked gameplay claims.

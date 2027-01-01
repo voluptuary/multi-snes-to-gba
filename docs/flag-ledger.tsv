@@ -540,3 +540,22 @@ $F9:0581	eb_ebbr_rule_f90581_probe	16	16	$7E	$F9	verified
 # Open returns C set. Clear returns C set on $FFFF, clear otherwise.
 $C1:04EE	eb_both_rule_c104ee_probe	16	16	$7E	$C1	verified
 $C1:0F40	eb_both_rule_c10f40_probe	16	16	$7E	$C1	verified
+# Isolated D=$1D00. Ring CMP sets C, command stores preserve V and
+# set NZ from the final byte. Direct ports preserve CV, NZ from A low.
+$C0:ABE0	eb_both_rule_c0abe0_probe	16	16	$7E	$C0	verified
+$C0:AC01	eb_both_rule_c0ac01_probe	16	16	$7E	$C0	verified
+$C0:AC0C	eb_both_rule_c0ac0c_probe	16	16	$7E	$C0	verified
+$C0:AFCD	eb_both_rule_c0afcd_probe	16	16	$7E	$C0	verified
+# Pop sets C on empty, NZ from head or successor. Insert and action
+# finish with INY (NZ clear), preserve V and return allocation C.
+# EBGSB action instead clears C by shifting the byte selector.
+$C0:9D03	eb_both_rule_c09d03_probe	16	16	$7E	$C0	verified
+$C0:99DD	eb_both_rule_c099dd_probe	16	16	$7E	$C0	verified
+$C0:97DC	eb_ebbr_rule_c097dc_probe	16	16	$7E	$C0	verified
+$C0:97DC	eb_ebgsb_rule_c097dc_probe	16	16	$7E	$C0	verified
+# Forwarder inherits $C438A5 NVZC. Budget and both row operations
+# end with PLD clearing NZ, C set by final compare, V clear.
+$C1:0C72	eb_both_rule_c10c72_probe	16	16	$7E	$C1	verified
+$C2:F0D1	eb_both_rule_c2f0d1_probe	16	16	$7E	$C2	verified
+$C4:3739	eb_both_rule_c43739_probe	16	16	$7E	$C4	verified
+$C4:37B8	eb_both_rule_c437b8_probe	16	16	$7E	$C4	verified

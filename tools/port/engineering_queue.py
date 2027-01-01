@@ -1,6 +1,10 @@
 """Publish and replay accepted bounded engineering recipes."""
+from concurrent.futures import ProcessPoolExecutor
 from hashlib import sha256
 import json
+import multiprocessing
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from tools.port import engineering_rules as rules
 
@@ -39,8 +43,21 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
                        preconditions="Empty queues, no fade or DMA, callback inhibited.")
         if rule.layout.kind == "action":
             abi.update(dispatch="$C0952B", preconditions="Even D+$88 in 0..58; isolated RTS probe.")
+        if rule.layout.kind in ("action_insert", "action_long", "action_pair"):
+            abi.update(dispatch="$C0952B", preconditions="Y in 0..12, script at $7E:3000. "
+                       "Pair selector 0..7 or distinct even list offsets 0..138 and negative empty head.")
+        if rule.layout.kind == "action_pop":
+            abi.update(preconditions="Negative free head or even offset in 0..138.")
         if rule.layout.kind == "reserve":
             abi.update(preconditions="Immediate successful allocation only; no interrupt-dependent retry.")
+        if rule.layout.kind == "command_ring":
+            abi.update(preconditions="Nonzero command requires an 8-slot cursor in 0..7.",
+                       writes_when="Only when the low byte of A is zero.")
+        if rule.layout.kind in ("scroll", "erase_current"):
+            abi.update(preconditions="Four records, width 1..8, height 2/4/6, tile base $3000. "
+                       "Current row must fit for erase.")
+        if rule.layout.kind == "sprite_budget":
+            abi.update(preconditions="At most eight indices in 1..32. Mapped cost indices in 1..32.")
         if rule.layout.kind == "measure":
             abi.update(indirect_columns="Four 130-byte windows from the four bound font pointers.")
         if rule.layout.kind in ("poll", "delay", "row_clear"):
@@ -73,6 +90,18 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
     return commit
 
 
+def init_comparisons(images, bounded):
+    global comparison_inputs
+    comparison_inputs = images, bounded
+
+
+def compare_title(game, rule, code, answer):
+    images, bounded = comparison_inputs
+    with TemporaryDirectory(prefix="eb-comparison-") as tmp:
+        return bounded(120, rules.verify_with_controls, Path(tmp), game,
+                       images[game], rule, code, answer)
+
+
 class Engineering:
     """Replay accepted bounded recipes through the source comparison only."""
     def __init__(self, db, ref, images, candidates, worktree, bounded, git, report):
@@ -99,7 +128,7 @@ class Engineering:
             if set(self.tasks) != {k for k, in db.execute("select id from engineering")}:
                 raise RuntimeError("engineering inventory changed; refresh required")
 
-    def verify(self, key, rule, games, answer):
+    def verify(self, key, rule, games, answer, pending=None):
         code = rule.render(answer)
         evidence = {}
         title = f"{rule.lane} ${rule.start:06X}"
@@ -108,8 +137,11 @@ class Engineering:
         revision, error = "", ""
         with self.worktree(parent) as folder:
             for game in games:
-                state, result = self.bounded(120, rules.verify_with_controls, folder, game,
-                                             self.images[game], rule, code, answer)
+                if pending is None:
+                    state, result = self.bounded(120, rules.verify_with_controls, folder, game,
+                                                 self.images[game], rule, code, answer)
+                else:
+                    state, result = pending[game].result()
                 if state != "verified":
                     raise RuntimeError(f"{title} verification infrastructure {state}: {result}")
                 ok, detail = result
@@ -136,7 +168,25 @@ class Engineering:
         if error:
             raise RuntimeError(f"{title} recipe comparison failed: {error}")
 
-    def replay(self):
-        for key, answer in self.db.execute("select id,answer from recipes order by id").fetchall():
-            if key in self.tasks:
+    def replay(self, workers=1):
+        jobs = [(key, answer) for key, answer in self.db.execute("select id,answer from recipes order by id")
+                if key in self.tasks]
+        if workers == 1 or not jobs:
+            for key, answer in jobs:
                 self.verify(key, *self.tasks[key], answer)
+            return
+        with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork"),
+                                 initializer=init_comparisons, initargs=(self.images, self.bounded)) as pool:
+            pending = {}
+            try:
+                for key, answer in jobs:
+                    rule, games = self.tasks[key]
+                    code = rule.render(answer)
+                    pending[key] = {game: pool.submit(compare_title, game, rule, code, answer)
+                                    for game in games}
+                for key, answer in jobs:
+                    self.verify(key, *self.tasks[key], answer, pending.pop(key))
+            finally:
+                for group in pending.values():
+                    for future in group.values():
+                        future.cancel()

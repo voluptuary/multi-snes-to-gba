@@ -1,16 +1,19 @@
 """Synthetic HiROM call graphs. No game inputs, emulators or ARM tools."""
 from ctypes import CDLL, POINTER, c_uint16
+from hashlib import sha256
 import json
 from pathlib import Path
 from subprocess import run
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
 from tools.disasm.hirom import offset, trace
-from tools.port import engineering_rules as rules
+from tools.port import action_contracts, engineering_rules as rules
 from tools.port import poll_contracts, queue_contracts, sprite_contracts, stream_contracts
 from tools.port import record_contracts as records
+from tools.port import record_open
 from tools.port import stride_contracts as strides
 from tools.port import window_calls as windows
 from tools.port.native_calls import CallGraph
@@ -30,6 +33,108 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_action_empty_pool_skips_both_writes_but_consumes_bank_byte(self):
+        s = action_contracts
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        for kind, advance in (("action_insert",2), ("action_long",3)):
+            plan = s.ActionPlan(kind,s.NODES,False,True,0,())
+            with TemporaryDirectory() as tmp:
+                so = Path(tmp)/"action.so"
+                run(["cc","-shared","-fPIC","-Wall","-Wextra","-Werror","-x","c","-o",so,"-"],
+                    input="#include <stdint.h>\n"+s.emit(plan,sig),text=True,check=True)
+                call = CDLL(str(so)).test
+                call.restype = c_uint16
+                call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+                _,_,words = plan.sample(70*16,0,0,[0x5555]*len(s.NODES))
+                data = [0x1d00,0xbeef,0xc3,*words]
+                out = (c_uint16*len(data))(*data)
+                self.assertEqual(call(123,456,5,out),123)
+                data[:3] = [456,5+advance,0x41]
+                data[6] = 5
+                self.assertEqual(list(out),data)
+
+    def test_command_ring_wrap_and_conditional_write(self):
+        address = 0xc0abe0
+        calls = SimpleNamespace(contracts={address: {("JSL", False, False)}})
+        with patch.object(queue_contracts, "path", return_value=(
+                [(0xc0ac05, "STA", "absl", 0x2143)], address+44)):
+            rule = rules.port_rule(calls, address, 44)
+            with self.assertRaises(UnsupportedLeaf):
+                rules.port_rule(calls, address, 43)
+        self.assertEqual(rule.effects, ((0xc0ac05, 0x2143),))
+        with TemporaryDirectory() as tmp:
+            library = Path(tmp)/"ring.so"
+            run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-x", "c", "-o", library, "-"],
+                input="#include <stdint.h>\n"+rule.body, text=True, check=True)
+            call = CDLL(str(library)).rule_c0abe0
+            call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+            call.restype = c_uint16
+            data = [0x1d00,0xbeef,0xc3,0x5507,1,2,3,4,0x6780,0xbeef]
+            out = (c_uint16*10)(*data)
+            self.assertEqual(call(0xab12,0x4567,0x89ab,out), 0xab00)
+            self.assertEqual(list(out), [7,0xab,0x43,0x5500,1,2,3,0x9204,0x6700,0xbeef])
+            out[3] = 8
+            before = list(out)
+            self.assertEqual(call(1,0,0,out), 65535)
+            self.assertEqual(list(out), before)
+            self.assertEqual(call(0xab00,0x4567,0x89ab,out), 0xab57)
+            self.assertEqual(list(out), [0x67,0xab,0x41,*before[3:9],87])
+
+    def test_record_digest_includes_private_helpers(self):
+        r = record_open
+        for address, size in ((r.OPEN, 671), (r.CLEAR, 99)):
+            spans = r.SPANS + (r.EXTRA if address == r.OPEN else ())
+            image = bytearray(0x50000)
+            calls = SimpleNamespace(image=image, insns={}, contracts={address: {("JSR", False, False)}})
+            digest = sha256(bytes(size + sum(n for _, n in spans))).hexdigest()
+            with patch.dict(r.DIGESTS, {address: (digest, "")}):
+                with self.assertRaisesRegex(UnsupportedLeaf, "record decode"):
+                    r.recognize(calls, address, size, [])
+                for helper, length in spans:
+                    last = helper - 0xc00000 + length - 1
+                    image[last] = 1
+                    with self.assertRaisesRegex(UnsupportedLeaf, "unproven record dependency"):
+                        r.recognize(calls, address, size, [])
+                    image[last] = 0
+
+    def test_record_rejections_and_successful_sentinel_returns(self):
+        r = record_open
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        for packed in (False, True):
+            for kind in ("open_record", "clear_record"):
+                plan = r.RecordPlan(kind, r.SLOTS, packed, True, 0, ())
+                with self.subTest(kind=kind, packed=packed), TemporaryDirectory() as tmp:
+                    so = Path(tmp)/"record.so"
+                    run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                         "-x", "c", "-o", so, "-"], input="#include <stdint.h>\n"+r.emit(plan, sig),
+                        text=True, check=True)
+                    call = CDLL(str(so)).test
+                    call.restype = c_uint16
+                    call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+                    table_words = sum(span*count//2 for _, _, _, span, count in plan.columns)
+
+                    def invoke(a, words):
+                        data = [0x1d00, 0xbeef, 0xc3, *words, *([0]*table_words)]
+                        out = (c_uint16*len(data))(*data)
+                        self.assertEqual(call(a, 17, 23, out), 65535)
+                        return data, list(out)
+
+                    for a, _, words in plan.invalid():
+                        before, after = invoke(a, words)
+                        self.assertEqual(after, before)
+                    opening = kind == "open_record"
+                    a, _, words = plan.sample(16*11*(4 if opening else 2), 0, 0, [0]*len(r.SLOTS))
+                    before, after = invoke(a, words)
+                    if opening:
+                        self.assertEqual(after[:3], [7*82, 82, 1])
+                        self.assertEqual(after[3+r.SLOTS.index(0x1d00-24)], 8)
+                        self.assertEqual(after[3+r.SLOTS.index(0x1d00-8)], 65535)
+                        start = 3+r.SLOTS.index(0xb0)
+                        self.assertEqual(after[start:], before[start:])
+                    else:
+                        self.assertEqual(after[:3], [17, 23, 1])
+                        self.assertEqual(after[3:], before[3:])
+
     def test_stream_overlap_and_late_failures_preserve_whole_frame(self):
         s = stream_contracts
         plan = s.StreamPlan("expand",s.SLOTS,False,False,0,())

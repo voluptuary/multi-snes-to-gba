@@ -179,6 +179,41 @@ class Publishing(TestCase):
 
 
 class RecipeReplay(TestCase):
+    def test_parallel_replay_checks_both_titles_before_serial_publication(self):
+        import sqlite3
+        from unittest.mock import Mock
+
+        def compare(seconds, operation, folder, game, image, rule, code, answer):
+            self.assertEqual(image, game.encode())
+            self.assertEqual(code, rule.render(answer))
+            self.assertIs(operation, rules.verify_with_controls)
+            if game == "ebgsb" and rule.start == failing:
+                return "verified", (False, "second title mismatch")
+            return "verified", (True, (512, "a"*64, [], "negative rejected"))
+
+        @contextmanager
+        def worktree(_parent):
+            with TemporaryDirectory() as tmp:
+                yield Path(tmp)
+
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        images = {game: game.encode() for game in ("ebbr", "ebgsb")}
+        candidates = {addr: rules.Rule(addr, "RTL", False, ()) for addr in (0xc09907,0xc09909)}
+        replay = queue.Engineering(db, "ref", images, {g: candidates for g in images},
+                                   worktree, compare, Mock(return_value="parent"), Mock())
+        first, second = sorted(replay.tasks)
+        failing = replay.tasks[second][0].start
+        answer = json.dumps(dict(a="a", x="x", y="y", p="p"))
+        db.executemany("insert into recipes values(?,?)", [(second,answer), (first,answer)])
+        with patch.object(queue, "publish", return_value="commit") as publish:
+            with self.assertRaisesRegex(RuntimeError, "second title mismatch"):
+                replay.replay(workers=2)
+        publish.assert_called_once()
+        self.assertEqual(publish.call_args.args[4], replay.tasks[first][0])
+        self.assertEqual(set(publish.call_args.args[-1]), set(images))
+        self.assertEqual(db.execute("select id from recipes").fetchall(), [(first,)])
+
     def test_replay_verifies_each_title_and_publishes_only_after_both_pass(self):
         import sqlite3
         from tempfile import TemporaryDirectory

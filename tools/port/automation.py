@@ -494,7 +494,8 @@ def audit_contracts(*, publish=False):
         key = card["blocker"]
         if key in known:
             counts["local" if known[key].get("local") else "model"] += 1
-            continue
+            if not gaps.get(key):
+                continue
         entries = sorted(gaps.get(key, ()))
         cause = " + ".join(sorted({row[2] for row in entries})) or "dependency or unmatched entry"
         counts[cause] += 1
@@ -504,12 +505,16 @@ def audit_contracts(*, publish=False):
     for cause, count in counts.most_common():
         if cause not in ("local", "model"):
             print(f"{count:4}  {cause}")
+    nested = sum(count for cause, count in counts.items() if "nested calls" in cause.split(" + "))
+    print(f"Dynamic nested-call gaps: {nested} including {nested-counts['nested calls']} mixed")
     for row in missing[:5]:
         print(f"{row['affected']:4} affected: {row['blocker']} ({row['cause']})")
     cohort = OUT / "nested-cohort.jsonl"
     if cohort.is_file():
         total, done = cohort_progress(cohort.read_text().splitlines(), verified(OUT.parent.parent))
         print(f"Fixed nested-call cohort: {done}/{total} verified; {total-done} remaining")
+        reached = total == done == 235 and nested == 0
+        print("Nested-call target:", "reached" if reached else "open")
     if publish:
         tmp = OUT / "contract-gaps.tmp"
         tmp.write_text("".join(json.dumps(row)+"\n" for row in missing))
