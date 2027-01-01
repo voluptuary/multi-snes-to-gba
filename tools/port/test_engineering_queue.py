@@ -1,18 +1,14 @@
 """No account or emulator access. Real source/Thumb controls are part of --preflight."""
 from contextlib import contextmanager
-from hashlib import sha256
 import json
 from pathlib import Path
-import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from tools.port import engineering_queue as queue
 from tools.port import engineering_rules as rules
-from tools.port import routine_workers as workers
 
 
 class Expressions(TestCase):
@@ -139,202 +135,64 @@ class Publishing(TestCase):
                               metadata["index_offset_max"]), ("a*2", 15, 30))
 
 
-class Scheduler(TestCase):
-    def setUp(self):
-        self.db = sqlite3.connect(":memory:")
-        self.addCleanup(self.db.close)
-        with patch.object(workers, "discover_routes"):
-            workers.setup(self.db, None)
-        self.db.executemany("insert into models(model) values(?)",
-                            [(m,) for m in workers.FREE+workers.GPT+workers.CODEX])
-        self.db.execute("update models set until=9999999999 where model like 'opencode/%'")
-        self.rule = rules.Rule(123, "RTL", False, (), words=((8192, True),), index="x")
-        self.answer = json.dumps(dict(a="a", x="x", y="y", p="p", w0="0"))
-        self.job = Mock(return_value=("verified", (True, (15, "digest", [], "negative control mismatch"))))
-        self.report = Mock()
+class RecipeReplay(TestCase):
+    def test_replay_verifies_each_title_and_publishes_only_after_both_pass(self):
+        import sqlite3
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
 
-    def start(self):
-        candidates = {game: {123: self.rule} for game in ("ebbr", "ebgsb")}
-        return queue.Engineering(self.db, "ref", dict(ebbr=b"1", ebgsb=b"2"), candidates,
-                                 lambda _: TemporaryDirectory(), self.job, Mock(), self.report)
-
-    def test_routes_retry_and_shared_cap(self):
-        self.assertEqual(workers.choose(self.db, "compiler", 123, 100), (workers.GPT[0], 0))
-        self.assertEqual(workers.choose(self.db, "hardware", 123, 100), (workers.GPT[0], 0))
-        self.db.execute("update models set until=200 where model like 'openai/%'")
-        self.assertEqual(workers.choose(self.db, "compiler", 123, 100), (workers.CODEX[0], 0))
-        self.db.execute("insert into calls values(?,'hardware',123,99,'failed')", (workers.CODEX[0],))
-        self.assertEqual(workers.choose(self.db, "hardware", 123, 100), (workers.CODEX[1], 0))
-        self.db.execute("update models set until=0 where model like 'opencode/%'")
-        self.assertIn(workers.choose(self.db, "compiler", 123, 100)[0], workers.FREE)
-
-    def test_two_reserved_providers_overlap(self):
-        from threading import Barrier
-        from dataclasses import replace
-        barrier = Barrier(2, timeout=5)
-        candidates = {"ebbr": {a: replace(self.rule, start=a) for a in (123, 124, 125)}}
-        run = queue.Engineering(self.db, "ref", {"ebbr": b"1"}, candidates,
-                                lambda _: TemporaryDirectory(), self.job, Mock(), self.report)
-        def answer(*args):
-            barrier.wait()
-            return "answer", self.answer
-        with patch.object(workers, "proposal", side_effect=answer) as proposal:
-            self.assertEqual(run.turn(), (True, 0))
-        self.assertEqual({c.args[1] for c in proposal.call_args_list}, {workers.GPT[0], workers.CODEX[0]})
-        self.assertEqual(self.db.execute("select count(*) from calls").fetchone(), (2,))
-
-    @patch.object(queue, "publish", return_value="local")
-    @patch.object(workers, "proposal")
-    def test_resume_after_response_no_second_charge(self, proposal, publish):
-        proposal.return_value = "answer", self.answer
-        self.start().turn()
-        self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("verifying",))
-        run = self.start()
-        self.assertFalse(run.accepted)
-        run.turn()
-        self.assertTrue(run.accepted)
-        self.assertEqual(run.turn(), (False, 0))
-        proposal.assert_called_once()
-        publish.assert_called_once()
-        self.assertEqual(self.job.call_count, 2)
-        self.assertEqual(self.db.execute("select cases,revision from engineering").fetchone(), (30, "local"))
-        self.db.execute("delete from engineering")
-        run = self.start()
-        run.turn()
-        run.turn()
-        self.assertEqual(self.job.call_count, 4)
-        proposal.assert_called_once()
-
-    @patch.object(queue, "publish", return_value="local")
-    @patch.object(workers, "proposal", return_value=("answer", None))
-    def test_settle_verifies_answer_without_another_request(self, proposal, publish):
-        proposal.return_value = "answer", self.answer
-        run = self.start()
-        run.turn()
-        self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("verifying",))
-        run.settle_verification()
-        self.assertEqual(self.job.call_count, 2)
-        proposal.assert_called_once()
-        self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("probe passed",))
-        self.assertFalse(self.db.execute("select 1 from engineering where status='verifying'").fetchone())
-
-    @patch.object(workers, "proposal")
-    def test_requesting_job_recovers_without_duplicate_inflight_outcome(self, proposal):
-        proposal.side_effect = KeyboardInterrupt
-        with self.assertRaises(KeyboardInterrupt):
-            self.start().turn()
-        self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("requesting",))
-        run = self.start()
-        self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("pending",))
-        with patch.object(workers, "discover_routes"):
-            workers.setup(self.db, None)
-        self.assertEqual(self.db.execute("select distinct outcome from calls").fetchall(),
-                         [("interrupted",)])
-
-    @patch.dict("os.environ", {"EB_SIMPLIFY": "1"})
-    def test_dispatch_interleaves_engineering_and_scalar_work(self):
-        self.db.execute("create table routines(game text,address integer,status text,size integer)")
-        self.db.execute("insert into routines values('ebbr',1,'verified',1)")
-        code = "uint16_t leaf_000001(void) { return 0; }"
-        unit = (SimpleNamespace(start=1, callees=()), code, ())
-        plans = {"ebbr": ({"leaf_000001": unit}, [])}
-        self.db.execute("insert into simplified values(?,?)", (sha256(code.encode()).hexdigest(), code))
-        events = []
-        engineering = Mock()
-
-        def turn():
-            events.append("engineering")
-            return (True, 0) if events.count("engineering") == 1 else (False, 0)
-
-        engineering.turn.side_effect = turn
+        rule = rules.Rule(0xc09907, "RTL", False, (), words=((0x8100, True),), index="x")
+        answer = json.dumps(dict(a="a", x="x", y="y", p="p", w0="0"))
+        db = sqlite3.connect(":memory:")
 
         @contextmanager
         def worktree(_parent):
-            with TemporaryDirectory() as folder:
-                yield Path(folder)
+            with TemporaryDirectory() as tmp:
+                yield Path(tmp)
 
-        def bounded(*_args):
-            events.append("scalar")
-            return "verified", (1, "digest")
-
-        git = Mock(return_value="a" * 40)
-        publish = Mock(return_value="local")
-        with patch.object(workers, "clean", side_effect=lambda _unit, body: body), \
-                patch.object(workers, "discover_routes"):
-            workers.dispatch(self.db, "refs/heads/x", {"ebbr": b"x"}, plans, worktree, bounded,
-                             None, publish, git, Mock(), engineering)
-        self.assertEqual(events, ["engineering", "scalar", "engineering"])
-        self.assertEqual(self.db.execute("select status from jobs").fetchone(), ("verified",))
-
-    def test_accepted_proposal_does_not_rebuild_inventory(self):
-        self.db.execute("create table routines(game text,address integer,status text,size integer)")
-        engineering = Mock(accepted=True)
-        turns = [(True, 0), (False, 0)]
-        engineering.turn.side_effect = lambda: turns.pop(0)
-        refresh = Mock()
-        workers.dispatch(self.db, "refs/heads/x", {}, {}, lambda _: None, None,
-                         None, None, None, Mock(), engineering, refresh)
-        refresh.assert_not_called()
-
-    @patch.object(queue, "publish")
-    @patch.object(workers, "proposal")
-    def test_second_title_mismatch_or_infrastructure_failure_never_publishes(self, proposal, publish):
-        proposal.return_value = "answer", self.answer
-        self.job.side_effect = [("verified", (True, (10, "digest", [], "negative mismatch"))),
-                                ("verified", (False, "expected 1, got 0")), ("timeout", "deadline")]
-        run = self.start()
-        run.turn()
-        run.turn()
-        self.assertEqual(self.db.execute("select status,cases from engineering").fetchone(), ("pending", 0))
-        run.turn()
-        self.assertIn("expected 1", proposal.call_args.args[-1])
-        with self.assertRaisesRegex(RuntimeError, "infrastructure"):
-            run.turn()
-        publish.assert_not_called()
-
-    @patch.object(queue, "publish", return_value="local")
-    @patch.object(workers, "proposal")
-    def test_negative_control_failure_never_publishes(self, proposal, publish):
-        proposal.return_value = "answer", self.answer
-        self.job.return_value = ("verified", (True, (15, "digest", [], "negative control mismatch")))
-        run = self.start()
-        run.turn()
-        # normal case passes through to publish
-        run.turn()
+        bounded = Mock(side_effect=[
+            ("verified", (True, (512, "a"*64, [], "negative rejected"))),
+            ("verified", (True, (512, "b"*64, [], "negative rejected"))),
+        ])
+        with patch.object(queue, "publish", return_value="commit") as publish:
+            run = queue.Engineering(db, "ref", {"ebbr": b"one", "ebgsb": b"two"},
+                                    {"ebbr": {rule.start: rule}, "ebgsb": {rule.start: rule}},
+                                    worktree, bounded, Mock(return_value="parent"), Mock())
+            key = next(iter(run.tasks))
+            db.execute("insert into recipes values(?,?)", (key, answer))
+            run.replay()
+        self.assertEqual(bounded.call_count, 2)
         publish.assert_called_once()
+        self.assertEqual(db.execute("select status,cases from engineering").fetchone(),
+                         ("probe passed", 1024))
+        db.close()
 
-        # reset for a failing negative-control path: verify_with_controls returns False
-        self.db.execute("delete from engineering")
-        self.db.execute("delete from recipes")
-        publish.reset_mock()
-        self.job.return_value = ("verified", (False, "negative control unexpectedly passed: case=0"))
-        run = self.start()
-        run.turn()
-        run.turn()
+    def test_replay_fails_closed_on_title_mismatch(self):
+        import sqlite3
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+
+        rule = rules.Rule(0xc09907, "RTL", False, (), words=((0x8100, True),), index="x")
+        answer = json.dumps(dict(a="a", x="x", y="y", p="p", w0="0"))
+        db = sqlite3.connect(":memory:")
+
+        @contextmanager
+        def worktree(_parent):
+            with TemporaryDirectory() as tmp:
+                yield Path(tmp)
+
+        bounded = Mock(side_effect=[
+            ("verified", (True, (512, "a"*64, [], "negative rejected"))),
+            ("verified", (False, "expected 1, got 0")),
+        ])
+        with patch.object(queue, "publish") as publish:
+            run = queue.Engineering(db, "ref", {"ebbr": b"one", "ebgsb": b"two"},
+                                    {"ebbr": {rule.start: rule}, "ebgsb": {rule.start: rule}},
+                                    worktree, bounded, Mock(return_value="parent"), Mock())
+            key = next(iter(run.tasks))
+            db.execute("insert into recipes values(?,?)", (key, answer))
+            with self.assertRaisesRegex(RuntimeError, "recipe comparison failed"):
+                run.replay()
         publish.assert_not_called()
-        status, diagnostic = self.db.execute("select status,diagnostic from engineering").fetchone()
-        self.assertEqual(status, "pending")
-        self.assertIn("negative control", diagnostic)
-
-    @patch.object(queue, "publish", return_value="local")
-    @patch.object(workers, "proposal")
-    def test_verification_uses_existing_comparison_with_answer(self, proposal, publish):
-        proposal.return_value = "answer", self.answer
-        run = self.start()
-        run.turn()
-        run.turn()
-        args = self.job.call_args.args
-        self.assertEqual(args[0], 120)
-        self.assertIs(args[1], rules.verify_with_controls)
-        self.assertEqual(args[-1], self.answer)
-        publish.assert_called_once()
-
-    @patch.object(workers, "proposal", return_value=("limit", 300))
-    def test_quota_is_not_a_failed_attempt(self, proposal):
-        run = self.start()
-        run.turn()
-        run.turn()
-        self.assertEqual(proposal.call_args.args[1], workers.CODEX[0])
-        self.assertGreater(run.turn()[1], 0)
-        self.assertEqual(self.db.execute("select distinct outcome from calls").fetchall(), [("limit",)])
-        self.assertEqual(self.db.execute("select status from engineering").fetchone(), ("pending",))
+        self.assertEqual(db.execute("select count(*) from recipes").fetchone(), (0,))
+        db.close()

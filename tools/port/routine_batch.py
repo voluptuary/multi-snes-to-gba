@@ -1,4 +1,4 @@
-"""Local, deterministic ARM7TDMI routine queue with optional isolated workers."""
+"""Offline ARM7TDMI routine discovery, compilation, and source comparison."""
 import argparse
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 import csv
@@ -20,7 +20,6 @@ import time
 
 from tools.disasm.opcodes import TERMINATORS
 from tools.port.earthbound_profile import analyze
-from tools.port import routine_workers as workers
 from tools.port import engineering_rules, probe_cache
 from tools.port.engineering_queue import Engineering
 from tools.port.check_transfers import check_transfer
@@ -457,7 +456,6 @@ def report(db, note, *, status_path=_DEFAULT_STATUS):
         lines += ["|Title|State|Routines|Cases|", "|---|---|---:|---:|"]
         for row in db.execute("select game,status,count(*),sum(cases) from routines group by game,status"):
             lines.append("|%s|%s|%d|%d|" % row)
-        lines.extend(workers.stats(db))
         for row in db.execute("select game,address,status,reason from routines where status in "
                               "('failed','running','cooldown','blocked')"):
             lines.append("\n%s $%06X %s: %s" % row)
@@ -602,118 +600,15 @@ def process(db, ref, game, image, units, transfers):
     report(db, f"{game} probe sweep complete.")
 
 
-def watch_key():
-    """Wake only on new patched input or committed compiler/discovery changes."""
-    paths = ("tools/disasm", "tools/port/earthbound_profile.py", "tools/port/native_leaf.py",
-             "tools/port/native_calls.py", "tools/port/native_transfer.py", "tools/port/check_sprite_source.py",
-             "tools/port/recompile.py", "tools/port/snes_to_gba.py",
-             "tools/port/engineering_rules.py", "tools/port/engineering_queue.py")
-    digest = sha256(git("ls-tree", "-r", "HEAD", "--", *paths).encode())
-    for name in ("01 EBBR.sfc", "02 EBGSB.sfc", "collection/ebbr/rebuilt.sfc",
-                 "collection/ebgsb/rebuilt.sfc"):
-        digest.update((ROOT / "build" / name).read_bytes())
-    return digest.hexdigest()
-
-
-def refresh_if_changed(db, initial, force=False):
-    if not force:
-        current = watch_key()
-        if current == initial:
-            return
-        time.sleep(10)
-        if current != watch_key():
-            return
-    # Preserve the previous audit trail. A new interpreter reloads the
-    # compiler and runs both reference gates before dispatch. An accepted
-    # engineering fix forces the same inventory rebuild and routine retry.
-    stamp = f"{initial}-{time.time_ns()}" if force else initial
-    with sqlite3.connect(OUT / f"completed-{stamp}.sqlite") as backup:
-        db.backup(backup)
-    args = [sys.executable, "-u", "-m", "tools.port.routine_batch", "--run", "--agents", "--continuous"]
-    if db.execute("select value from metadata where key='engineering'").fetchone() == ("True",):
-        args.append("--engineering")
-    os.execv(sys.executable, args)
-
-
-def watch(db, initial, failed):
-    retry = time.monotonic() + 900
-    while True:
-        report(db, f"Continuous mode: eligible queue exhausted; {failed} agent failures. "
-               "Waiting for compiler or input changes. The full inventory is not certified.")
-        time.sleep(60)
-        refresh_if_changed(db, initial)
-        if time.monotonic() >= retry and db.execute("select 1 from models where disabled!=''").fetchone():
-            args = [sys.executable, '-u', '-m', 'tools.port.routine_batch', '--resume', '--agents', '--continuous']
-            if db.execute("select value from metadata where key='engineering'").fetchone() == ('True',):
-                with db:
-                    db.execute("update engineering set status='pending' where status='blocked'")
-                args.append('--engineering')
-            os.execv(sys.executable, args)
-
-
-def checkpoint(db):
-    """Keep the last consistent snapshot; never roll quotas back automatically."""
-    stage = OUT / "checkpoint.tmp"
-    stage.unlink(missing_ok=True)
-    backup = sqlite3.connect(stage)
-    try:
-        db.backup(backup)
-        if backup.execute("pragma quick_check").fetchone() != ("ok",):
-            raise RuntimeError("manifest checkpoint integrity failure")
-    finally:
-        backup.close()
-    stage.replace(OUT / "checkpoint.sqlite")
-
-
-
-def agent_dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, report,
-                   engineering, refresh):
-    """Dispatch agents unless compiler routine probes themselves failed.
-
-    Dependency-blocked routines are a coverage gap, not a compiler failure:
-    unrelated jobs and engineering proposals must still proceed.
-    """
-    failed = db.execute("select count(*) from routines where status='failed'").fetchone()[0]
-    if failed:
-        raise RuntimeError("compiler checks failed; no agent dispatch")
-    checkpoint(db)
-    workers.dispatch(db, ref, images, plans, worktree, bounded, probe, publish, git, report,
-                     engineering, refresh)
-    checkpoint(db)
-    failed += db.execute("select count(*) from jobs where status='failed'").fetchone()[0]
-    if engineering:
-        failed += db.execute("select count(*) from engineering where status='blocked'").fetchone()[0]
-    return failed
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--agents", action="store_true")
-    parser.add_argument("--continuous", action="store_true")
-    parser.add_argument("--engineering", action="store_true", help="enable compiler and hardware proposals")
+    parser.add_argument("--engineering", action="store_true",
+                        help="run bounded compiler and hardware controls without model calls")
     mode = parser.add_mutually_exclusive_group(required=True)
-    for option in ("preflight", "inventory", "run", "resume", "replay", "self-test"):
+    for option in ("preflight", "inventory", "replay"):
         mode.add_argument("--"+option, action="store_true")
     args = parser.parse_args()
-    if args.agents or args.continuous:
-        if not (args.run or args.resume):
-            parser.error("offline checks never dispatch agents")
-        from tools.port.automation import main as automate
-        return automate(["run" if args.continuous else "once"])
-    if args.self_test:
-        rows = workers.self_test_routes()
-        ok = True
-        for route, passed, detail in rows:
-            status = "PASS" if passed else "FAIL"
-            print(f"{status} {route}: {detail}", flush=True)
-            ok = ok and passed
-        return 0 if ok else 1
-    if args.replay:
-        args.engineering = True
-    if args.engineering and not args.replay and not (args.agents or args.preflight or args.inventory):
-        parser.error("--engineering requires --agents, --preflight or --inventory")
-    if args.continuous and not (args.agents and (args.run or args.resume)):
-        parser.error("--continuous requires --agents and either --run or --resume")
+    engineering_enabled = args.engineering or args.replay
     OUT.mkdir(parents=True, exist_ok=True)
     lock = (OUT / "lock").open("a")
     flock(lock, LOCK_EX | LOCK_NB)
@@ -731,7 +626,7 @@ def main():
             save_bindings(transfers)
             plans[game] = units, list(inventory(image, graph, units, summary, transfers)), transfers
             preflight(game, image, units)
-            if args.engineering:
+            if engineering_enabled:
                 candidates[game] = {r.start: r for r in engineering_rules.discover(image, graph, plans[game][1])}
                 engineering_rules.controls(game, image, candidates[game])
                 print(game, "engineering controls passed", Counter(r.lane for r in candidates[game].values()),
@@ -744,8 +639,7 @@ def main():
         fingerprint.update(subprocess.check_output(["arm-none-eabi-gcc", "--version"]))
         metadata = {game: sha256(image).hexdigest() for game, image in images.items()}
         metadata["tools"] = fingerprint.hexdigest()
-        metadata["agents"] = str(args.agents)
-        metadata["engineering"] = str(args.engineering)
+        metadata["engineering"] = str(engineering_enabled)
         key = sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()[:16]
         ref = "refs/heads/verified-routines-"+key
         metadata["branch"] = ref
@@ -753,8 +647,6 @@ def main():
             ref = "refs/heads/verified-routines-replay-" + str(time.time_ns())
             metadata["branch"] = ref
         path = OUT / ("replay.sqlite" if args.replay else "inventory.sqlite" if args.inventory else "manifest.sqlite")
-        if args.resume and not path.exists():
-            raise RuntimeError("no manifest to resume")
         db = sqlite3.connect(":memory:" if args.replay else path, timeout=30)
         db.execute("pragma synchronous=FULL")
         if db.execute("pragma quick_check").fetchone() != ("ok",):
@@ -764,41 +656,21 @@ def main():
             game text,address integer,size integer,callers text,callees text,hardware text,
             status text,reason text,cases integer default 0,thumb_sha256 text default '',
             timeouts integer default 0,primary key(game,address))""")
-        if args.resume:
-            if dict(db.execute("select * from metadata")) != metadata:
-                old = dict(db.execute("select * from metadata"))
-                if old.keys() == metadata.keys() and old["tools"] != metadata["tools"] and all(
-                        old[k] == v for k, v in metadata.items() if k not in ("branch", "tools")):
-                    with sqlite3.connect(OUT / f"stale-{time.time_ns()}.sqlite") as backup:
-                        db.backup(backup)
-                    return 78
-                raise RuntimeError("inputs or tools changed; start fresh")
-            git("rev-parse", "--verify", ref)
-        else:
-            if args.inventory:
-                del metadata["branch"]
-            elif not git("branch", "--list", ref.removeprefix("refs/heads/")):
-                git("branch", ref.removeprefix("refs/heads/"), "HEAD")
-            with db:
-                db.execute("delete from metadata")
-                db.execute("delete from routines")
-                db.execute("drop table if exists jobs")
-                db.execute("drop table if exists engineering")
-                if db.execute("select 1 from sqlite_master where name='calls'").fetchone():
-                    # Keep prior timestamps for rolling budgets, not per-job attempts.
-                    db.execute("update calls set game=''")
-                db.executemany("insert into metadata values(?,?)", metadata.items())
-                for game, (_, rows, _) in plans.items():
-                    db.executemany("insert into routines(game,address,size,callers,callees,hardware,status,reason)"
-                                   " values(?,?,?,?,?,?,?,?)", [(game, *row) for row in rows])
-        if args.engineering:
-            unlocks = {}
-            for group in blocker_ranking(db):
-                match = re.match(r'\$([0-9A-F]{6})', group["blocker"])
-                if match:
-                    addr = int(match.group(1), 16)
-                    unlocks[addr] = max(unlocks.get(addr, 0), group["routines"])
-            engineering = Engineering(db, ref, images, candidates, worker_worktree, bounded, git, report, unlocks=unlocks)
+        if args.inventory:
+            del metadata["branch"]
+        elif not git("branch", "--list", ref.removeprefix("refs/heads/")):
+            git("branch", ref.removeprefix("refs/heads/"), "HEAD")
+        with db:
+            db.execute("delete from metadata")
+            db.execute("delete from routines")
+            db.execute("drop table if exists jobs")
+            db.execute("drop table if exists engineering")
+            db.executemany("insert into metadata values(?,?)", metadata.items())
+            for game, (_, rows, _) in plans.items():
+                db.executemany("insert into routines(game,address,size,callers,callees,hardware,status,reason)"
+                               " values(?,?,?,?,?,?,?,?)", [(game, *row) for row in rows])
+        if engineering_enabled:
+            engineering = Engineering(db, ref, images, candidates, worker_worktree, bounded, git, report)
             recipes = ROOT / "port/recipes.json"
             if recipes.exists():
                 with db:
@@ -818,7 +690,6 @@ def main():
             return
         if engineering:
             engineering.replay()
-            engineering.settle_verification()
         for game, image in images.items():
             process(db, ref, game, image, plans[game][0], plans[game][2])
         routine_blocked = db.execute("select count(*) from routines where status='blocked'").fetchone()[0]

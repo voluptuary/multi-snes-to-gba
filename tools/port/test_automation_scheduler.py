@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tools.port import agent_lane as lanes
+from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
@@ -60,12 +60,6 @@ class LaneTest(unittest.TestCase):
         self.assertTrue((tree/header.relative_to(self.root)).samefile(header))
         self.assertFalse((tree/"build/test.so").exists())
 
-    def test_legacy_agent_commands_use_one_runner(self):
-        import sys
-        with patch.object(sys, "argv", ["batch", "--run", "--agents", "--continuous"]), \
-                patch("tools.port.automation.main") as runner:
-            lanes.batch.main()
-            runner.assert_called_once_with(["run"])
 
     def setUp(self):
         folder = TemporaryDirectory()

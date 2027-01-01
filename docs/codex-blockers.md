@@ -1,48 +1,36 @@
-# Codex engineering assignments: expand native coverage
+# Bounded engineering assignments: expand native coverage
 
-## Continuous engineering queue
+## Engineering boundaries
 
-`--engineering` adds two lanes for **previously rejected** entries alongside
-scalar simplification. One scheduler alternates the lanes and interleaves
-one engineering step with one simplification job, groups identical contracts,
-and verifies each proposal on every applicable patch before publishing. The
-two accounts are not two concurrent checkouts. The command-line `--preflight
---engineering` controls and the seeded priority entries are `via control`,
-not model-authored results.
+One scheduler routes bounded proposals from all three free OpenCode models,
+OpenCode OAuth and Codex device login. The offline compiler and source
+comparison remain shared. `automation doctor` is the no-call diagnostic;
+`routine_batch --preflight --engineering` runs bounded controls without
+model calls, and `routine_batch --replay` rechecks accepted recipes.
+Operational details are in the [native-port automation guide](routine-batch.md).
 
-| Lane | Subscription routing after free workers | Admitted work |
-|---|---|---|
-| A: compiler | Both accounts | Bounded indexed WRAM summaries and a proven mixed-width byte fill |
-| B: hardware | Both accounts | Ordered write-only effects with register, scratch and flag checks; `$C0:8D92` also feeds both linked sprite adapters |
-
-After `make collection-check` has built both current links, use the
-[routine batch operations guide](routine-batch.md). With the scheduler stopped,
-`python3 -m tools.port.routine_batch --preflight --engineering` runs the
-controls without any model calls. Use `--refresh` once after an incompatible
-tools change, after backing up the stopped manifest. Read `STATUS.md` and
-`build/routine-batch/run.log`. Stop via `tmux send-keys -t eb-routines C-c`.
-Do not start a second service or quota database.
-
-Workers receive a decoded contract, not checkout access. They return
-expressions, never executable Python. The trusted compiler emits C from
-an allowlist. A response is journaled as `verifying` before fresh Thumb
-compilation and SNES9x comparison. Only passing C and evidence enter
-`port/probes/engineering/` on the current local verification branch.
-Failures supply the first diagnostic to the next attempt. Inspect the
-`engineering` table in the manifest for cases, revision and evidence.
+Workers return expressions, never executable Python or patches. The trusted
+renderer emits C from an allowlist. Recipe replay compiles native Thumb and
+compares it with each applicable patched SNES image, including positive and
+negative controls. Only verified evidence can advance `auto/integration`.
+Current bounded patterns include indexed WRAM, mixed-width fills, ordered
+hardware writes and packed byte stores. This is not a general 65816 compiler:
+unsupported instructions, addressing modes and required caller contracts
+remain blockers.
 
 `$C0:841B` has a bounded countdown control. Entry M8/X16, D+$7B bit 14
 set and D+$81 other than 1 select the early RTS. The probe rejects other
 inputs with $FFFF before any writes. Controller reads, pointer advancement
 and caller integration remain open.
 
-`probe passed` is **not** a production compiler rule, hardware binding,
-or cartridge coverage. Indexed summaries assume the metadata's bounded
-index (`index_max` and `index_offset_max`) and pre-bound words. Hardware
-effects record the bytes to deliver in order, not a simulated bus. Neither path proves that every caller
-satisfies its preconditions. Source and adapter checks cannot prove pixels.
-When eligible work runs out, the watcher waits for changed compiler commits
-or inputs; it does not invent new verification contracts.
+An isolated `probe passed` is **not** a production compiler rule, hardware
+binding, or cartridge coverage. Indexed summaries assume the metadata's
+bounded index (`index_max` and `index_offset_max`) and pre-bound words.
+Hardware effects record the bytes to deliver in order, not a simulated bus.
+Neither path proves that every caller satisfies its preconditions. Source and
+adapter checks cannot prove pixels.
+When eligible work runs out, the scheduler waits for changed contracts or
+compiler commits; it does not invent new verification contracts.
 
 Use the prompts below in repository sessions for work beyond those
 boundaries, including extending the trusted compiler and wiring gameplay.

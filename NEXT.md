@@ -30,7 +30,6 @@ worktree, then run `doctor` and `resume`. See [operations](docs/routine-batch.md
 - [docs/history/HANDOFF.md](docs/history/HANDOFF.md) — completed handoffs.
 - [docs/history/QUEUED.md](docs/history/QUEUED.md) — completed queue.
 - [docs/history/combined.md](docs/history/combined.md) — combined checks.
-- [STATE.md](STATE.md) — pipeline baseline.
 - [docs/routine-batch.md](docs/routine-batch.md) — batch operations.
 
 ## Rule

@@ -1,6 +1,7 @@
 import io
 import json
 import sqlite3
+import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -89,3 +90,59 @@ class ReportStatus(TestCase):
                 routine_batch.report(None, "note", status_path=other)
             self.assertEqual(status.read_text(), "original\n")
             self.assertIn("note", other.read_text())
+
+
+class RankedCoverage(TestCase):
+    def test_report_separates_isolated_linked_and_remaining(self):
+        db = sqlite3.connect(":memory:")
+        db.executescript("""
+            create table metadata(key,value);
+            insert into metadata values('source','fixture');
+            create table routines(game,address,status,size,callers,callees,hardware,cases,
+                                  thumb_sha256,reason);
+            insert into routines values
+                ('ebbr',1,'verified',1,'[2]','[]','[]',16,'hash','commit'),
+                ('ebbr',2,'untested',null,'[]','[1]','[]',0,'','$000002 -> $000001: unresolved callee'),
+                ('ebgsb',3,'needs framework',3,'[]','[]','[\"$2100\"]',0,'','unsupported');
+        """)
+        with TemporaryDirectory() as tmp, patch.object(routine_batch, "OUT", Path(tmp)), \
+                patch.object(routine_batch, "linked_verified",
+                             return_value={("ebbr", 1), ("ebgsb", 3), ("other", 99)}):
+            status = Path(tmp)/"report.md"
+            routine_batch.report(db, "test", status_path=status)
+            report = status.read_text()
+            self.assertIn("1/3 isolated-verified", report)
+            self.assertIn("3 entries; 1 explicit linked entries are outside", report)
+            self.assertIn("Remaining unverified: 1/3", report)
+            self.assertIn("$000002 -> $000001: unresolved callee", report)
+            self.assertEqual(len((Path(tmp)/"routines.tsv").read_text().splitlines()), 4)
+        db.close()
+
+    def test_blocker_ranking_counts_dependency_chains(self):
+        db = sqlite3.connect(":memory:")
+        db.executescript("""
+            create table routines(game,address,status,reason,callees);
+            insert into routines values
+                ('ebbr',16,'untested','$000010 -> $000020: unresolved callee','[32]'),
+                ('ebbr',32,'untested','$000020: LDA absx: unbound read','[]'),
+                ('ebbr',48,'blocked','unverified dependency','[16]'),
+                ('ebgsb',64,'needs framework','$000040: unsupported instruction','[]');
+        """)
+        ranking = routine_batch.blocker_ranking(db, examples=True)
+        self.assertEqual(ranking[0]["blocker"], "$000020: LDA absx: unbound read")
+        self.assertEqual(ranking[0]["routines"], 3)
+        self.assertEqual(ranking[0]["titles"]["ebbr"], 3)
+        self.assertIn("examples", ranking[0])
+        db.close()
+
+
+class OfflineCli(TestCase):
+    def test_help_exposes_only_offline_modes(self):
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["routine_batch", "--help"]), redirect_stdout(output):
+            with self.assertRaises(SystemExit) as result:
+                routine_batch.main()
+        self.assertEqual(result.exception.code, 0)
+        self.assertIn("--replay", output.getvalue())
+        self.assertIn("--engineering", output.getvalue())
+        self.assertNotIn("--self-test", output.getvalue())

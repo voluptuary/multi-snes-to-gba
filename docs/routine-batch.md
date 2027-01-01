@@ -16,16 +16,17 @@ previews ranked contracts. Neither diagnostic spends calls. `start` and
 `resume` launch the same durable queue under tmux `eb-lanes`. `once` runs
 local candidates then at most one job per ready model lane in the foreground.
 Wait for the session to exit after `stop` before changing code or inputs.
-The old `agent_lane` CLI and batch `--agents` options delegate to this
-scheduler. `routine_service` is only a crash monitor. Do not launch a
-second service. Manual HANDOFF.md assignments remain separate.
+This is the only worker scheduler. Manual HANDOFF.md assignments remain
+separate.
 
 ## Workspace and recovery
 
 Commands use the registered sibling worktree ending in `-automation` when
 present. Keep it detached at the same commit as the main checkout. Keep
 `auto/integration` local and not checked out. It may advance by verified
-recipe commits; review and merge these into main before changing tools.
+recipe commits; keep those recipe commits distinct from `main`. When tools
+change, synchronize the same tooling commit onto `auto/integration` without
+replacing its recipes, then synchronize the detached automation worktree.
 Never reset that branch or delete queue state to clear a failure.
 
 For a new checkout, supply the inputs and dependencies in README.md, create

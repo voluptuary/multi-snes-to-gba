@@ -94,10 +94,11 @@ After writing a PENDING handoff for `deepseek`, `flint`, or `iceman`, run
 the worker's diff yourself before accepting it. Run only one worker at a
 time.
 
-## Automated routine batch
+## Native-port automation
 
-`tools/port/routine_batch.py` and `routine_service.py` manage isolated
-routine inventory and optional workers. Follow
-[docs/routine-batch.md](docs/routine-batch.md). The batch is separate from
-manual handoffs and does not certify full-game gameplay or linked coverage.
-Never edit its live manifest or start a second service while one is active.
+Use only `python3 -m tools.port.automation` for model-driven automation.
+It owns the persistent queue, account reservations, offline compiler replay,
+and verified integration. `tools/port/routine_batch.py` is its offline
+discovery/probe/replay engine, not a second worker service. See
+[docs/routine-batch.md](docs/routine-batch.md). Never edit live automation
+SQLite state or start a second tmux runner.
