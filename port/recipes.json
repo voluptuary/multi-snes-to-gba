@@ -725,6 +725,16 @@
   "a8ccf78c8463509c46c9e1cbc565f25d47577e89f7026efa36e15b063695b91a": {
     "composition": "681b1035b5e50d65d54399e92ec38e4a471cfa435f53e7c1a23386d167b3e5b1"
   },
+  "aa54310f95a058a2cb7cef9692f291b72cdabc804b4a52afdbae4d137a488a44": {
+    "a": "w3 & 65535",
+    "p": "((128 if (w3 & 32768) != 0 else 0) | (p & 64) | (2 if (w3 & 65535) == 0 else 0) | ((p & 1) if (w1 & 128) != 0 else (1 if (w2 & 65535) >= 4 else 0))) & 195",
+    "w0": "(32768 if (w2 & 65535) < 4 else 0) if (w1 & 128) == 0 else 0",
+    "w1": "w1 & 65535",
+    "w2": "w2 & 65535",
+    "w3": "w3 & 65535",
+    "x": "x & 65535",
+    "y": "y & 65535"
+  },
   "aa87c7e93edadf424a06d124101ed9c86af37909ec90be3d4bb94359aa6f9bfa": {
     "composition": "523555c7424fcbf0cc1b39c785d9facbae691c908faa7997703d717e3385c691"
   },
