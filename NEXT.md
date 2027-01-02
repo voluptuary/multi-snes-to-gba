@@ -1,9 +1,9 @@
 # Resume here
 
 ## Current blocker
-The zero nested-call target is open. The palette integration reached 477
-entries and 94/235 fixed cards. Private field/list/math replay reached 509
-entries, 98/235 fixed cards and 332 dynamic nested-call gaps. Use
+The zero nested-call target is open. At 0a8e6706 the scheduler had
+integrated 521 isolated entries and 38 linked entries. Check the next
+51 local recipes and five field branch cards in the sibling checkout. Use
 `python3 -m tools.port.automation audit` for current counts. Start with the
 highest-impact missing callee in the sibling checkout's
 `build/routine-batch/contract-gaps.jsonl`; see [handoff](HANDOFF.md).

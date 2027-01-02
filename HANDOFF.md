@@ -16,22 +16,27 @@ IDLE when the assignment is complete. Engineering A and B remain open in
 
 ## Main engineer continuation
 
-At handoff, check whether the scheduler has integrated the 18 local
-recipes after the 477-entry palette checkpoint. Private replay reached
-509 isolated entries, 98/235 fixed cards and 332 dynamic gaps. See
-PROGRESS.md. A running local verification can overlap the three free
-models. Inspect each free model's separate log and the account cooldowns.
-Let the scheduler select available routes and retain the 15% reserve.
+The previous 18-recipe batch is integrated. The last published recipe
+checkpoint at takeover was 0a8e6706 (521 isolated pairs, 38 linked).
+Check the 51 local recipes for terrain, actor lists, sprite creation,
+arithmetic and register operations before starting another batch.
+The scheduler can also assign five field branch cards. Let it select
+available models. A free model can answer another request while its
+previous card waits for verification. Check per-recipe logs for progress.
+Check live five-hour usage independently of the scheduler's call counts.
+At 15% remaining, finish the current task and refresh this handoff.
 
 1. Check `python3 -m tools.port.automation status` and `audit`. Use the
    **sibling** `../multi-snes-to-gba-automation/build/routine-batch/`
    for `lanes.log`, `contract-gaps.jsonl`, `routines.tsv` and
    `nested-cohort.jsonl`. Leave the fixed cohort and all SQLite state intact.
    Stop the scheduler and confirm exit before modifying tooling.
-2. Re-rank direct dependencies. Private replay exposed `$C01EA2 -> $C01DED`
-   (16 affected), `$C057AC -> $C054C9` (14) and `$C08841 -> $C087AB` (13).
-   Check both patch ABIs and all dependencies of the enclosing callers
-   in `tools/port/{engineering_rules,field_contracts,native_calls}.py`.
+2. Re-rank direct dependencies. Inspect the remaining callers of
+   `$C01E49` and `$C08841 -> $C087AB`. Check both patch ABIs and all
+   dependencies in `tools/port/{engineering_rules,spawn_contracts,cell_contracts}.py`.
+   Sprite creation covers the first header for each of 17 shapes,
+   IDs below 16, and the inhibited return. It does not prove live OBJ
+   publication, a full queue retry, or arbitrary caller inputs.
    Retain the accepted leaf recipes for `$C09C8F` and `$C09DA1`.
    `$C1196A ↔ $C186B1` and the `$C216DB/$C228F8/$C229BB` cycle still
    need bounded recursive contracts, not a dependency bypass.
