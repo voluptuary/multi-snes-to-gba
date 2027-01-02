@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.port.native_calls import CallGraph
-from tools.port import action_contracts, palette_contracts
+from tools.port import action_contracts, actor_lists, field_contracts, math_contracts, palette_contracts
 from tools.port import (poll_contracts, queue_contracts, record_contracts, record_open, sprite_contracts, stream_contracts,
                         stride_contracts, window_calls)
 from tools.port.native_leaf import UnsupportedLeaf, lower, scalar_code
@@ -818,6 +818,30 @@ def discover(image, graph, rows, rejected=None):
     for address, size, _, edges, _, status, _ in rows:
         if status not in ("untested", "needs framework"):
             continue
+        if address in math_contracts.KINDS:
+            try:
+                plan, code, sites, effects = math_contracts.recognize(calls, address, size, json.loads(edges))
+                byte = address in (math_contracts.DIVIDE, math_contracts.REMAINDER)
+                rule = WindowRule(address, code[-1][1], byte, code, tuple((v, False) for v in plan.slots),
+                                  effects, sites=sites, layout=plan, exit_m8=byte)
+                body = math_contracts.emit(plan, rule.signature)
+                yield replace(rule, digest=sha256(body.encode()).hexdigest(), body=body)
+            except UnsupportedLeaf:
+                if rejected is not None:
+                    rejected[address] = "nested calls" if edges != "[]" else "X8 entry"
+            continue
+        if address in field_contracts.BODIES or address in actor_lists.ENTRIES:
+            module = actor_lists if address in actor_lists.ENTRIES else field_contracts
+            try:
+                plan, code, sites = module.recognize(calls, address, size, json.loads(edges))
+                rule = WindowRule(address, code[-1][1], False, code,
+                                  tuple((v, False) for v in plan.slots), sites=sites, layout=plan)
+                body = module.emit(plan, rule.signature, calls)
+                yield replace(rule, digest=sha256(body.encode()).hexdigest(), body=body)
+            except UnsupportedLeaf:
+                if rejected is not None:
+                    rejected[address] = "nested calls" if edges != "[]" else "unsupported leaf"
+            continue
         if address in palette_contracts.SPANS:
             try:
                 plan,code,sites = palette_contracts.recognize(calls,address,size,json.loads(edges))
@@ -975,7 +999,9 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
     bank_zero = None
     nmi_wait = isinstance(rule, WindowRule) and isinstance(rule.layout, poll_contracts.VBlankPlan)
     shift = isinstance(rule, WindowRule) and rule.layout.kind == "shift_x8"
-    entry_x8 = entry_x8 or shift
+    math_x8 = isinstance(rule, WindowRule) and isinstance(rule.layout, math_contracts.MathPlan) and (
+        rule.layout.kind != "scale_pair")
+    entry_x8 = entry_x8 or shift or math_x8
     with_sram = isinstance(rule, WindowRule) and rule.layout.uses_sram
     if isinstance(rule, WindowRule):
         cases = rule.layout.cases
@@ -1048,7 +1074,8 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
                       rebuilt=source, writes=events,
                       low_page=isinstance(rule, WindowRule) and 0 in rule.layout.slots,
                       bank_zero=bank_zero, with_sram=with_sram, nmi_wait=nmi_wait,
-                      entry_x8=entry_x8, exit_x8=shift) as context:
+                      entry_x8=entry_x8, exit_x8=shift or math_x8, repeat_entry=shift,
+                      watch_divider=math_x8 and rule.m8) as context:
         ram, invoke = context[:2]
         for n in range(cases):
             a = edges[n] if n < len(edges) else (n*197+0x5100) & 65535
@@ -1078,6 +1105,12 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
                 y = n//16 % 64
             if isinstance(rule, WindowRule) and rule.layout.kind == "palette_steps":
                 y = 0x3000
+            if isinstance(rule, WindowRule) and isinstance(rule.layout, actor_lists.ListPlan):
+                y = 2*((n//16) % actor_lists.ACTION_COUNT)
+            if isinstance(rule, WindowRule) and rule.layout.kind == "collision":
+                y = n//16 % field_contracts.COUNT
+            if isinstance(rule, WindowRule) and rule.layout.kind == "fade" and n < cases//2:
+                y = 0
             if isinstance(rule, WindowRule) and isinstance(rule.layout, action_contracts.ActionPlan):
                 if rule.layout.kind != "action_pop":
                     y = n//16 % 13
@@ -1085,7 +1118,7 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
                 y = (0, 32, 224, 240, 65535)[n%5]
             if entry_x8:
                 x &= 255
-                y = n//16 if shift else y&255
+                y = n//16 if shift or math_x8 else y&255
             if isinstance(rule, RecordRule):
                 a, inputs = rule.layout.sample(n, a, inputs)
             if isinstance(rule, ListRule):
@@ -1103,6 +1136,8 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
                 save[:] = rng.randbytes(8192)
                 inputs += unpack("<4096H", save)
             visits = a if bank_zero and rule.layout.kind == "delay" else 1
+            if bank_zero and rule.layout.kind == "fade":
+                visits = x if (a & 255) < 15 else 0
             if bank_zero and rule.layout.kind == "row_clear":
                 visits = int(inputs[rule.layout.slots.index(0x89ca)] != 65535)
             after = invoke(a, x, y, p, visits=visits, return_frames=return_frames)

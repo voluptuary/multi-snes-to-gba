@@ -10,8 +10,8 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tools.disasm.hirom import offset, trace
-from tools.port import action_contracts, palette_contracts, engineering_rules as rules
-from tools.port import poll_contracts, queue_contracts, sprite_contracts, stream_contracts
+from tools.port import action_contracts, actor_lists, field_contracts, palette_contracts, engineering_rules as rules
+from tools.port import math_contracts, poll_contracts, queue_contracts, sprite_contracts, stream_contracts
 from tools.port import record_contracts as records
 from tools.port import record_open
 from tools.port import stride_contracts as strides
@@ -33,6 +33,68 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def compile_probe(self, body):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        so = Path(tmp.name)/"probe.so"
+        run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror", "-x", "c", "-o", so, "-"],
+            input="#include <stdint.h>\n"+body, text=True, check=True)
+        call = CDLL(str(so)).test
+        call.argtypes = [c_uint16]*3+[POINTER(c_uint16)]
+        call.restype = c_uint16
+        return call
+
+    def test_byte_divide_zero_and_signed_word_pair(self):
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        for kind, result in (("divide8", 0x12ff), ("remainder8", 0x1234)):
+            call = self.compile_probe(math_contracts.emit(SimpleNamespace(kind=kind), sig))
+            out = (c_uint16*6)(rules.PROBE_D, 0xbeef, 0x41, 0, 0, 0)
+            self.assertEqual(call(0x1234, 2, 0, out), result)
+            self.assertEqual(list(out), [2, 0x34, 0x41 | (result & 128), 0x34, 0, 0])
+        call = self.compile_probe(math_contracts.emit(SimpleNamespace(kind="scale_pair"), sig))
+        for flag in (0x100, 1):
+            out = (c_uint16*10)(rules.PROBE_D, 0xbeef, 0, flag, 4, 0x8001)
+            self.assertEqual(call(0, 0x1234, 0x5678, out), 0xc000 if flag == 1 else 0x8001)
+            self.assertEqual(out[:3], [0x34, 255, 0] if flag == 1 else [0x1234, 0x5678, 1])
+            self.assertEqual(out[6:8], [0x8002, 0xc000] if flag == 1 else [4, 0x8001])
+            self.assertEqual(out[6:8], out[8:10])
+
+    def test_release_guard_and_middle_unlink(self):
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        plan = actor_lists.ListPlan("remove_actor", actor_lists.SLOTS, False, True, 4480, ())
+        call = self.compile_probe(actor_lists.emit(plan, sig, None))
+        words = [rules.PROBE_D, 0xbeef, 0xc3]+[0]*len(plan.slots)
+        def slot(addr):
+            return 3+plan.slots.index(addr)
+
+        words[slot(0xa50)] = 4
+        words[slot(0xaa2)] = 2
+        words[slot(0xaa0)] = 6
+        words[slot(0xa52)] = 10
+        words[slot(0xa54)] = 14
+        words[slot(0xadc)] = 8
+        words[slot(0x1262)] = 8
+        out = (c_uint16*len(words))(*words)
+        self.assertEqual(call(17, 2, 15, out), 65535)
+        self.assertEqual(list(out), words)
+        out[slot(0x1262)] = 65535
+        self.assertEqual(call(17, 2, 15, out), 17)
+        self.assertEqual([out[slot(v)] for v in (0xa64, 0xaa2, 0xaa0, 0xa52, 0xa54, 0x1262)],
+                         [65535, 6, 10, 2, 8, 14])
+
+    def test_sprite_pointer_extent_and_collision_index(self):
+        plan = field_contracts.FieldPlan("sprite_header", (), False, False, 16, (), 0xc00000)
+        self.assertEqual(plan.constants(bytes.fromhex("04 00 c0 00 01 23 45")), (4, 192, 0x2301, 0x45))
+        with self.assertRaises(UnsupportedLeaf):
+            plan.constants(bytes.fromhex("05 00 c0 00 01 23 45"))
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        plan = field_contracts.layout(field_contracts.COLLISION, None)
+        call = self.compile_probe(field_contracts.emit(plan, sig, None))
+        words = [rules.PROBE_D, 0xbeef, 0xc3]+[0xaaaa]*len(plan.slots)
+        out = (c_uint16*len(words))(*words)
+        self.assertEqual(call(0, 0, 23, out), 65535)
+        self.assertEqual(list(out), words)
+
     def test_palette_scale_join_and_signed_steps(self):
         s = palette_contracts
         sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"

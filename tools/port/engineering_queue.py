@@ -45,9 +45,22 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
         if rule.layout.kind.startswith("sprite_"):
             abi.update(scope="Isolated sprite buffers, not linked OBJ publication",
                        preconditions="Two buffers, up to one row per priority, bounded eight-step lists.")
+        if rule.layout.kind == "sprite_header":
+            abi.update(scope="Isolated ROM sprite header and scratch words",
+                       preconditions=f"A in 0..{rule.layout.cases//16-1}, four bound words per record.",
+                       table=f"${rule.layout.table:06X}")
+        if rule.layout.kind == "collision":
+            abi.update(preconditions="Y in 0..22, eleven actor columns with 23 elements each.")
+        if isinstance(rule.layout, rules.actor_lists.ListPlan):
+            abi.update(preconditions="Even actor offset in 0..58, even action offset in 0..138. "
+                       "Traversed chains must reach the requested node or the required terminator.")
+            if rule.layout.kind == "stop_actor":
+                abi.update(dispatch="$C0952B", actor="D+$88", action="D+$8A")
         if rule.layout.kind == "shift_x8":
             abi.update(x=8, exit_x=8, exit_m="same as entry",
                        preconditions="X and Y are bytes. Third argument is Y | (M8 << 8).")
+        if rule.layout.kind in ("divide8", "remainder8", "signed_shift8"):
+            abi.update(x=8, exit_x=8, preconditions="X and Y are bytes. Full 16-bit B:A supplied.")
         if rule.layout.kind in ("blank", "blank_clear"):
             abi.update(scope="One idle SNES NMI, state and ordered writes; no GBA wait timing",
                        preconditions="Empty queues, no fade or DMA, callback inhibited.")
@@ -76,7 +89,9 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
             abi.update(preconditions="A=1..8, X=group mask, Y=$3000. All 256 colors, no frame timing.")
         if rule.layout.kind == "measure":
             abi.update(indirect_columns="Four 130-byte windows from the four bound font pointers.")
-        if rule.layout.kind in ("poll", "delay", "row_clear"):
+        if rule.layout.kind == "fade":
+            abi.update(preconditions="A.low >= 8, X in 1..2, bounded controller countdown on delay.")
+        if rule.layout.kind in ("poll", "delay", "row_clear", "fade"):
             abi.update(child_d=0, child_dbr="$00",
                        scope="Isolated post-wait state; no HAL or VBlank timing proof")
         if rule.layout.kind in ("enqueue", "queue", "queue_x", "queue_y"):

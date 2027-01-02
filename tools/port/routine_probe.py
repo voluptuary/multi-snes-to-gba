@@ -75,7 +75,7 @@ class Cartridge(Thumb):
 @contextmanager
 def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exits=(), rebuilt=None,
                  entry_m8=False, writes=None, low_page=False, bank_zero=None, with_sram=False,
-                 nmi_wait=False, entry_x8=False, exit_x8=False):
+                 nmi_wait=False, entry_x8=False, exit_x8=False, repeat_entry=False, watch_divider=False):
     # Host-only reset shim in the in-memory $00:8141 mirror. D=$1D00
     # leaves room for local DP frames below it, S=$1FFF for return frames.
     if (not 0xc00000 <= entry <= 0xffffff or ret not in ("RTS", "RTL")
@@ -135,7 +135,9 @@ def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exit
             emu.watch(bank_zero[0])
         if writes is not None:
             emu.watch(0x2100, 0x2143, kind="w", brk=False)
-            capacity = 192 if entry_x8 and exit_x8 else 64  # up to 129 DEY hits
+            if watch_divider:
+                emu.watch(0x4204, 0x4206, kind="w", brk=False)
+            capacity = 192 if repeat_entry else 64
             emu.log_start(capacity)
 
         def invoke(a: int, x: int = 0, y: int = 0, flags: int = 0, *, return_frames=3, visits=1):
@@ -145,7 +147,7 @@ def source_calls(game: str, entry: int, ret: str, *, set_flags=False, block_exit
             interior = (bank_zero[0],)*visits if bank_zero else ()
             if nmi_wait:
                 interior = (0xc0818e,)
-            if entry_x8 and exit_x8 and y <= 128:
+            if repeat_entry and y <= 128:
                 # The shift's DEY is both the call entry and loop header.
                 interior = (entry,)*y
             for step, expected in enumerate((entry, *interior, resume)):
