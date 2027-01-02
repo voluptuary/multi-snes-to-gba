@@ -89,6 +89,20 @@
   "19319b60fe4fd264de1f6b8cd193d3ded0846633114b27fdff41f5e005f906d2": {
     "composition": "476edc4314e55255e53ef4130f9f001b574343873f2771336e2bfaf2e3d29c8b"
   },
+  "19ea8bf5169211145709feff340fe7c49febd5052f74183d3921c8b70c7a7009": {
+    "a": "(w7 | 0x8000) & 0xFFFF",
+    "p": "(p & 0x41) | 0x80",
+    "w0": "w0 & 0xFFFF",
+    "w1": "w0 & 0xFFFF",
+    "w2": "w2 & 0xFFFF",
+    "w3": "w2 & 0xFFFF",
+    "w4": "w4 & 0xFFFF",
+    "w5": "w4 & 0xFFFF",
+    "w6": "1",
+    "w7": "(w7 | 0x8000) & 0xFFFF",
+    "x": "x & 0xFFFF",
+    "y": "y & 0xFFFF"
+  },
   "1abccde41c8224e8d38b3da03bcc2f70beec3ad496e5ce01dbbf543dc273e861": {
     "composition": "3c069dfdc59338e6c7ee33798569d3ef17087aba8e61da655a1ad7fe839e84c0"
   },
