@@ -577,6 +577,14 @@
   "868ee7f83d6a8fcc58b736eb4b14f11d61a15678f85cce50df82578d2070dac8": {
     "composition": "ce8e931bc3e02ff0f4b1e3f678ecf2c235d3850cf69df740345abf48693b33a1"
   },
+  "86f472bc9744c5bb15a3448e9fa3a2bc6604a7fd1be9a71e3add4faa0af2f307": {
+    "a": "0",
+    "p": "((p & 65) | 2)",
+    "w0": "w0",
+    "w1": "0",
+    "x": "32 if ((w0 & 255) != 0) else 0",
+    "y": "y"
+  },
   "87a0f40fa597be998080033b13d6b13f92f633db00c54bedd3b94881499c79be": {
     "composition": "5f793fafc64cf3cbb6c1ddb90d605b0078c537473955fa791f895879e7b1cb31"
   },
