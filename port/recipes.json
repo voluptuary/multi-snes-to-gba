@@ -44,6 +44,14 @@
   "1188bf62fde8b106d115be5d80c70f767cce149ffd587607fa609a6d36c7b664": {
     "composition": "2b924aa0c59dfdffb8a40408b0b6f705d3c6b3f15c67d8e39dca2238e3b9b070"
   },
+  "11c340df8b74871c157c52ce3f17e089fd2576a388485a7da38820e8918c1af6": {
+    "a": "(((w0 & 0xF0) << 8) | (a & 0xFF) | (w0 & 0xF0)) & 0xFFFF",
+    "e0": "(a & 0xFF) | (w0 & 0xF0)",
+    "p": "p & 0xC3",
+    "w0": "(w0 & 0xFF00) | (a & 0xFF) | (w0 & 0xF0)",
+    "x": "x & 0xFFFF",
+    "y": "y & 0xFFFF"
+  },
   "11f40f2e2e39b06e1131fe711858672288126e61e3f4d2598fa7c80d88722aae": {
     "composition": "4ba50296358e5c6165195c6cb65055b2ff110f3277afc25f1db29cfce4914e7f"
   },
