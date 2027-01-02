@@ -456,6 +456,18 @@
   "9d4c758651838685854afafaeff846821185a40d6f0d392104272f9c38f6ca2c": {
     "composition": "7a86a9436dc95a6aaee03912ee629a96f9f91dcb6aff7e4a22ddd11295611441"
   },
+  "9ea36e1ae70169cbfa761c3f5d6260553552c7cbc85d84ae73210b26bfa7c2d7": {
+    "a": "(a << 1) & 0xFFFF",
+    "p": "((p & 0x40) | ((a >> 15) & 1) | (((a << 1) >> 8) & 0x80) | (2 if ((a << 1) & 0xFFFF) == 0 else 0)) & 0xC3",
+    "w0": "0",
+    "w1": "0",
+    "w2": "0",
+    "w3": "0",
+    "w4": "0",
+    "w5": "0",
+    "x": "(a << 1) & 0xFFFF",
+    "y": "y & 0xFFFF"
+  },
   "9eddcf1bcf0c28cd3fce0fc3c05f1996473e5424f4c8127208ebb736a70dfb91": {
     "composition": "c216b9797d0e3fafb3387516b12ef3783dd06d635ea22dc8b95c0be7dc321900"
   },
