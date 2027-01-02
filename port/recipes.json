@@ -151,6 +151,15 @@
   "381706e740f763eb6dc3e45deb49860fbe00bbde1dc063398b45bd06febc9d84": {
     "composition": "abded2aa31f4d364e23832287691188282d71233df0b7db5e11c03817c96ad4a"
   },
+  "39ac43cf037e3e1965237882f5a644b27fafbf94fd6371e90ab0d887c26c2821": {
+    "a": "(a & 0xFF00) | (((y & 0xFF) & 0x1F) | 0x80)",
+    "e0": "((a & 0xFF) & 0x1F) | 0x20",
+    "e1": "((x & 0xFF) & 0x1F) | 0x40",
+    "e2": "((y & 0xFF) & 0x1F) | 0x80",
+    "p": "((p & 0x41) | 0x80) & 0xC3",
+    "x": "x & 0xFFFF",
+    "y": "y & 0xFFFF"
+  },
   "3a57164e79bb9f8f2097f3552b38985a0794675b22bf676758f183e801e55da1": {
     "composition": "28c008343c2ee5a122cbcd46a28ee1bbfaf3f10705dd2565fca6aba9e4b7379e"
   },
