@@ -1,7 +1,7 @@
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import fcntl
 from hashlib import sha256
 import json
@@ -133,7 +133,8 @@ def status(db, known=None, *, publish=True):
             if account and account[0] > time.time():
                 lines.append(account[1]+" until "+time.ctime(account[0]))
             for key, state, failures, reason in db.execute(
-                    "select id,state,failures,reason from cards where lane=? order by rowid desc limit 3", (lane,)):
+                    "select id,state,failures,reason from cards where lane=? "
+                    "order by (state='running') desc, rowid desc limit 3", (lane,)):
                 if state == "ready" and known is not None and key not in known:
                     state = "excluded from premium queue"
                 lines.append(f"- {key} | {state} | {failures} failures | {reason or ''}")
@@ -451,7 +452,12 @@ def free_route(db, ready, now, contract):
     return min(ready, key=lambda m: (counts.get(m, 0)+1) / (weight if m == iceman else 1))
 
 
-def attempt(db, lane, item, home, models):
+def release_model(busy, model):
+    with LOCK:
+        busy.remove(model)
+
+
+def attempt(db, lane, item, home, models, reservation=None):
     card, failures, diagnostic = item
     blocker = card["blocker"]
     contract = json.loads((OUT / "contracts.json").read_text()).get(blocker)
@@ -501,7 +507,12 @@ def attempt(db, lane, item, home, models):
         batch.engineering_rules.expression(expression, contract["inputs"])
     log = lane
     if lane == "free" and len(models) == 1:
-        log = "free-" + model.split("/")[-1]
+        log = "free-" + model.split("/")[-1] + "-" + contract["id"][:12]
+        if reservation is not None:
+            reservation.close()
+    with db:
+        db.execute("update cards set reason=? where id=? and state='running'",
+                   ("verifying in "+log+".log", blocker))
     print(lane, model, "verifying", blocker, "in", log+".log", flush=True)
     revision = integrate(base, contract["id"], answer, before, OUT / (log+".log"))
     finish(db, blocker, "verified", revision=revision)
@@ -537,7 +548,10 @@ def loop(lane, once, stop, busy):
             status(db)
             print(lane, "claimed", item[0]["blocker"], flush=True)
             try:
-                attempt(db, lane, item, home, routes)
+                with ExitStack() as reservation:
+                    if lane == "free":
+                        reservation.callback(release_model, busy, routes[0])
+                    attempt(db, lane, item, home, routes, reservation)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
                 stop.set()
                 finish(db, item[0]["blocker"], "infrastructure: "+type(exc).__name__, delay=60)
@@ -547,10 +561,6 @@ def loop(lane, once, stop, busy):
                 if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
                     reason = str(exc)[:400]
                 finish(db, item[0]["blocker"], reason)
-            finally:
-                if lane == "free":
-                    with LOCK:
-                        busy.remove(routes[0])
             state, reason = db.execute("select state,reason from cards where id=?",
                                        (item[0]["blocker"],)).fetchone()
             print(lane, state, reason, flush=True)

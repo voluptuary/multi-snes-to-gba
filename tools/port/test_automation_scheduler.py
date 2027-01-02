@@ -1,5 +1,5 @@
 import json
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 import subprocess
 import sqlite3
@@ -11,6 +11,31 @@ from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
+    def test_verification_releases_only_the_model_and_keeps_the_card_claimed(self):
+        (self.root/"task-cards.jsonl").write_text("\n".join(map(json.dumps, self.cards)))
+        busy = set()
+        models = lanes.workers.FREE
+        item, route, _ = lanes.next_job(self.db, "free", models, busy, 1)
+        for other in set(models)-busy:
+            lanes.pause(self.db, other, 100, "timeout")
+
+        def integrate(base, key, answer, before, log):
+            self.assertEqual(log.name, "free-"+route[0].split("/")[-1]+"-3.log")
+            self.assertEqual(self.db.execute("select state from cards where id='3'").fetchone(), ("running",))
+            next_item, next_route, _ = lanes.next_job(self.db, "free", models, busy, 2)
+            self.assertEqual(next_route, route)
+            self.assertEqual(next_item[0]["blocker"], "2")
+            return "rev"
+
+        with ExitStack() as reservation, patch.object(lanes, "git", return_value="base"), \
+                patch.object(lanes, "verified", return_value={1}), \
+                patch.object(lanes, "request", return_value=("answer", '{"a":"a"}')), \
+                patch.object(lanes, "integrate", side_effect=integrate):
+            reservation.callback(lanes.release_model, busy, route[0])
+            lanes.attempt(self.db, "free", item, None, route, reservation)
+        self.assertEqual(busy, set(route))
+        self.assertEqual(self.db.execute("select state from cards where id='3'").fetchone(), ("merged",))
+
     def test_free_jobs_reserve_distinct_models_and_cards_until_release(self):
         (self.root/"task-cards.jsonl").write_text("\n".join(map(json.dumps, self.cards)))
         busy = set()

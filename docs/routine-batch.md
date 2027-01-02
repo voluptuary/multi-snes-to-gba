@@ -349,8 +349,12 @@ ordinary dependency sweep and cartridge gates still apply. No gameplay
 binding or transitive caller coverage is inferred.
 
 The service can dispatch DeepSeek, Flint and Iceman concurrently. Each
-model holds one card through verification. Selection excludes busy models
-and independent cooldowns before claiming a card. The two subscription
+free model handles one request at a time. A validated answer releases
+the model for another request while the original card stays claimed
+through verification. Separate logs include the model and recipe ID
+prefix. A timeout or transport failure installs the model cooldown before
+the reservation is released. Check `status` for the current verification
+log and `lanes.log` for the outcome. The two subscription
 lanes still run one job each. Model work can start during local replay.
 At most two private replays run at once, and integration remains serialized.
 The foreground `once` command keeps
