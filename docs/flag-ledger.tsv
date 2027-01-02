@@ -598,3 +598,45 @@ $C0:912C	eb_ebbr_rule_c0912c_probe	8	8	$7E	$C0	verified
 $C0:922B	eb_ebbr_rule_c0922b_probe	8	8	$7E	$C0	verified
 $C0:9262	eb_both_rule_c09262_probe	16	8	$7E	$C0	verified
 $C2:0F58	eb_both_rule_c20f58_probe	16	16	$7E	$C2	verified
+# Both patches, isolated D=$1D00. Terrain edges take X=shape 0..16.
+# PLD clears NZ; C from the final span compare, V from the last ADC.
+# Facing/pair use Y=actor 0..22, box Y=shape. All inherit edge CV.
+$C0:5503	eb_both_rule_c05503_probe	16	16	$7E	$C0	verified
+$C0:559C	eb_both_rule_c0559c_probe	16	16	$7E	$C0	verified
+$C0:5639	eb_both_rule_c05639_probe	16	16	$7E	$C0	verified
+$C0:56D0	eb_both_rule_c056d0_probe	16	16	$7E	$C0	verified
+$C0:5CD7	eb_both_rule_c05cd7_probe	16	16	$7E	$C0	verified
+$C0:5D8B	eb_both_rule_c05d8b_probe	16	16	$7E	$C0	verified
+$C0:5F33	eb_both_rule_c05f33_probe	16	16	$7E	$C0	verified
+# Six-sample scan: PLD clears NZ, C iff pass count >=1, V clear.
+# Vertical selectors set NZ from the result. Other selectors restore D
+# (NZ clear); CV follow the path's last comparison and arithmetic.
+# Diagonal A and movement D+14 are 0..7. At most 82 private DP bytes.
+$C0:5769	eb_both_rule_c05769_probe	16	16	$7E	$C0	verified
+$C0:57E8	eb_both_rule_c057e8_probe	16	16	$7E	$C0	verified
+$C0:583C	eb_both_rule_c0583c_probe	16	16	$7E	$C0	verified
+$C0:5890	eb_both_rule_c05890_probe	16	16	$7E	$C0	verified
+$C0:59EF	eb_both_rule_c059ef_probe	16	16	$7E	$C0	verified
+$C0:5B4E	eb_both_rule_c05b4e_probe	16	16	$7E	$C0	verified
+$C0:5B7B	eb_both_rule_c05b7b_probe	16	16	$7E	$C0	verified
+# Both patches, D=$1D00. Release clears NZV; C iff A >= $467E.
+# Save alias uses an isolated 8 KiB image, C set, V preserved, NZ from $0A36.
+$C0:1B15	eb_both_rule_c01b15_probe	16	16	$7E	$C0	verified
+$C0:8391	eb_both_rule_c08391_probe	16	16	$7E	$C0	verified
+# Divider: NZC from final high-word rotate, V from last SBC or preserved.
+# Sign wrappers rotate $B4; NZ from rotate or final high word, CV from
+# rotate/divider unless a final two-word subtraction supplies them.
+$C0:917C	eb_both_rule_c0917c_probe	16	16	$7E	$C0	verified
+$C0:90FF	eb_both_rule_c090ff_probe	16	16	$7E	$C0	verified
+$C0:9206	eb_both_rule_c09206_probe	16	16	$7E	$C0	verified
+# Indexed RTS dispatch. Nonempty 2/3-byte pops preserve CV, NZ from Y.
+# Empty or end paths recycle then restore Y (NZ) or inherit stop flags.
+# Successor skip preserves CV and restores Y; otherwise recycle successor.
+$C0:966F	eb_both_rule_c0966f_probe	16	16	$7E	$C0	verified
+$C0:96AA	eb_both_rule_c096aa_probe	16	16	$7E	$C0	verified
+$C0:99C3	eb_both_rule_c099c3_probe	16	16	$7E	$C0	verified
+$C0:9A0E	eb_both_rule_c09a0e_probe	16	16	$7E	$C0	verified
+# Forwarder inherits $C437B8 NVZC. Color tick clears NZ on PLD, C set
+# by the group comparison, V from the path's final ADC.
+$C1:0CAF	eb_both_rule_c10caf_probe	16	16	$7E	$C1	verified
+$C2:FD99	eb_both_rule_c2fd99_probe	16	16	$7E	$C2	verified

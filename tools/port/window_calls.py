@@ -78,6 +78,12 @@ class Plan:
 
     def invalid(self):
         words = (0x5aa5,)*len(self.slots)
+        if self.kind == "color_ticks":
+            _, _, valid = self.sample(15*16, 0, 0, words)
+            for pos in (0xb37c, 0xb082, 0xb202, 0xb37a):
+                bad = list(valid)
+                bad[self.slots.index(pos)] = 0 if pos == 0xb37c else 65535
+                yield 0, 0, tuple(bad)
         if self.kind == "sprite_budget":
             for count, last in ((9,1), (8,0), (8,33)):
                 bad = list(words)
@@ -166,6 +172,17 @@ class Plan:
             put(0x9f8a, row%9)
             for i in range(8):
                 put(0x9f8c+2*i, 1+(row//9 + (i if n&1 else 0))%32)
+        if self.kind == "color_ticks":
+            divisor = (1, 2, 17, 32767)[row//16]
+            put(0xb37c, divisor)
+            for group in range(4):
+                put(0xaef4+2*group, (1 if n&1 else 65535) if row & (1<<group) else 0)
+                for channel in range(45):
+                    offset = 96*group+2*channel
+                    put(0xaf02+offset, (0, 1, 65535, w[self.slots.index(0xaf02)+offset//2])[n%4])
+                    for base in (0xb082, 0xb202):
+                        i = self.slots.index(base)+offset//2
+                        w[i] = divisor-1 if n%4 == 1 else w[i] % divisor
         if self.kind in ("pointer", "record", "export", "import", "length", "position",
                          "tiles", "erase", "highlight", "cursor", "move", "measure",
                          "scroll", "erase_current"):
@@ -433,7 +450,12 @@ def domain(code, helpers):
     windows, bounds = [], []
     cases = 1024
     sentinel = ("CMP", "immm", 65535) in ops
-    if not helpers and not indexed and {0xf10741,0xe94c0f} & values and ops[0] == ("DEC","imp",0):
+    if (helpers == {"scalar"} and indexed == {0} and
+            {0xaef4,0xaf02,0xb082,0xb202,0xb37c,0x382} <= values and
+            ops.count(("JSL","absl",0xc0856b)) == 1):
+        kind, cases = "color_ticks", 64*16
+        windows = [(0x380,130), (0xaef4,0xb382-0xaef4)]
+    elif not helpers and not indexed and {0xf10741,0xe94c0f} & values and ops[0] == ("DEC","imp",0):
         kind, bounds = "sprite_cost", [(1,32)]
     elif helpers == {"scalar","nested:sprite_cost"} and indexed == {0x9f8c} and (
             {0x9f8a,0xd59589,94,32} <= values):
@@ -477,6 +499,9 @@ def domain(code, helpers):
         kind, bounds, cases = "word_copy", [(0x3000,0x3001)], 2112
         windows = [(0x2ffe,70), (0x7ffe,64)]
     elif not helpers and not indexed and {("ROL","dp",v) for v in (6,8,10,12)} <= set(ops):
+        kind, cases = "divide", 2048
+    elif helpers == {"nested:divide"} and not indexed and (
+            {("SBC","dp",8), ("SBC","dp",12)} & set(ops)):
         kind, cases = "divide", 2048
     elif "nested:position" in helpers and indexed == set() and 0x8958 in values:
         kind = "move"
@@ -781,6 +806,9 @@ def emit_transfer(emit, index, windows, frame, reject, kind):
 
 def nested_helpers(ops):
     """Admissible child layouts for one additional level of window calls."""
+    if (ops and ops[0] == ("LDA","dp",8) and ("STA","abs",0xb4) in ops and
+            ("ROL","abs",0xb4) in ops and sum(op == "JSL" for op, _, _ in ops) == 1):
+        return {"divide"}
     values = {v for _, _, v in ops}
     if {0x9f8a,0x9f8c,0xd59589} <= values:
         return {"sprite_cost"}
@@ -842,7 +870,7 @@ def indirect(emit, index, offset, long):
 
 def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None):
     code = decode(calls.image, leaf, index_gates=True) if fragments is None else fragments
-    _, frame, saved = frame_setup(calls.image, leaf)
+    _, frame, _ = frame_setup(calls.image, leaf)
     if frame > 64 or len(code) > 256:
         raise UnsupportedLeaf("window complexity")
     helpers, definitions, nested = {}, {}, {}
@@ -862,6 +890,8 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
             child = calls.scan(target)
             if child.entry_m != (16,) or len(child.exits) != 1:
                 raise UnsupportedLeaf("nested window entry")
+            if "divide" in allowed and (frame or not child.bare or child.ret != "RTL" or calls.edges[target]):
+                raise UnsupportedLeaf("nested divider frame")
             sub, short, body = compile_window(calls, child, private=True, caller_frame=frame)
             if sub.kind not in allowed or short != (sub.kind == "stats"):
                 raise UnsupportedLeaf("incompatible nested layout")
@@ -936,7 +966,7 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
                 else:
                     cells.add(byte)
     slots = tuple(sorted(cells))
-    limit = {"palette_bank":540, "save_load":700, "gradient":800, "blend":700}.get(kind,360)
+    limit = {"palette_bank":540, "save_load":700, "gradient":800, "blend":700, "color_ticks":700}.get(kind,360)
     if len(slots) > limit or any(v+1 in cells for v in slots):
         raise UnsupportedLeaf("unsafe window size")
     packed = "signed" in kinds or (kind in ("move","pointer") and 0x88ec not in cells)
@@ -966,11 +996,22 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
                                         pad=poll.pad,pad_entry=poll.pad_entry)
     if any(sub.columns != plan.columns[:len(sub.columns)] for sub in nested.values()):
         raise UnsupportedLeaf("nested constant layout")
+    return emit_window(calls, leaf, code, plan, windows, helpers, definitions, nested,
+                       private, caller_frame, fragments is not None)
+
+
+def emit_window(calls, leaf, code, plan, windows, helpers, definitions, nested,
+                private, caller_frame, fragmented, *, shared=False):
+    """Lower the checked CFG. Shared callees borrow the root's transactional scratch."""
+    _, frame, saved = frame_setup(calls.image, leaf)
+    kind, slots = plan.kind, plan.slots
+    if shared:
+        slots = slots[:plan.mutable]
     index = {v+j: 2*i+j for i, v in enumerate(slots) for j in range(2)}
     lines = []
     emit = lines.append
     reject = "{ out[2]=256u; return 65535u; }" if private else "return 65535u;"
-    for lo, hi in bounds:
+    for lo, hi in (() if shared and private else plan.bounds):
         test = f"first > {hi}u" if lo == 0 else f"first < {lo}u || first > {hi}u"
         emit(f"if ({test}) {reject}")
     if kind in ("permission", "threshold"):
@@ -1002,15 +1043,29 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
             raise UnsupportedLeaf("save initialization order")
         record = code[0][3]
         emit(f"const uint8_t *header=save+8192; uint32_t start=first*{record}u;")
-    emit(f"uint16_t w[{count}];")
-    emit(f"for (unsigned i=0; i<{count}; ++i) w[i]=out[i+3];")
+    if not (shared and private):
+        emit(f"uint16_t w[{count}];")
+        emit(f"for (unsigned i=0; i<{count}; ++i) w[i]=out[i+3];")
+        if shared:
+            emit(f"const uint16_t *data=out+{3+count};")
+            plan.entry_guards(emit, reject)
     if kind == "sprite_budget":
         start = slots.index(0x9f8a)
         emit(f"if (w[{start}]>8u) {reject}")
         emit(f"for (unsigned i=0; i<w[{start}]; ++i) "
              f"if (!w[{start+1}+i] || w[{start+1}+i]>32u) {reject}")
+    if kind == "color_ticks":
+        # The divisor sits in the unused end of the last 48-word group.
+        # Only 15 colors (45 channels) per group are traversed. Each sum
+        # fits a word and can require at most one subtraction.
+        emit(f"uint16_t divisor=w[{slots.index(0xb37c)}];")
+        emit(f"if (!divisor || divisor>32767u) {reject}")
+        emit("for (unsigned g=0;g<4;++g) for (unsigned k=0;k<45;++k) {")
+        for base in (0xb082,0xb202):
+            emit(f"    if (w[{slots.index(base)}+48*g+k]>=divisor) {reject}")
+        emit("}")
     if kind in ("scroll", "erase_current"):
-        selector = f"((uint8_t*)(w+{slots.index(0x88e4)}))[first]" if packed else f"w[{slots.index(0x88e4)}+first]"
+        selector = f"((uint8_t*)(w+{slots.index(0x88e4)}))[first]" if plan.packed else f"w[{slots.index(0x88e4)}+first]"
         emit(f"uint16_t id={selector}; if (id>=4u) {reject}")
         emit(f"uint16_t *r=w+{slots.index(0x8650)}+41*id;")
         emit(f"if (!r[5] || r[5]>8 || r[6]<2 || r[6]>6 || (r[6]&1) || "
@@ -1052,7 +1107,7 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
         raise UnsupportedLeaf("branch across deferred save fill")
     if any(dest <= pc for pc, dest in edges.items()):
         # A clear traverses all 224 words, last to first.
-        fuel = {"palette_clear":224, "save_sum":1328, "save_xor":664}.get(kind,128)
+        fuel = {"palette_clear":224, "save_sum":1328, "save_xor":664, "color_ticks":244}.get(kind,128)
         emit(f"uint16_t fuel={fuel};")
     if kind == "bits":
         if calls.image[0x4562f:0x45637] != bytes(1 << i for i in range(8)):
@@ -1060,7 +1115,7 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
     product = None
     gates = {pc for pc, op, _, _ in code if op == "CPX" and index_width_gate(calls.image, pc)}
     shapes = flow_shapes(code, edges, gates)
-    if fragments is not None and leaf.frameless and any(
+    if fragmented and leaf.frameless and any(
             shapes[pc] != (False,()) for pc in leaf.exits):
         raise UnsupportedLeaf("mixed exit ABI")
     for i, (pc, op, mode, val) in enumerate(code):
@@ -1074,6 +1129,14 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
             continue
         if op in ("JSR", "JSL"):
             target = calls.edges[leaf.start][pc]
+            if shared:
+                if short or stack or target not in helpers:
+                    raise UnsupportedLeaf("shared call ABI")
+                emit("{ uint16_t h[]={0,0,c|(z<<1)|(v<<6)|(n<<7)};")
+                emit(f"a={helpers[target]}(a,x,y,h,w,data);")
+                emit(f"if (h[2]&256u) {reject}")
+                emit("x=h[0]; y=h[1]; c=h[2]&1; z=(h[2]>>1)&1; v=(h[2]>>6)&1; n=h[2]>>7; }")
+                continue
             abi, args = helpers[target]
             if short != (abi in ("countdown","clear5","fill")) or product is not None:
                 raise UnsupportedLeaf("window call width or stack")
@@ -1192,7 +1255,8 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
                 raise UnsupportedLeaf("unbalanced return")
             if op == "PLD":
                 emit("n=z=0;")
-            emit(f"for (unsigned i=0; i<{count}; ++i) out[i+3]=w[i];")
+            if not (shared and private):
+                emit(f"for (unsigned i=0; i<{count}; ++i) out[i+3]=w[i];")
             emit("out[0]=x; out[1]=y; out[2]=c|(z<<1)|(v<<6)|(n<<7);")
             emit("return a;")
             continue
@@ -1201,7 +1265,19 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
         width = 8 if short and reg == "a" else 16
         mask, sign = (1 << width)-1, 1 << (width-1)
         value = f"({reg}&{mask}u)"
-        if kind in ("blend","gradient") and mode in ("dpind","dpindl","abslx") and width == 16:
+        if shared and mode in ("absx", "abslx"):
+            if op not in ("LDA", "LDY", "ADC", "SBC") or width != 16:
+                raise UnsupportedLeaf("shared indexed access must be a word read")
+            plan.indexed_read(emit, mode, val, reject)
+        elif kind == "color_ticks" and mode == "dpind" and width == 16 and val in (18,20,22):
+            indirect(emit,index,PROBE_D-frame+val,False)
+            emit(f"if ((j&1u) || j<898u) {reject}")
+            emit(f"if (j<=1024u) j=j-898u+{index[0x382]}u;")
+            emit(f"else if (j>=0xb082u && j<0xb202u) j=j-0xb082u+{index[0xb082]}u;")
+            emit("else "+reject)
+            if op != "STA":
+                emit("b=p[j]|(p[j+1]<<8);")
+        elif kind in ("blend","gradient") and mode in ("dpind","dpindl","abslx") and width == 16:
             if mode == "abslx":
                 if not 0x7f7900 <= val <= 0x7f7e00 or val%256:
                     raise UnsupportedLeaf("unknown component base")
@@ -1280,7 +1356,10 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
                     raise UnsupportedLeaf("missing indexed window")
                 emit("else "+reject)
             else:
-                emit(f"j={index[val if mode == 'abs' else PROBE_D-frame+val]};")
+                pos = val if mode == "abs" else PROBE_D-frame+val-(caller_frame if shared else 0)
+                if pos not in index or (width == 16 and index.get(pos+1) != index[pos]+1):
+                    raise UnsupportedLeaf("unbound window word")
+                emit(f"j={index[pos]};")
             if op not in ("STA","STX","STY","STZ"):
                 emit("b=p[j];" if width == 8 else "b=p[j]|(p[j+1]<<8);")
         elif mode in ("immm","immx"):
@@ -1370,7 +1449,9 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
     signature = leaf.signature.replace("leaf_", "rule_")
     if private:
         signature = "static "+signature
+        if shared:
+            signature = signature[:-1]+", uint16_t *w, const uint16_t *data)"
     text = "\n".join("    "+s for s in lines).replace("leaf_", name+"_helper_")
-    if fragments is not None and leaf.frameless:
+    if fragmented and leaf.frameless:
         short = False  # The final instruction in address order need not be a return.
     return plan, short, body+signature+"\n{\n"+text+"\n}\n"

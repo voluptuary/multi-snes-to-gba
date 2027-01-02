@@ -10,8 +10,8 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tools.disasm.hirom import offset, trace
-from tools.port import action_contracts, actor_lists, field_contracts, palette_contracts, engineering_rules as rules
-from tools.port import math_contracts, poll_contracts, queue_contracts, sprite_contracts, stream_contracts
+from tools.port import action_contracts, action_returns, actor_lists, field_contracts, palette_contracts, engineering_rules as rules
+from tools.port import math_contracts, poll_contracts, queue_contracts, sprite_contracts, stream_contracts, terrain_contracts
 from tools.port import record_contracts as records
 from tools.port import record_open
 from tools.port import stride_contracts as strides
@@ -94,6 +94,128 @@ class NativeCalls(TestCase):
         out = (c_uint16*len(words))(*words)
         self.assertEqual(call(0, 0, 23, out), 65535)
         self.assertEqual(list(out), words)
+
+    def test_shared_map_child_rebases_scratch_and_rejects_atomically(self):
+        t = terrain_contracts
+        # Each routine pushes its own two-byte DP frame. The caller stores A
+        # before the callee stores X and attempts the checked map word load.
+        frame = "c2 31 0b 48 7b 69 fe ff 5b 68 "
+        outer = frame+"85 00 20 30 01 2b 6b"
+        inner = frame+"86 00 bd 00 e0 2b 60"
+        image, graph = program(outer, inner)
+        image += bytes(0x200e0-len(image))
+        root, child = 0xc00110, 0xc00130
+        bodies = {pc: (len(data), deps, sha256(data).hexdigest())
+                  for pc, deps, data in ((root, (child,), bytes.fromhex(outer)),
+                                         (child, (), bytes.fromhex(inner)))}
+        with patch.dict(t.BODIES, bodies), patch.object(t, "MOVE", root):
+            def build(rom, deps):
+                return t.compile_tree(CallGraph(rom, graph.insns), root, bodies[root][0], deps)
+
+            with self.assertRaisesRegex(UnsupportedLeaf, "dependency"):
+                build(image, ())
+            with self.assertRaisesRegex(UnsupportedLeaf, "changed"):
+                build(image[:0x13c]+b"\x01"+image[0x13d:], (child,))
+            _, _, plan, body = build(image, (child,))
+        call = self.compile_probe(body.replace("rule_c00110", "test"))
+        words = [rules.PROBE_D, 0xbeef, 0xc3]+[0]*len(plan.slots)
+        words[-2:] = [0x3400, 0x12]
+        out = (c_uint16*len(words))(*words)
+        self.assertEqual(call(17, 4096, 42, out), 65535)
+        self.assertEqual(list(out), words)
+        self.assertEqual(call(17, 4095, 42, out), 0x1234)
+        self.assertEqual(out[:3], [4095, 42, 1])
+        self.assertEqual([out[3+plan.slots.index(rules.PROBE_D-i)] for i in (2,4)], [17,4095])
+        self.assertEqual(out[-2:], words[-2:])
+
+    def test_terrain_columns_and_actor_direction_coverage(self):
+        t = terrain_contracts
+        plan = t.TerrainPlan("terrain", t.SLOTS, False, False, t.ACTORS*8*16, (), entry=t.FACING)
+        self.assertEqual(len(set(plan.slots)), len(plan.slots))
+        with self.assertRaises(UnsupportedLeaf):
+            plan.constants(bytes(0x42aeb+2*t.SHAPES-1))
+        with self.assertRaises(UnsupportedLeaf):
+            plan.indexed_read(lambda line: None, "abslx", 0xc42a20, "reject")
+        pairs = set()
+        for row in range(plan.cases//16):
+            _, _, w = plan.sample(row*16, 0, 0, [0]*len(plan.slots))
+            actor = row % t.ACTORS
+            self.assertLess(w[plan.mutable+actor], t.SHAPES)
+            pairs.add((actor, w[plan.slots.index(rules.PROBE_D+14)]))
+        self.assertEqual(len(pairs), t.ACTORS*8)
+
+    def test_action_pop_uses_full_bank_word_and_rejects_late_stop(self):
+        t = action_returns
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        plan = t.ReturnPlan("action_return", t.SLOTS, False, True, 4480, (), entry=t.LONG)
+        call = self.compile_probe(t.emit(plan, sig, None))
+        def slot(addr):
+            return 3+plan.slots.index(addr)
+
+        words = [rules.PROBE_D, 0xbeef, 0xc3]+[0]*len(plan.slots)
+        words[slot(rules.PROBE_D+132)] = 0x3000
+        words[slot(0x12e6)] = 16
+        words[slot(0x300c):slot(0x3010)+1] = [0x3400, 0x7812, 0x56]
+        out = (c_uint16*len(words))(*words)
+        self.assertEqual(call(22, 33, 44, out), 0x1234)
+        self.assertEqual(out[:3], [0, 0x1234, 0x41])
+        self.assertEqual(out[slot(rules.PROBE_D+130)], 0x5678)
+        self.assertEqual(out[slot(0x12e6)], 13)
+        # Recycling the only node succeeds, but no active actor can be unlinked.
+        words[slot(0x12e6)] = 0
+        words[slot(0x125a)] = words[slot(0xa50)] = 65535
+        out = (c_uint16*len(words))(*words)
+        self.assertEqual(call(22, 33, 44, out), 65535)
+        self.assertEqual(list(out), words)
+
+    def test_successor_recycles_next_not_current(self):
+        t = action_returns
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        plan = t.ReturnPlan("action_return", t.SLOTS, False, True, 3360, (), entry=t.NEXT)
+        call = self.compile_probe(t.emit(plan, sig, None))
+        words = [rules.PROBE_D, 0xbeef, 0xc3]+[0]*len(plan.slots)
+        pos = 3+plan.slots.index(0x125a)
+        words[pos:pos+2] = [2, 65535]
+        out = (c_uint16*len(words))(*words)
+        self.assertEqual(call(22, 33, 44, out), 0)
+        self.assertEqual(out[:3], [0, 44, 1])
+        self.assertEqual(out[pos:pos+2], [65535, 0])
+        self.assertEqual(out[3+plan.slots.index(0xa54)], 2)
+        self.assertEqual(out[3+plan.slots.index(0x1374)], 65535)
+
+    def test_color_ticks_bound_all_channels_without_overwriting_divisor(self):
+        slots = tuple(range(0xaef4, 0xb382, 2))
+        plan = windows.Plan("color_ticks", slots, False, False, 1024, ())
+        for row in range(64):
+            _, _, w = plan.sample(16*row+1, 0, 0, [65535]*len(slots))
+            divisor = w[slots.index(0xb37c)]
+            self.assertEqual(divisor, (1,2,17,32767)[row//16])
+            for group in range(4):
+                self.assertEqual(w[group], (row>>group)&1)
+                for base in (0xb082, 0xb202):
+                    i = slots.index(base)+48*group
+                    self.assertEqual(w[i:i+45], (divisor-1,)*45)
+
+    def test_five_byte_release_needs_both_terminators_before_publication(self):
+        plan = field_contracts.layout(field_contracts.RELEASE, None)
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        call = self.compile_probe(field_contracts.emit(plan, sig, None))
+        words = [rules.PROBE_D, 0xbeef, 0xc3]+[0]*len(plan.slots)
+        words[-4] = 0x80  # bit seven in byte 890
+        out = (c_uint16*len(words))(*words)
+        self.assertEqual(call(0x467e+886, 4, 5, out), 65535)
+        self.assertEqual(list(out), words)
+        out[-2] = 0x8000
+        self.assertEqual(call(0x467e+886, 4, 5, out), 2)
+        self.assertEqual(out[:3], [0x49fd, 128, 1])
+        self.assertEqual(out[-7:], [0]+[65535]*5+[0])
+
+    def test_nested_division_requires_sign_rotation(self):
+        ops = [("LDA","dp",8), ("STA","abs",0xb4), ("JSL","absl",0xc0917c),
+               ("ROL","abs",0xb4), ("SBC","dp",12)]
+        self.assertEqual(windows.nested_helpers(ops), {"divide"})
+        self.assertNotIn("divide", windows.nested_helpers(ops[:3]+ops[4:]))
+        self.assertNotIn("divide", windows.nested_helpers(ops+[ops[2]]))
 
     def test_palette_scale_join_and_signed_steps(self):
         s = palette_contracts

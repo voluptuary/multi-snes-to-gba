@@ -9,9 +9,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.port.native_calls import CallGraph
-from tools.port import action_contracts, actor_lists, field_contracts, math_contracts, palette_contracts
+from tools.port import action_contracts, action_returns, actor_lists, field_contracts, math_contracts, palette_contracts
 from tools.port import (poll_contracts, queue_contracts, record_contracts, record_open, sprite_contracts, stream_contracts,
-                        stride_contracts, window_calls)
+                        stride_contracts, terrain_contracts, window_calls)
 from tools.port.native_leaf import UnsupportedLeaf, lower, scalar_code
 from tools.port.routine_probe import ProbeError, PROBE_D, source_calls
 from tools.port.recompile import native_result
@@ -664,7 +664,7 @@ def window_rule(calls, address, size, edges):
             raise UnsupportedLeaf("forwarded window ABI")
         queue_contracts.path(calls, target, [("REP","imm8",49)])
         layout, short, body = window_calls.compile_window(calls, child)
-        if short or layout.kind != "move":
+        if short or layout.kind not in ("move", "scroll", "erase_current"):
             raise UnsupportedLeaf("forwarded window layout")
         body = body.replace(f"rule_{target:06x}", f"rule_{address:06x}")
         return WindowRule(address, leaf.ret, False, tuple(code),
@@ -819,6 +819,16 @@ def discover(image, graph, rows, rejected=None):
     for address, size, _, edges, _, status, _ in rows:
         if status not in ("untested", "needs framework"):
             continue
+        if address in terrain_contracts.ENTRIES:
+            try:
+                leaf, code, plan, body = terrain_contracts.compile_tree(calls, address, size, json.loads(edges))
+                yield WindowRule(address, leaf.ret, False, code, tuple((v, False) for v in plan.slots),
+                                 sites=tuple(sorted(calls.edges[address].items())), layout=plan,
+                                 digest=sha256(body.encode()).hexdigest(), body=body)
+            except UnsupportedLeaf:
+                if rejected is not None:
+                    rejected[address] = "nested calls" if edges != "[]" else "unsupported leaf"
+            continue
         if address in math_contracts.KINDS:
             try:
                 plan, code, sites, effects = math_contracts.recognize(calls, address, size, json.loads(edges))
@@ -831,8 +841,9 @@ def discover(image, graph, rows, rejected=None):
                 if rejected is not None:
                     rejected[address] = "nested calls" if edges != "[]" else "X8 entry"
             continue
-        if address in field_contracts.BODIES or address in actor_lists.ENTRIES:
-            module = actor_lists if address in actor_lists.ENTRIES else field_contracts
+        if address in field_contracts.BODIES or address in actor_lists.ENTRIES or address in action_returns.FRAGMENTS:
+            module = (action_returns if address in action_returns.FRAGMENTS else
+                      actor_lists if address in actor_lists.ENTRIES else field_contracts)
             try:
                 plan, code, sites = module.recognize(calls, address, size, json.loads(edges))
                 rule = WindowRule(address, code[-1][1], False, code,
@@ -925,7 +936,7 @@ def discover(image, graph, rows, rejected=None):
                 continue
             except UnsupportedLeaf:
                 pass
-        if (size and size <= 448 and (edges != "[]" or size in (18,25,27,30,38,47,53,61,64,67))
+        if (size and size <= 448 and (edges != "[]" or size in (18,25,27,30,38,47,53,61,64,67,103))
                 and len(calls.contracts[address]) in (1, 2)):
             try:
                 yield window_rule(calls, address, size, json.loads(edges))
@@ -1018,9 +1029,9 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
         if rule.layout.kind in ("equip_update", "party_inventory", "select", "replace", "move") or (
                 rule.layout.kind in ("cap", "party") and rule.ret == "RTL" and len(rule.instructions) <= 24):
             instruction_limit = 100000
-        if rule.layout.kind == "tile_release":
+        if rule.layout.kind in ("tile_release", "terrain"):
             instruction_limit = 32000
-        if rule.layout.kind in ("scroll", "erase_current"):
+        if rule.layout.kind in ("scroll", "erase_current", "color_ticks"):
             instruction_limit = 240000
         if isinstance(rule.layout, sprite_contracts.SpritePlan):
             instruction_limit = 40000
@@ -1110,6 +1121,11 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
                 y = 2*((n//16) % actor_lists.ACTION_COUNT)
             if isinstance(rule, WindowRule) and rule.layout.kind == "collision":
                 y = n//16 % field_contracts.COUNT
+            if isinstance(rule, WindowRule) and rule.layout.kind == "terrain":
+                if rule.start in (terrain_contracts.FACING, terrain_contracts.PAIR):
+                    y = n//16 % terrain_contracts.ACTORS
+                elif rule.start == terrain_contracts.BOX:
+                    y = n//16 % terrain_contracts.SHAPES
             if isinstance(rule, WindowRule) and rule.layout.kind == "fade" and n < cases//2:
                 y = 0
             if isinstance(rule, WindowRule) and isinstance(rule.layout, action_contracts.ActionPlan):

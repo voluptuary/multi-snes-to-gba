@@ -51,6 +51,12 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
                        table=f"${rule.layout.table:06X}")
         if rule.layout.kind == "collision":
             abi.update(preconditions="Y in 0..22, eleven actor columns with 23 elements each.")
+        if rule.layout.kind == "terrain":
+            abi.update(preconditions=rule.layout.preconditions,
+                       readonly_from_word=rule.layout.mutable,
+                       scope="Isolated terrain window, including nested scratch and read-only map.")
+        if rule.layout.kind == "release_runs":
+            abi.update(preconditions="In-range start requires two terminated five-byte runs within 896 bytes.")
         if isinstance(rule.layout, rules.actor_lists.ListPlan):
             abi.update(preconditions="Even actor offset in 0..58, even action offset in 0..138. "
                        "Traversed chains must reach the requested node or the required terminator.")
@@ -66,6 +72,10 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
                        preconditions="Empty queues, no fade or DMA, callback inhibited.")
         if rule.layout.kind == "action":
             abi.update(dispatch="$C0952B", preconditions="Even D+$88 in 0..58; isolated RTS probe.")
+        if rule.layout.kind == "action_return":
+            abi.update(dispatch="$C0952B",
+                       preconditions="Even actor/action offsets in 0..58 and 0..138. Nonempty stack "
+                       "at $7E:3000, top between record width and 16. Traversals must reach their target.")
         if rule.layout.kind in ("action_insert", "action_long", "action_pair"):
             abi.update(dispatch="$C0952B", preconditions="Y in 0..12, script at $7E:3000. "
                        "Pair selector 0..7 or distinct even list offsets 0..138 and negative empty head.")
@@ -79,6 +89,9 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
         if rule.layout.kind in ("scroll", "erase_current"):
             abi.update(preconditions="Four records, width 1..8, height 2/4/6, tile base $3000. "
                        "Current row must fit for erase.")
+        if rule.layout.kind == "color_ticks":
+            abi.update(preconditions="Four groups of 45 channels. Divisor 1..32767; residuals and "
+                       "increments below divisor. Returned state only, not palette timing.")
         if rule.layout.kind == "sprite_budget":
             abi.update(preconditions="At most eight indices in 1..32. Mapped cost indices in 1..32.")
         if rule.layout.kind == "scale_color":

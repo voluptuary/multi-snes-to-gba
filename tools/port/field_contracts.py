@@ -10,11 +10,14 @@ from tools.port.window_calls import Plan
 
 HEADER, SURFACE, COLLISION, MOSAIC = 0xc01ded, 0xc054c9, 0xc05ff6, 0xc087ab
 FADE, BRIGHTNESS, DELAY = 0xc087ce, 0xc0879d, 0xc0878b
+RELEASE, SAVE_ALIAS = 0xc01b15, 0xc08391
 TABLES = {
     "11b609d5c22c8045e54c7f3b78d87a81bd306c75c39a53f1aaf4a971c7bd6b50": (0xdf840a, 477),
     "c085b3f7b1fb1c1118c8f61128910e35f7013e7334e8c162db4e502d36e9bee5": (0xde3fcd, 464),
 }
 BODIES = {
+    RELEASE: (129, ("5b01ce373ae2c509fb8eb2b8022789bf7b6e87881154e447bcba82415d5a96c9",)),
+    SAVE_ALIAS: (39, ("7b67f59ec15f355c4882fab429732a0c692240cb8c9b80b3a95332d70e1fc390",)),
     FADE: (70, ("29b1c5eb9d1aaf7caf95ed2b7e93ea424dddbfdf9d51ce1d7c3adabcc128475e",)),
     HEADER: (92, TABLES),
     SURFACE: (58, ("a72de3c9f15c29206c419ae16740c3afa3c13bea22082c93babe30cd91aee6a7",)),
@@ -28,6 +31,10 @@ COUNT = 23
 
 @dataclass(frozen=True)
 class FieldPlan(Plan):
+    @property
+    def uses_sram(self):
+        return self.kind == "save_alias"
+
     def constants(self, image):
         if self.kind != "sprite_header":
             return ()
@@ -47,11 +54,25 @@ class FieldPlan(Plan):
 
     def sample(self, n, a, x, inputs):
         row = n // 16
+        if self.kind == "release_runs":
+            if row < 4:
+                return (0, 0x467d, 0x49ff, 65535)[row], x, inputs
+            count = (2, 4, 8, 64, 179)[row % 5]
+            start = (row*31) % (897-5*count)
+            words = list(inputs)
+            for i in range(count):
+                pos = start+5*i+4
+                index = self.slots.index(0x467e)+pos//2
+                flag = 128 << (8*(pos % 2))
+                words[index] &= ~flag
+                if i in (count//2-1, count-1):
+                    words[index] |= flag
+            return 0x467e+start, x, tuple(words)
         if self.kind == "sprite_header":
             return row, x, inputs
         if self.kind == "surface":
             return (a & ~63) | (n & 63), (x & ~63) | (n >> 6), inputs
-        if self.kind == "mosaic":
+        if self.kind in ("mosaic", "save_alias"):
             return a, x, inputs
         w = list(inputs)
 
@@ -84,9 +105,17 @@ class FieldPlan(Plan):
     def invalid(self):
         if self.kind == "sprite_header":
             yield self.cases // 16, 0, (0xaaaa,)*len(self.slots)
+        if self.kind == "release_runs":
+            yield 0x467e, 0, (0,)*len(self.slots)
+            yield 0x49fe, 0, (65535,)*len(self.slots)
 
 
 def layout(address, digest):
+    if address == RELEASE:
+        return FieldPlan("release_runs", (*range(PROBE_D-18, PROBE_D, 2),
+                         *range(0x467c, 0x4a00, 2)), False, False, 1024, ())
+    if address == SAVE_ALIAS:
+        return FieldPlan("save_alias", (0xa36,), False, False, 256, ())
     if address == HEADER:
         table, count = TABLES[digest]
         return FieldPlan("sprite_header", (*range(PROBE_D-16, PROBE_D, 2), 0x467a, 0x467c),
@@ -120,7 +149,7 @@ def recognize(calls, address, size, edges):
     offset = address-0xc00000
     length, accepted = BODIES[address]
     digest = sha256(calls.image[offset:offset+size]).hexdigest()
-    kind = "JSL" if address in (COLLISION, FADE) else "JSR"
+    kind = "JSL" if address in (COLLISION, FADE, RELEASE, SAVE_ALIAS) else "JSR"
     required = {BRIGHTNESS, MOSAIC, DELAY} if address == FADE else set()
     if (size != length or digest not in accepted or set(edges) != required
             or calls.contracts[address] != {(kind, False, False)}):
@@ -162,6 +191,41 @@ def recognize(calls, address, size, edges):
 
 
 def emit(plan, signature, calls):
+    if plan.kind == "save_alias":
+        # The two stores address the same byte on both 8 KiB patched images.
+        return signature+"""
+{
+    (void)first;
+    uint16_t a=out[3];
+    ((uint8_t*)(out+4))[8176]=49;
+    out[0]=second; out[1]=third; out[2]=(out[2]&64u)|1u|((a>>8)&128u)|(!a<<1);
+    return a;
+}
+"""
+    if plan.kind == "release_runs":
+        # Validate both terminators before changing any packed record.
+        return signature+"""
+{
+    uint16_t a=first, x=second, y=third;
+    uint16_t *w=out+3;
+    if (a>=0x467eu && a<=0x49feu) {
+        uint8_t *p=(uint8_t*)(w+10);
+        uint16_t start=a-0x467eu, pos=start;
+        for (unsigned count=0; count<2;) {
+            if (pos>891) return 65535u;
+            y=p[pos+4];
+            count+=y>>7;
+            pos+=5;
+        }
+        for (uint16_t i=start;i<pos;++i) p[i]=255;
+        x=w[7]=0x467eu+pos-1;
+        w[8]=pos;
+        a=w[1]=2;
+    }
+    out[0]=x; out[1]=y; out[2]=first>=0x467eu;
+    return a;
+}
+"""
     if plan.kind == "fade":
         delay, _, body = poll_contracts.compile_poll(calls, calls.scan(DELAY))
         return body+signature+f"""

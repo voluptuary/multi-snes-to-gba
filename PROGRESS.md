@@ -141,3 +141,35 @@ The final replay retained both accepted recipes. Fixed cards reached
 These are offline results pending scheduler integration. Linked coverage
 remains 38. The 359-test suite passed. The development cartridge check
 passed 3,760 standalone and 1,410 probe frame comparisons.
+
+Deployment at 9518b630: all 18 recipes in f7f64e6f matched the integration
+replay (32 title/entry pairs, 136,080 comparisons and 32 rejected controls).
+Two further recipes added four pairs. All 222 active recipe answers matched
+main. Live coverage was 513/1,929 isolated, 38 linked, 98/235 fixed cards,
+334 dynamic gaps and no mixed gaps.
+
+The $C0A254 parser-limit regression passed 512 comparisons per title
+with a 512-character, 118-node expression; both complements failed.
+This is a private control test, not an integrated recipe. A concurrent
+private replay exposed a Git worktree add/remove race. With the shared
+administration lock, five processes completed 150 worker worktree
+lifecycles across two checkouts and left no extra worktrees.
+
+The first terrain-only replay retained all 513 pairs and reached 541.
+Fourteen shared-map recipes passed 51,328 comparisons with 28 rejected
+controls. Newly exposed callers left 336 dynamic gaps, no mixed gaps
+and 98/235 fixed cards. The highest scratch depth was 82 bytes.
+
+Combined private replay, including terrain: 26 recipes gained 25 entries
+per title without losses, reaching 563/1,929 isolated. All 102,656 new
+comparisons passed and 50 corrupted controls failed. The action returns,
+signed division, row forwarder, color tick, packed run release and save
+alias are isolated contracts. Fixed cards reached 103/235, leaving 132;
+337 dynamic nested gaps remain, zero mixed. The scheduler has not yet
+deployed this batch. Linked coverage remains 38.
+
+368 unit tests and engineering preflight passed. Both images rejected
+89 mutations each across the terrain, action, release and alias contracts.
+The development cartridge check passed 3,760 file-menu and 1,410 probe
+frame comparisons. This does not test linked terrain, palette timing or
+physical save persistence.

@@ -32,6 +32,11 @@ change, synchronize the same tooling commit onto `auto/integration` without
 replacing its recipes, then synchronize the detached automation worktree.
 Never reset that branch or delete queue state to clear a failure.
 
+Private card and worker checkouts share a Git administration directory.
+Both paths hold `eb-worktrees.lock` in that directory only during
+`git worktree add` and `remove`. Model calls, compilation, and source
+comparisons stay outside the lock. Do not prune worktrees during a run.
+
 The scheduler resolves branch tips at runtime. Prior revision IDs in logs
 and evidence are historical, not queue keys. After a history rewrite, keep
 the recipe tree and queue intact, synchronize the detached checkout, then
@@ -301,6 +306,29 @@ to $1B00 to leave the bank-zero queue cursors intact. Check all 32 slots,
 wrap, the load threshold and overlapping descriptor fields. Reject immediate
 DMA, a full queue, misaligned write cursors and interrupt-dependent waits.
 The standalone writer still uses the ordinary D=$1D00, DBR=$7E contract.
+
+The terrain probes compile the movement and footprint trees into direct
+Thumb calls. Each child uses the same staged words as its parent, with
+direct-page offsets specialized to the full call depth (82 bytes at most).
+The 64×64 byte map, its trailing word-read guard, actor shape indices and
+patch-specific columns are read-only. Check shape indices 0..16, actors
+0..22, all eight directions, and all 64 sample masks. A late rejection
+must not publish even an earlier successful child's writes.
+
+The four action-return probes verify the action table and only the
+fragments reached from each entry. $C09A0E branches into $C099C3 after
+the current-action load: recycle the successor, not the current action.
+The stack probes bind $7E:3000, allow 2- or 3-byte pops up to top 16,
+and check the extra byte read by the full-width bank load. Empty stacks
+take the recycle path. Include stop/unlink failure after recycling in
+the unchanged-frame checks.
+
+The color tick window checks four groups of 15 colors, with 45 live
+channel words per 48-word stride. The divisor in the unused tail is
+1..32767. Both the residual and increment are strictly below it, so
+each active channel needs at most one subtraction. The 244 back edges
+cover 4 group entries, 60 color entries and 180 subtractions. These
+are isolated state comparisons, not palette publication or timing tests.
 
 The number of ranked blockers can increase after verification: a new
 verified callee stops hiding its unverified parents. Compare title/entry
