@@ -78,6 +78,8 @@ class Plan:
 
     def invalid(self):
         words = (0x5aa5,)*len(self.slots)
+        if self.kind in ("record_run", "character_run"):
+            yield self.bounds[0][1]+1, 0, words
         if self.kind == "color_ticks":
             _, _, valid = self.sample(15*16, 0, 0, words)
             for pos in (0xb37c, 0xb082, 0xb202, 0xb37a):
@@ -168,6 +170,18 @@ class Plan:
             j = self.slots.index(base)
             w[j] = (w[j] & ~(255 << shift)) | (value << shift)
 
+        if self.kind == "character_run":
+            a = row % 89
+            start = (row//89)*(88-a)//3
+            for i in range(88):
+                clear = (n%4 and start <= i < (88 if n%4 == 1 else start+a))
+                byte(0x4a00+i, 0 if clear else 1+(i+n)%255)
+        if self.kind == "record_run":
+            a = (0,1,5,10,45,890,895,896)[row%8]
+            start = (0,1,5,20,89,177,178,179)[row//8]
+            for i in range(180):
+                free = i>=start and (n%4 == 0 or n%4 == 1 and i%2 or n%4 == 2 and i%13)
+                byte(0x4682+5*i, 255 if free else 0)
         if self.kind == "sprite_budget":
             put(0x9f8a, row%9)
             for i in range(8):
@@ -455,6 +469,11 @@ def domain(code, helpers):
             ops.count(("JSL","absl",0xc0856b)) == 1):
         kind, cases = "color_ticks", 64*16
         windows = [(0x380,130), (0xaef4,0xb382-0xaef4)]
+    elif not helpers and indexed == {0x4682} and {0x4a6a,896,0xff01,0xff02,5} <= values:
+        # The final candidate probes the flag at offset 899 as a word.
+        kind, windows, bounds = "record_run", [(0x467c,906)], [(0,896)]
+    elif not helpers and indexed == {0x4a00} and {88,0xff03,128} <= values:
+        kind, windows, bounds, cases = "character_run", [(0x49fe,92)], [(0,88)], 89*4*16
     elif not helpers and not indexed and {0xf10741,0xe94c0f} & values and ops[0] == ("DEC","imp",0):
         kind, bounds = "sprite_cost", [(1,32)]
     elif helpers == {"scalar","nested:sprite_cost"} and indexed == {0x9f8c} and (
@@ -740,7 +759,7 @@ def child_contract(calls, target):
     return "scalar", cells, text
 
 
-def flow_shapes(code, edges, gates=()):
+def flow_shapes(code, edges, gates=(), *, word_stack=False):
     """Prove width and temporary stack at every join, including loop headers."""
     incoming = {}
     positions = {pc: i for i, (pc, *_) in enumerate(code)}
@@ -759,8 +778,10 @@ def flow_shapes(code, edges, gates=()):
         incoming[pc] = short, stack
         if op in ("JSR", "JSL"):
             short = False
-        if op in ("PHA", "PHB"):
-            if (op == "PHA" and short) or len(stack) >= 2:
+        if op in ("PHA", "PHB", "PHX", "PHY"):
+            if op in ("PHX","PHY") and not word_stack:
+                raise UnsupportedLeaf("unbound index push")
+            if (op == "PHA" and short) or len(stack) >= (3 if word_stack else 2):
                 raise UnsupportedLeaf("unsupported push")
             stack = (*stack, pc)
         elif op in ("PLX", "PLY", "PLA"):
@@ -966,7 +987,8 @@ def compile_window(calls, leaf, *, private=False, caller_frame=0, fragments=None
                 else:
                     cells.add(byte)
     slots = tuple(sorted(cells))
-    limit = {"palette_bank":540, "save_load":700, "gradient":800, "blend":700, "color_ticks":700}.get(kind,360)
+    limit = {"palette_bank":540, "save_load":700, "gradient":800, "blend":700,
+             "color_ticks":700, "record_run":480}.get(kind,360)
     if len(slots) > limit or any(v+1 in cells for v in slots):
         raise UnsupportedLeaf("unsafe window size")
     packed = "signed" in kinds or (kind in ("move","pointer") and 0x88ec not in cells)
@@ -1089,6 +1111,9 @@ def emit_window(calls, leaf, code, plan, windows, helpers, definitions, nested,
         pointer = slots.index(PROBE_D+133)
         emit(f"if ((w[{pointer+1}]&255u)!=126u || "
              f"(w[{pointer}]!=12288u && w[{pointer}]!=32766u)) {reject}")
+    actor = shared and kind == "actor_group"
+    if actor:
+        emit("(void)data;")
     emit("uint8_t *p=(uint8_t*)w;")
     emit(f"uint16_t a={'first' if saved else PROBE_D-frame-caller_frame}, x=second, y=third;")
     emit("uint32_t t=0, b=0, j=0;")
@@ -1107,14 +1132,17 @@ def emit_window(calls, leaf, code, plan, windows, helpers, definitions, nested,
         raise UnsupportedLeaf("branch across deferred save fill")
     if any(dest <= pc for pc, dest in edges.items()):
         # A clear traverses all 224 words, last to first.
-        fuel = {"palette_clear":224, "save_sum":1328, "save_xor":664, "color_ticks":244}.get(kind,128)
+        # A failed run skips all indices checked through its first occupied
+        # element. Allow two passes for the search and the final reservation.
+        fuel = {"palette_clear":224, "save_sum":1328, "save_xor":664, "color_ticks":244,
+                "character_run":178, "record_run":360}.get(kind,128)
         emit(f"uint16_t fuel={fuel};")
     if kind == "bits":
         if calls.image[0x4562f:0x45637] != bytes(1 << i for i in range(8)):
             raise UnsupportedLeaf("unproven bit masks")
     product = None
     gates = {pc for pc, op, _, _ in code if op == "CPX" and index_width_gate(calls.image, pc)}
-    shapes = flow_shapes(code, edges, gates)
+    shapes = flow_shapes(code, edges, gates, word_stack=actor)
     if fragmented and leaf.frameless and any(
             shapes[pc] != (False,()) for pc in leaf.exits):
         raise UnsupportedLeaf("mixed exit ABI")
@@ -1130,7 +1158,7 @@ def emit_window(calls, leaf, code, plan, windows, helpers, definitions, nested,
         if op in ("JSR", "JSL"):
             target = calls.edges[leaf.start][pc]
             if shared:
-                if short or stack or target not in helpers:
+                if short or (stack and not actor) or target not in helpers:
                     raise UnsupportedLeaf("shared call ABI")
                 emit("{ uint16_t h[]={0,0,c|(z<<1)|(v<<6)|(n<<7)};")
                 emit(f"a={helpers[target]}(a,x,y,h,w,data);")
@@ -1265,7 +1293,9 @@ def emit_window(calls, leaf, code, plan, windows, helpers, definitions, nested,
         width = 8 if short and reg == "a" else 16
         mask, sign = (1 << width)-1, 1 << (width-1)
         value = f"({reg}&{mask}u)"
-        if shared and mode in ("absx", "abslx"):
+        if actor and mode in ("absx","absy","abslx"):
+            plan.operand(emit, index, op, mode, val, width, reject)
+        elif shared and mode in ("absx", "abslx"):
             if op not in ("LDA", "LDY", "ADC", "SBC") or width != 16:
                 raise UnsupportedLeaf("shared indexed access must be a word read")
             plan.indexed_read(emit, mode, val, reject)
@@ -1431,6 +1461,9 @@ def emit_window(calls, leaf, code, plan, windows, helpers, definitions, nested,
             emit(f"t={value}+b+c; c=t>>{width}; v=(~(a^b)&(a^t)&{sign}u)!=0;")
         elif op in ("CMP","CPX","CPY"):
             emit(f"t={value}-b; c={value}>=b;")
+        elif actor and op in ("PHX", "PHY"):
+            emit(f"uint16_t saved_{pc:x}={op[-1].lower()};")
+            continue
         elif op == "PHA" and not short:
             emit(f"uint16_t saved_{pc:x}=a;")
             continue

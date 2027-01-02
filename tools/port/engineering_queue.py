@@ -57,9 +57,28 @@ def publish(git, folder, parent, ref, rule, code, games, evidence):
                        scope="Isolated terrain window, including nested scratch and read-only map.")
         if rule.layout.kind == "release_runs":
             abi.update(preconditions="In-range start requires two terminated five-byte runs within 896 bytes.")
+        if rule.layout.kind == "spawn":
+            abi.update(child_d=0, child_dbr="$00", writer="$C0865F",
+                       preconditions="First header of each of 17 shapes, X=script 0..255, "
+                       "Y=0..15 or $FFFF with actor ID below 16, or inhibited $FFFF entry. "
+                       "Successful bounded allocations and queued descriptors only.")
+        if rule.layout.kind == "cell_alloc":
+            abi.update(child_d=0, child_dbr="$00", writer="$C0865F",
+                       preconditions="A=0..8, X=0..16. Odd dimensions require enough ring space "
+                       "and load budget for both copies of each touched row. Queued writes only.")
+        if rule.layout.kind == "record_blit":
+            abi.update(preconditions="Two runs of 0..8 records at $7E:3002; D+14 points at $7E:3000. "
+                       "X=0..80; A plus ten times count <=896. No OBJ publication.")
+        if rule.layout.kind == "actor_group":
+            abi.update(preconditions="Aligned actor and action offsets below 60 and 140. "
+                       "Create A=0..255; append X=actor offset. Rebind requires an active actor, "
+                       "X=actor offset ($C09403) or index ($C093F9), and an available action.")
         if isinstance(rule.layout, rules.actor_lists.ListPlan):
             abi.update(preconditions="Even actor offset in 0..58, even action offset in 0..138. "
                        "Traversed chains must reach the requested node or the required terminator.")
+            if rule.layout.kind == "remove_index":
+                abi.update(preconditions="A=actor index 0..29; active actor must be reachable. "
+                           "All traversed action links must be even offsets below 140 or negative.")
             if rule.layout.kind == "stop_actor":
                 abi.update(dispatch="$C0952B", actor="D+$88", action="D+$8A")
         if rule.layout.kind == "shift_x8":

@@ -22,7 +22,8 @@ ROUTINES = {
     DETACH: ("detach_action", 31, (LOCATE,), "f0c9e13f2a44dba2dc3e5a9c85d601b93b8ffd8e8599ae3f612b2e4c60c79369"),
     RECYCLE: ("recycle_action", 13, (DETACH,), "675b581f2e9a6bb6b100af485110ebdbfa6b37f0f4278d5bee1c27f988c39be6"),
 }
-ENTRIES = ROUTINES.keys() - {PUSH, RESET}
+REMOVE_INDEX = 0xc09c35
+ENTRIES = (ROUTINES.keys() - {PUSH, RESET}) | {REMOVE_INDEX}
 ACTOR_COUNT, ACTION_COUNT = 30, 70
 SLOTS = (PROBE_D-2, PROBE_D+136, PROBE_D+138, 0xa50, 0xa52, 0xa54, 0xa56, 0xa58,
          *range(0xa62, 0xb16, 2), *range(0x107a, 0x10f2, 2),
@@ -55,10 +56,16 @@ class ListPlan(Plan):
             head = 65535
         w[self.slots.index(0xada+2*actor)] = head
         w[self.slots.index(0xa62+2*actor)] = 65535 if row%7 == 0 else 0
+        if self.kind == "remove_index":
+            return actor, x, tuple(w)
         return a, actor*2, tuple(w)
 
     def invalid(self):
         a, _, words = self.sample(1, 0, 0, [0]*len(self.slots))
+        if self.kind == "remove_index":
+            yield 30, 0, words
+            yield 65535, 0, words
+            return
         for bad in (1, 60, 65535):
             w = list(words)
             w[1] = bad
@@ -80,6 +87,15 @@ class ListPlan(Plan):
 
 
 def recognize(calls, address, size, edges):
+    if address == REMOVE_INDEX:
+        from tools.port.queue_contracts import path
+        if size != 6 or set(edges) != {REMOVE} or calls.contracts[address] != {("JSL",False,False)}:
+            raise UnsupportedLeaf("indexed removal ABI")
+        code, _ = path(calls, address, [("ASL","imp",0), ("TAX","imp",0),
+                                       ("JSR","abs",REMOVE&65535), ("RTL","imp",0)])
+        _, length, children, _ = ROUTINES[REMOVE]
+        recognize(calls, REMOVE, length, children)
+        return ListPlan("remove_index", SLOTS, False, True, 280*16, ((0,29),)), tuple(code), ((address+2,REMOVE),)
     kind, length, children, digest = ROUTINES[address]
     if address == STOP:
         action_contracts.dispatch(calls, address)
@@ -111,6 +127,22 @@ def recognize(calls, address, size, edges):
     return ListPlan(kind, SLOTS, False, True, 280*16, ()), tuple(code), tuple(sites)
 
 def emit(plan, signature, calls):
+    if plan.kind == "remove_index":
+        # ASL clears C for every valid actor ID. Stage P so a rejected
+        # traversal cannot publish even this flag change.
+        child = ListPlan("remove_actor", SLOTS, False, True, 0, ())
+        sig = "static uint16_t remove_by_offset(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        return emit(child, sig, calls)+signature+"""
+{
+    (void)second;
+    if (first>=30u) return 65535u;
+    uint16_t flags=out[2];
+    out[2]&=64u;
+    uint16_t a=remove_by_offset(2*first,2*first,third,out);
+    if (a==65535u) out[2]=flags;
+    return a;
+}
+"""
     slot = plan.slots.index
     modes = [item[0] for item in ROUTINES.values()]
     return signature+f"""

@@ -9,7 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tools.port.native_calls import CallGraph
-from tools.port import action_contracts, action_returns, actor_lists, field_contracts, math_contracts, palette_contracts
+from tools.port import action_contracts, action_returns, actor_alloc, actor_lists, cell_contracts
+from tools.port import field_contracts, math_contracts, palette_contracts, spawn_contracts
 from tools.port import (poll_contracts, queue_contracts, record_contracts, record_open, sprite_contracts, stream_contracts,
                         stride_contracts, terrain_contracts, window_calls)
 from tools.port.native_leaf import UnsupportedLeaf, lower, scalar_code
@@ -86,6 +87,9 @@ class Rule:
             return dict(a="(a&65280)|((w0^128)&255)", x="x", y="y",
                         p="(p&65)|((w0^128)&128)|(2 if (w0&255)==128 else 0)",
                         w0="w0^128", e0="(a|w0)&255")
+        local = register_summary(self, ops)
+        if local is not None:
+            return local
         if self.exit_m8:
             stores = len(self.instructions)-1
             words = {f"w{i}": "0" if 2*i+1 < stores else f"w{i}&65280"
@@ -202,6 +206,55 @@ class Rule:
         return "\n".join(lines + [f"    return (uint16_t)({expr['a']});", "}", ""])
 
 
+def register_summary(rule, ops):
+    if rule.m8:
+        if ops == (("REP","imm8",32), ("LDA","immm",255), ("STA","absl",0x2126),
+                   ("STA","absl",0x2128), ("RTL","imp",0)):
+            return dict(a="255", x="x", y="y", p="p&65", e0="255", e1="0", e2="255", e3="0")
+        return None
+    if (rule.index == "x" and len(rule.words) == 4 and len(ops) == 5
+            and ops[:-1] == tuple(("STZ", "absx", addr) for addr, indexed in rule.words if indexed)
+            and ops[-1] == ("RTL","imp",0)):
+        return dict(a="a", x="x", y="y", p="p", w0="0", w1="0", w2="0", w3="0")
+    if (rule.index == "a" and len(rule.words) == 1 and ops == (
+            ("TAX","imp",0), ("SEP","imm8",32), ("LDA","immm",255),
+            ("STA","absx",rule.words[0][0]), ("REP","imm8",32), ("RTL","imp",0))):
+        return dict(a="a|255", x="a", y="y", p="(p&65)|128", w0="w0|255")
+    if (rule.index == "a*4" and len(rule.words) == 2 and ops == (
+            ("REP","imm8",49), ("LDY","immx",0), ("ASL","imp",0), ("ASL","imp",0),
+            ("TAX","imp",0), ("LDA","absx",rule.words[0][0]), ("AND","immm",255),
+            ("BNE","rel8",8), ("LDA","absx",rule.words[1][0]), ("AND","immm",255),
+            ("BEQ","rel8",3), ("LDY","immx",1), ("TYA","imp",0), ("RTL","imp",0))):
+        present = "1 if (w0|w1)&255 else 0"
+        return dict(a=present, x="a*4", y=present, p="(p&64)|(0 if (w0|w1)&255 else 2)",
+                    w0="w0", w1="w1")
+    if ops == (("SEP","imm8",32), ("STZ","abs",31), ("LDA","immm",128),
+               ("STA","absl",0x2126), ("DEC","imp",0), ("STA","absl",0x2127),
+               ("REP","imm8",32), ("RTL","imp",0)):
+        return dict(a="(a&65280)|127", x="x", y="y", p="p&65", w0="w0&65280", e0="128", e1="127")
+    if ops == (("REP","imm8",48), ("LDA","dp",14), ("STA","abs",133),
+               ("LDA","dp",16), ("STA","abs",135), ("LDA","abs",101),
+               ("STA","abs",139), ("LDA","immm",1), ("STA","abs",137),
+               ("LDA","immm",32768), ("ORA","abs",123), ("STA","abs",123), ("RTL","imp",0)):
+        return dict(a="w7|32768", x="x", y="y", p="(p&65)|128", w0="w0", w1="w0",
+                    w2="w2", w3="w2", w4="w4", w5="w4", w6="1", w7="w7|32768")
+    if len(rule.words) == 4 and len(rule.effects) == 2:
+        screen, tiles, h, v = (pos for pos, _ in rule.words)
+        port, base = (pos for _, pos in rule.effects)
+        if ops == (("PHP","imp",0), ("SEP","imm8",32), ("REP","imm8",16), ("AND","immm",3),
+                   ("STA","abs",screen), ("REP","imm8",32), ("TXA","imp",0), ("XBA","imp",0),
+                   ("SEP","imm8",32), ("AND","immm",252), ("ORA","abs",screen), ("STA","abs",screen),
+                   ("STA","absl",port), ("LDA","abs",tiles), ("AND","immm",15), ("STA","abs",tiles),
+                   ("REP","imm8",32), ("STZ","abs",h), ("STZ","abs",v), ("TYA","imp",0),
+                   ("XBA","imp",0), ("SEP","imm8",32), ("AND","immm",240), ("ORA","abs",tiles),
+                   ("STA","abs",tiles), ("STA","absl",base), ("PLP","imp",0), ("RTL","imp",0)):
+            e0, e1 = "(a&3)|((x>>8)&252)", "(w1&15)|((y>>8)&240)"
+            return dict(a="((y&255)<<8)|"+e1, x="x", y="y", p="p",
+                        w0="(w0&65280)|"+e0, w1="(w1&65280)|"+e1,
+                        w2="0", w3="0", e0=e0, e1=e1)
+    return None
+
+
 @dataclass(frozen=True)
 class ListRule(Rule):
     """One bounded iteration, with all other list shapes rejected before writes."""
@@ -285,11 +338,67 @@ def selector_rule(address, code, m8):
         return SelectorRule(address, "RTL", m8, code)
 
 
+@dataclass(frozen=True)
+class FieldBranch(Rule):
+    def prompt(self, diagnostic):
+        text = super().prompt(diagnostic)
+        if self.index == "a*2":
+            text += ("\nPHD saves D. TDC copies D to A and TCD installs the adjusted D. "
+                     "PLD restores $1D00 and sets N=Z=0. D+$0E in the frame is w0. "
+                     "The word at $0000,X after TAX is w1.")
+        if self.index == "x" and self.ret == "RTS":
+            text += "\nTXY copies entry X into Y. Both Y-indexed reads therefore use entry X."
+        return text
+
+    def sample(self, n, a, x, words):
+        arm = n//512
+        if self.ret == "RTS":
+            a = 0 if arm < 2 else a or 1
+            words = tuple((w&65280 if arm&1 else w|1) for w in words)
+        elif self.index == "a*2":
+            x = (x & ~128) | ((n//256 & 1) << 7)
+        elif self.index == "x":
+            words = (words[0], (words[1]&~128) | (128 if arm == 0 else 0),
+                     (3, 3, 4, 65535)[arm], 0 if arm == 3 else words[3])
+        else:
+            words = (words[0]&65280 if not arm else words[0]|1, words[1])
+        return a, x, words
+
+
+def field_branch(address, code):
+    ops = tuple(row[1:] for row in code)
+    if ops == (("REP","imm8",49), ("TXY","imp",0), ("TAX","imp",0), ("BNE","rel8",7),
+               ("SEP","imm8",32), ("LDA","absy",0xad5a), ("BRA","rel8",5),
+               ("SEP","imm8",32), ("LDA","absy",0xad6a), ("REP","imm8",32),
+               ("AND","immm",255), ("RTS","imp",0)):
+        return FieldBranch(address, "RTS", False, code, ((0xad5a,True),(0xad6a,True)), index="x")
+    if ops == (("REP","imm8",49), ("PHD","imp",0), ("PHA","imp",0), ("TDC","imp",0),
+               ("ADC","immm",0xfff0), ("TCD","imp",0), ("PLA","imp",0), ("STA","dp",14),
+               ("TXA","imp",0), ("AND","immm",128), ("BEQ","rel8",17), ("LDA","dp",14),
+               ("ASL","imp",0), ("CLC","imp",0), ("ADC","immm",0x2e7a), ("TAX","imp",0),
+               ("LDA","absx",0), ("ORA","immm",0x4000), ("STA","absx",0), ("PLD","imp",0),
+               ("RTL","imp",0)):
+        return FieldBranch(address, "RTL", False, code, ((PROBE_D-2,False),(0x2e7a,True)), index="a*2")
+    entry = address & 65535
+    if ops == (("LDA","abs",0x3fcf), ("AND","immm",255), ("BNE","rel8",3),
+               ("JMP","abs",entry+17), ("LDX","immx",32), ("JMP","abs",entry+20),
+               ("LDX","immx",0), ("LDA","immm",0), ("STA","dp",46), ("RTL","imp",0)):
+        return FieldBranch(address, "RTL", False, code, ((0x3fcf,False),(PROBE_D+46,False)))
+    if ops == (("STZ","absx",0x2e7a), ("LDA","abs",0x3251), ("AND","immm",128),
+               ("BEQ","rel8",3), ("JMP","abs",entry+34), ("LDA","absx",0xe5e),
+               ("CMP","immm",4), ("BCC","rel8",3), ("JMP","abs",entry+34),
+               ("LDA","absx",0x2e7a), ("ORA","immm",0x8000), ("STA","absx",0x2e7a),
+               ("LDA","abs",0x9840), ("RTL","imp",0)):
+        return FieldBranch(address, "RTL", False, code,
+                           ((0x2e7a,True),(0x3251,False),(0xe5e,True),(0x9840,False)), index="x")
+
+
 def recognize(address, code, m8):
     ret = code[-1][1]
     if ret not in ("RTL", "RTS"):
         return None
-    special = selector_rule(address, code, m8) or (not m8 and list_rule(address, code))
+    special = selector_rule(address, code, m8) or (not m8 and (
+        field_branch(address, code) or list_rule(address, code)))
     if special:
         return special
     # Adjacent byte stores alias as word slots. Pack only proven contiguous
@@ -683,7 +792,8 @@ def window_rule(calls, address, size, edges):
     dual = leaf.entry_m == (8, 16) and (not leaf.bare or layout.kind == "poll")
     if (not dual and leaf.entry_m != ((8,) if m8 else (16,))) or (
             not sites and layout.kind not in ("recording", "word_fill", "word_copy", "divide",
-                                              "reserve", "flag_read", "tile_mask","unflag")):
+                                              "reserve", "flag_read", "tile_mask", "unflag",
+                                              "record_run", "character_run")):
         raise UnsupportedLeaf("window caller width or missing dependency")
     cls = DualWindowRule if dual else WindowRule
     return cls(address, leaf.ret, m8, tuple(fragments or window_calls.decode(calls.image, leaf, index_gates=True)),
@@ -814,14 +924,41 @@ def compose(calls, address, size, edges):
                         digest=sha256(body.encode()).hexdigest(), body=body)
 
 
+def cell_rule(calls, size, edges):
+    rule = WindowRule(cell_contracts.CELLS, "RTL", False, (), ())
+    code, sites, plan, body = cell_contracts.compile_cells(calls, size, edges, rule.signature)
+    return replace(rule, instructions=code, sites=sites, layout=plan,
+                   words=tuple((v, False) for v in plan.slots),
+                   digest=sha256(body.encode()).hexdigest(), body=body)
+
+
 def discover(image, graph, rows, rejected=None):
     calls = CallGraph(image, graph.insns)
     for address, size, _, edges, _, status, _ in rows:
         if status not in ("untested", "needs framework"):
             continue
-        if address in terrain_contracts.ENTRIES:
+        if address in (cell_contracts.CELLS, spawn_contracts.SPAWN):
             try:
-                leaf, code, plan, body = terrain_contracts.compile_tree(calls, address, size, json.loads(edges))
+                if address == cell_contracts.CELLS:
+                    yield cell_rule(calls, size, json.loads(edges))
+                    continue
+                cells = cell_rule(calls, 230, (cell_contracts.MULTIPLY, cell_contracts.RESERVE,
+                                               cell_contracts.COPY))
+                alloc = window_rule(calls, spawn_contracts.RECORDS, 120, [])
+                rule = WindowRule(address, "RTL", False, (), ())
+                code, sites, plan, body = spawn_contracts.compile_spawn(
+                    calls, size, json.loads(edges), rule.signature, cells, alloc)
+                yield replace(rule, instructions=code, sites=sites, layout=plan,
+                              words=tuple((v, False) for v in plan.slots),
+                              digest=sha256(body.encode()).hexdigest(), body=body)
+            except UnsupportedLeaf:
+                if rejected is not None:
+                    rejected[address] = "nested calls"
+            continue
+        if address in terrain_contracts.ENTRIES or address in actor_alloc.ENTRIES:
+            module = actor_alloc if address in actor_alloc.ENTRIES else terrain_contracts
+            try:
+                leaf, code, plan, body = module.compile_tree(calls, address, size, json.loads(edges))
                 yield WindowRule(address, leaf.ret, False, code, tuple((v, False) for v in plan.slots),
                                  sites=tuple(sorted(calls.edges[address].items())), layout=plan,
                                  digest=sha256(body.encode()).hexdigest(), body=body)
@@ -936,7 +1073,7 @@ def discover(image, graph, rows, rejected=None):
                 continue
             except UnsupportedLeaf:
                 pass
-        if (size and size <= 448 and (edges != "[]" or size in (18,25,27,30,38,47,53,61,64,67,103))
+        if (size and size <= 448 and (edges != "[]" or size in (18,25,27,30,38,47,53,61,64,67,103,120,123))
                 and len(calls.contracts[address]) in (1, 2)):
             try:
                 yield window_rule(calls, address, size, json.loads(edges))
@@ -1005,6 +1142,8 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
     events = []
     edges = (0, 1, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xffff, 0x61, 0x62, 0xa55a)
     cases = 128 if rule.fill else 512
+    if isinstance(rule, FieldBranch):
+        cases = 2048 if rule.index == "x" else 1024
     constants = ()
     instruction_limit = 10000
     return_frames = 3
@@ -1018,7 +1157,10 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
     if isinstance(rule, WindowRule):
         cases = rule.layout.cases
         constants = rule.layout.constants(image)
-        if isinstance(rule.layout, poll_contracts.PollPlan):
+        if isinstance(rule.layout, cell_contracts.CellPlan):
+            bank_zero = (cell_contracts.WRITER, False)
+            instruction_limit = 600000 if rule.layout.kind == "spawn" else 120000
+        elif isinstance(rule.layout, poll_contracts.PollPlan):
             bank_zero = (rule.layout.pad_entry, True)
         elif isinstance(rule.layout, queue_contracts.QueuePlan) and rule.sites:
             bank_zero = (rule.sites[0][1], False)
@@ -1026,6 +1168,8 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
         # bounded independently of the watchdog; this is not a timing check.
         if rule.layout.kind in ("palette_bank", "palette_mean", "palette_clear"):
             instruction_limit = 32000
+        if rule.layout.kind in ("actor_group", "character_run", "record_run", "record_blit"):
+            instruction_limit = 100000
         if rule.layout.kind in ("equip_update", "party_inventory", "select", "replace", "move") or (
                 rule.layout.kind in ("cap", "party") and rule.ret == "RTL" and len(rule.instructions) <= 24):
             instruction_limit = 100000
@@ -1111,6 +1255,8 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
                 base, length, _ = rule.fill
                 locations = list(range(base-2, base+length+2, 2))
             inputs = tuple(rng.randrange(65536) for _ in locations)
+            if isinstance(rule, FieldBranch):
+                a, x, inputs = rule.sample(n, a, x, inputs)
             if isinstance(rule, (StrideRule, WindowRule)):
                 a, x, inputs = rule.layout.sample(n, a, x, inputs)
             if isinstance(rule, WindowRule) and rule.layout.kind == "search":
@@ -1121,6 +1267,8 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
                 y = 2*((n//16) % actor_lists.ACTION_COUNT)
             if isinstance(rule, WindowRule) and rule.layout.kind == "collision":
                 y = n//16 % field_contracts.COUNT
+            if isinstance(rule, WindowRule) and rule.layout.kind == "spawn":
+                y = rule.layout.selector(n)
             if isinstance(rule, WindowRule) and rule.layout.kind == "terrain":
                 if rule.start in (terrain_contracts.FACING, terrain_contracts.PAIR):
                     y = n//16 % terrain_contracts.ACTORS
@@ -1153,6 +1301,8 @@ def verify_width(folder, game, image, rule, code, *, entry_x8=False):
                 save[:] = rng.randbytes(8192)
                 inputs += unpack("<4096H", save)
             visits = a if bank_zero and rule.layout.kind == "delay" else 1
+            if bank_zero and isinstance(rule.layout, cell_contracts.CellPlan):
+                visits = rule.layout.visits(a, x, inputs)
             if bank_zero and rule.layout.kind == "fade":
                 visits = x if (a & 255) < 15 else 0
             if bank_zero and rule.layout.kind == "row_clear":

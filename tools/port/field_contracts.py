@@ -11,11 +11,14 @@ from tools.port.window_calls import Plan
 HEADER, SURFACE, COLLISION, MOSAIC = 0xc01ded, 0xc054c9, 0xc05ff6, 0xc087ab
 FADE, BRIGHTNESS, DELAY = 0xc087ce, 0xc0879d, 0xc0878b
 RELEASE, SAVE_ALIAS = 0xc01b15, 0xc08391
+REASSIGN, BLIT = 0xc01c11, 0xc01d38
 TABLES = {
     "11b609d5c22c8045e54c7f3b78d87a81bd306c75c39a53f1aaf4a971c7bd6b50": (0xdf840a, 477),
     "c085b3f7b1fb1c1118c8f61128910e35f7013e7334e8c162db4e502d36e9bee5": (0xde3fcd, 464),
 }
 BODIES = {
+    REASSIGN: (65, ("1201ee1a4be20fb8d6345f9008dd5f5cb2a0b5d13283c5f50eef10b50f6a867c",)),
+    BLIT: (181, ("ccaab5bf51419c284f5ba65716111c0b50195758961b8c9327b1c500e2ac2521",)),
     RELEASE: (129, ("5b01ce373ae2c509fb8eb2b8022789bf7b6e87881154e447bcba82415d5a96c9",)),
     SAVE_ALIAS: (39, ("7b67f59ec15f355c4882fab429732a0c692240cb8c9b80b3a95332d70e1fc390",)),
     FADE: (70, ("29b1c5eb9d1aaf7caf95ed2b7e93ea424dddbfdf9d51ce1d7c3adabcc128475e",)),
@@ -32,12 +35,16 @@ COUNT = 23
 @dataclass(frozen=True)
 class FieldPlan(Plan):
     @property
+    def columns(self):
+        return ((0xc4303c, 2, 0, 2, 88),) if self.kind == "record_blit" else ()
+
+    @property
     def uses_sram(self):
         return self.kind == "save_alias"
 
     def constants(self, image):
         if self.kind != "sprite_header":
-            return ()
+            return super().constants(image)
         data = []
         start = self.table - 0xc00000
         end = start + 4 * self.cases // 16
@@ -54,6 +61,24 @@ class FieldPlan(Plan):
 
     def sample(self, n, a, x, inputs):
         row = n // 16
+        if self.kind == "reassign":
+            if row < 8:
+                a = (0x8000, 0x80, 0, 0xff, 0x7fff, 1, 126, 127)[row]
+            words = list(inputs)
+            for j in range(row%3, 88, 3):
+                pos = self.slots.index(0x4a00)+j//2
+                shift = 8*(j%2)
+                words[pos] = words[pos]&~(255<<shift) | (((a&255)|128)<<shift)
+            return a, x, tuple(words)
+        if self.kind == "record_blit":
+            count = row%9
+            words = list(inputs)
+            words[13] = 0x3000
+            words[14] = (words[14]&0xff00)|126
+            words[15] = (words[15]&0xff00)|count
+            last = 896-10*count
+            a = (0, 1, last, last-1, a%(last+1))[n%5]
+            return a, row//9, tuple(words)
         if self.kind == "release_runs":
             if row < 4:
                 return (0, 0x467d, 0x49ff, 65535)[row], x, inputs
@@ -103,6 +128,14 @@ class FieldPlan(Plan):
         return a, x, tuple(w)
 
     def invalid(self):
+        if self.kind == "record_blit":
+            _, _, good = self.sample(8*16, 0, 0, [0]*len(self.slots))
+            yield 817, 0, good
+            yield 0, 81, good
+            for pos, value in ((13, 0x3001), (14, 127), (15, 9)):
+                words = list(good)
+                words[pos] = value
+                yield 0, 0, tuple(words)
         if self.kind == "sprite_header":
             yield self.cases // 16, 0, (0xaaaa,)*len(self.slots)
         if self.kind == "release_runs":
@@ -111,6 +144,13 @@ class FieldPlan(Plan):
 
 
 def layout(address, digest):
+    if address == REASSIGN:
+        return FieldPlan("reassign", (*range(PROBE_D-16, PROBE_D, 2),
+                         *range(0x49fe, 0x4a5a, 2)), False, False, 2048, ())
+    if address == BLIT:
+        slots = (*range(PROBE_D-26, PROBE_D, 2), PROBE_D+14, PROBE_D+16,
+                 *range(0x3000, 0x3054, 2), *range(0x467c, 0x4a00, 2))
+        return FieldPlan("record_blit", slots, False, False, 81*9*16, ())
     if address == RELEASE:
         return FieldPlan("release_runs", (*range(PROBE_D-18, PROBE_D, 2),
                          *range(0x467c, 0x4a00, 2)), False, False, 1024, ())
@@ -149,7 +189,7 @@ def recognize(calls, address, size, edges):
     offset = address-0xc00000
     length, accepted = BODIES[address]
     digest = sha256(calls.image[offset:offset+size]).hexdigest()
-    kind = "JSL" if address in (COLLISION, FADE, RELEASE, SAVE_ALIAS) else "JSR"
+    kind = "JSL" if address in (COLLISION, FADE, RELEASE, SAVE_ALIAS, REASSIGN) else "JSR"
     required = {BRIGHTNESS, MOSAIC, DELAY} if address == FADE else set()
     if (size != length or digest not in accepted or set(edges) != required
             or calls.contracts[address] != {(kind, False, False)}):
@@ -191,6 +231,49 @@ def recognize(calls, address, size, edges):
 
 
 def emit(plan, signature, calls):
+    if plan.kind == "reassign":
+        # $8000 is a full-word wildcard. Only the byte store narrows X;
+        # the last comparison determines whether A exits as X or A.
+        return signature+"""
+{
+    (void)third;
+    uint16_t *w=out+3, a=first;
+    w[1]=(first&255u)|128u; w[7]=first;
+    uint8_t *ids=(uint8_t*)(w+9);
+    for (uint16_t i=0; i<88; ++i) {
+        a=first;
+        if (ids[i]==w[1] || first==32768u) ids[i]=a=second;
+    }
+    out[0]=88; out[1]=second; out[2]=1;
+    return a;
+}
+"""
+    if plan.kind == "record_blit":
+        # Both rows use the same tile sequence, but the source pointer
+        # advances by five bytes per record without rewinding between rows.
+        return signature+f"""
+{{
+    uint16_t *d=out+3, count=d[15]&255u;
+    const uint8_t *src=(const uint8_t*)(d+{plan.slots.index(0x3002)});
+    uint8_t *dst=(uint8_t*)(d+{plan.slots.index(0x467e)});
+    const uint16_t *tiles=d+{len(plan.slots)};
+    if (second>80u || count>8u || first+10u*count>896u ||
+        d[13]!=0x3000 || (d[14]&255u)!=126u) return 65535u;
+    uint16_t x=first;
+    d[1]=d[11]=count; d[2]=second; d[3]=0x3002; d[4]=d[14]; d[10]=2; d[12]=third;
+    for (unsigned row=0;row<2;++row) {{
+        for (d[9]=0;d[9]<count;++d[9]) {{
+            uint16_t tile=tiles[second+d[9]];
+            d[0]=(third<<8)|(tile>>8); d[7]=tile; d[8]=x+1;
+            dst[x]=src[0]; dst[x+1]=tile; dst[x+2]=(src[2]&254u)|(third&255u)|(tile>>8);
+            dst[x+3]=src[3]; dst[x+4]=src[4]; x+=5; src+=5; d[3]+=5;
+        }}
+    }}
+    out[0]=x; out[1]=2; out[2]=1;
+    uint16_t a=count;
+    return a;
+}}
+"""
     if plan.kind == "save_alias":
         # The two stores address the same byte on both 8 KiB patched images.
         return signature+"""

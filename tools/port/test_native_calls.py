@@ -10,8 +10,9 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from tools.disasm.hirom import offset, trace
-from tools.port import action_contracts, action_returns, actor_lists, field_contracts, palette_contracts, engineering_rules as rules
-from tools.port import math_contracts, poll_contracts, queue_contracts, sprite_contracts, stream_contracts, terrain_contracts
+from tools.port import action_contracts, action_returns, actor_alloc, actor_lists, field_contracts, palette_contracts, engineering_rules as rules
+from tools.port import cell_contracts, math_contracts, poll_contracts, queue_contracts, spawn_contracts
+from tools.port import sprite_contracts, stream_contracts, terrain_contracts
 from tools.port import record_contracts as records
 from tools.port import record_open
 from tools.port import stride_contracts as strides
@@ -33,6 +34,44 @@ def program(*bodies):
 
 
 class NativeCalls(TestCase):
+    def test_cell_writer_counts_across_eight_cell_boundary(self):
+        plan = cell_contracts.CellPlan("cell_alloc", tuple(range(0x4a00,0x4a58,2)), False, False, 0, ())
+        data = bytearray([1]*88)
+        data[7:9] = bytes(2)
+        words = tuple(int.from_bytes(data[i:i+2], "little") for i in range(0,88,2))
+        self.assertEqual(plan.visits(3, 2, words), 4)
+        self.assertEqual(plan.visits(4, 2, words), 0)
+        self.assertEqual(plan.visits(5, 2, words), 0)
+        self.assertEqual(plan.visits(1, 2, words), 2)
+
+    def test_spawn_header_extent_and_missing_shapes(self):
+        with self.assertRaises(UnsupportedLeaf):
+            spawn_contracts.read(bytes(65540), 0xc0ffff, 2)
+        with self.assertRaises(UnsupportedLeaf):
+            spawn_contracts.shapes(bytes.fromhex("04 00 c0 00")+bytes(10), 0xc00000, 1)
+        with self.assertRaises(UnsupportedLeaf):
+            spawn_contracts.shapes(bytes.fromhex("04 00 c0 00")+bytes(9), 0xc00000, 1)
+
+    def test_conditional_field_bindings_reject_changed_jump(self):
+        ops = [("LDA","abs",0x3fcf), ("AND","immm",255), ("BNE","rel8",3),
+               ("JMP","abs",0x121), ("LDX","immx",32), ("JMP","abs",0x124),
+               ("LDX","immx",0), ("LDA","immm",0), ("STA","dp",46), ("RTL","imp",0)]
+        code = tuple((0xc00110+offset, *op) for offset,op in
+                     zip((0,3,6,8,11,14,17,20,23,25), ops))
+        rule = rules.field_branch(0xc00110, code)
+        self.assertEqual(rule.words, ((0x3fcf,False), (rules.PROBE_D+46,False)))
+        self.assertIsNone(rule.local_answer())
+        self.assertIsNone(rules.field_branch(0xc00110, code[:3]+((0xc00118,"JMP","abs",0x122),)+code[4:]))
+        self.assertEqual(rule.sample(0, 0, 0, (0xabcd,0))[2][0], 0xab00)
+        self.assertEqual(rule.sample(512, 0, 0, (0xab00,0))[2][0], 0xab01)
+
+    def test_clear_indexed_words_requires_four_distinct_bound_stores(self):
+        slots = tuple((i,True) for i in (0x3000,0x3100,0x3200,0x3300))
+        code = tuple((0xc00110+3*i,"STZ","absx",pos) for i,(pos,_) in enumerate(slots))
+        rule = rules.Rule(0xc00110, "RTL", False, code+((0xc0011c,"RTL","imp",0),), slots, index="x")
+        self.assertEqual(rule.local_answer(), dict(a="a",x="x",y="y",p="p",w0="0",w1="0",w2="0",w3="0"))
+        self.assertIsNone(rules.register_summary(rule, tuple(i[1:] for i in code)))
+
     def compile_probe(self, body):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -216,6 +255,79 @@ class NativeCalls(TestCase):
         self.assertEqual(windows.nested_helpers(ops), {"divide"})
         self.assertNotIn("divide", windows.nested_helpers(ops[:3]+ops[4:]))
         self.assertNotIn("divide", windows.nested_helpers(ops+[ops[2]]))
+
+    def test_actor_pushes_survive_calls_and_guard_columns_separately(self):
+        # Three live words across a helper that overwrites X and Y.
+        # Only the first of two adjacent columns may be indexed.
+        root, child = 0xc00110, 0xc00130
+        main = bytes.fromhex("48 5a da 20 30 01 68 7a fa 6b")
+        sub = bytes.fromhex("9d 62 0a a2 04 00 a0 02 00 60")
+        image, graph = program(main.hex(), sub.hex())
+        bodies = {pc: (len(data), deps, (sha256(data).hexdigest(),))
+                  for pc, data, deps in ((root, main, (child,)), (child, sub, ()))}
+        with patch.dict(actor_alloc.BODIES, bodies), patch.object(actor_alloc, "CREATE", root):
+            def build(rom, deps):
+                return actor_alloc.compile_tree(CallGraph(rom, graph.insns), root, len(main), deps)
+            with self.assertRaisesRegex(UnsupportedLeaf, "inventory"):
+                build(image, ())
+            with self.assertRaises(UnsupportedLeaf):
+                build(image[:0x134]+b"\x01"+image[0x135:], (child,))
+            _, _, plan, body = build(image, (child,))
+        call = self.compile_probe(body.replace("rule_c00110", "test"))
+        words = [rules.PROBE_D, 0xbeef, 0xc3]+[0]*len(plan.slots)
+        out = (c_uint16*len(words))(*words)
+        for x in (1, 59, 60):
+            self.assertEqual(call(21, x, 42, out), 65535)
+            self.assertEqual(list(out), words)
+        self.assertEqual(call(21, 58, 42, out), 58)
+        self.assertEqual(out[:3], [21, 42, 65])
+        self.assertEqual(out[-1], 21)
+
+    def test_stack_shape_rejects_unbalanced_index_push_at_join(self):
+        code = [(1,"BNE","rel8",1), (3,"PHY","imp",0), (4,"RTL","imp",0)]
+        with self.assertRaisesRegex(UnsupportedLeaf, "stack join"):
+            windows.flow_shapes(code, {1:4}, word_stack=True)
+        with self.assertRaisesRegex(UnsupportedLeaf, "unsupported push"):
+            windows.flow_shapes([(i,"PHX","imp",0) for i in range(4)], {}, word_stack=True)
+
+    def test_owner_wildcard_is_word_not_low_byte(self):
+        plan = field_contracts.layout(field_contracts.REASSIGN, None)
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        call = self.compile_probe(field_contracts.emit(plan, sig, None))
+        words = [rules.PROBE_D, 0xbeef, 0xc3]+[0x8081]*len(plan.slots)
+        out = (c_uint16*len(words))(*words)
+        self.assertEqual(call(1, 0x4567, 0, out), 1)
+        self.assertEqual(out[-2], 0x8067)
+        self.assertEqual(call(0x8000, 0x4567, 0, out), 0x4567)
+        self.assertEqual(out[-45:-1], [0x6767]*44)
+        self.assertEqual(out[-1], 0x8081)
+
+    def test_record_blit_checks_both_rows_before_first_store(self):
+        plan = field_contracts.layout(field_contracts.BLIT, None)
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        call = self.compile_probe(field_contracts.emit(plan, sig, None))
+        words = [rules.PROBE_D, 0xbeef, 0xc3]+[0]*len(plan.slots)+[0x0189]*88
+        words[16:19] = [0x3000, 126, 1]
+        words[19:24] = [1, 0x0403, 0x0605, 0x0900, 0x0b0a]
+        out = (c_uint16*len(words))(*words)
+        self.assertEqual(call(887, 80, 16, out), 65535)
+        self.assertEqual(list(out), words)
+        self.assertEqual(call(886, 80, 16, out), 1)
+        self.assertEqual(out[:3], [896, 2, 1])
+        self.assertEqual(out[-94:-88], [0x8901, 0x0413, 0x0605, 0x1989, 0x0b0a, 0])
+        self.assertEqual(out[-88:], words[-88:])
+
+    def test_indexed_actor_removal_restores_carry_on_unreachable_actor(self):
+        plan = actor_lists.ListPlan("remove_index", actor_lists.SLOTS, False, True, 4480, ())
+        sig = "uint16_t test(uint16_t first,uint16_t second,uint16_t third,uint16_t *out)"
+        call = self.compile_probe(actor_lists.emit(plan, sig, None))
+        words = [rules.PROBE_D, 0xbeef, 0xc3]+[0]*len(plan.slots)
+        out = (c_uint16*len(words))(*words)
+        self.assertEqual(call(29, 2, 3, out), 65535)
+        self.assertEqual(list(out), words)
+        out[3+plan.slots.index(0xa62)+29] = 65535
+        self.assertEqual(call(29, 2, 3, out), 58)
+        self.assertEqual(out[:3], [58, 3, 64])
 
     def test_palette_scale_join_and_signed_steps(self):
         s = palette_contracts

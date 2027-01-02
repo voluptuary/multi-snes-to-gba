@@ -11,9 +11,11 @@ SURFACE, SCAN, DIAGONAL, MOVE = 0xc054c9, 0xc05769, 0xc05b4e, 0xc05b7b
 SIDES = (0xc057e8, 0xc0583c, 0xc05890, 0xc059ef, DIAGONAL)
 EDGES = (0xc05503, 0xc0559c, 0xc05639, 0xc056d0)
 FACING, BOX, PAIR = 0xc05cd7, 0xc05d8b, 0xc05f33
+FIXED_BOX = 0xc03c4b
 # Only these exact source bodies have a proven index domain and loop bound.
 # SURFACE already has an independent isolated recipe; compile it only as a child.
 BODIES = {
+    FIXED_BOX: (19, (BOX,), "82dfb573942f88a11ed700104dd2f59aa0443809e34faadf989d20f012c21034"),
     SURFACE: (58, (), "a72de3c9f15c29206c419ae16740c3afa3c13bea22082c93babe30cd91aee6a7"),
     SCAN: (127, (SURFACE,), "b4c828b2b99c016109b04953728047c5b0157bdd2042b98cd1650ed5fc4f477c"),
     0xc057e8: (84, (SCAN,), "c21d0f0bb7033427e22edf4a1c4f8252f793634367358f0994470dc501ab9df4"),
@@ -41,10 +43,15 @@ SLOTS = (*WORDS, *range(0x2b6e, 0x2b6e+2*ACTORS, 2), *range(MAP, MAP+4098, 2))
 @dataclass(frozen=True)
 class TerrainPlan(Plan):
     entry: int = 0
-    mutable = len(WORDS)
+
+    @property
+    def mutable(self):
+        return len(WORDS)+(2 if self.entry == FIXED_BOX else 0)
 
     @property
     def preconditions(self):
+        if self.entry == FIXED_BOX:
+            return "Fixed shape 12 with two bound coordinates."
         if self.entry in EDGES:
             return "X=shape 0..16."
         if self.entry in (FACING, PAIR):
@@ -58,7 +65,7 @@ class TerrainPlan(Plan):
 
     @property
     def columns(self):
-        if self.entry in (*EDGES, FACING, PAIR, BOX):
+        if self.entry in (*EDGES, FACING, PAIR, BOX, FIXED_BOX):
             return tuple((base, 2, 0, 2, SHAPES) for base in
                          (0xc42a1f, 0xc42a41, 0xc42aa7, 0xc42ac9, 0xc42aeb))
         return ((0xc200b9, 2, 0, 2, 6), (0xc200c5, 2, 0, 2, 6), (0xc200d1, 2, 0, 2, 4))
@@ -131,7 +138,8 @@ def compile_tree(calls, address, size, edges):
     """Specialize each helper by incoming D; never copy the map into a child."""
     cases = 16 * (ACTORS*8 if address in (FACING, PAIR) else
                   SHAPES*4 if address in (*EDGES, BOX) else 128)
-    plan = TerrainPlan("terrain", SLOTS, False, False, cases,
+    slots = (*WORDS, 0x9877, 0x987b, *SLOTS[len(WORDS):]) if address == FIXED_BOX else SLOTS
+    plan = TerrainPlan("terrain", slots, False, False, cases,
                        ((0, 7),) if address == DIAGONAL else (), entry=address)
     plan.constants(calls.image)
     definitions = {}
@@ -142,7 +150,7 @@ def compile_tree(calls, address, size, edges):
         if pc in path or sha256(calls.image[offset:offset+span]).hexdigest() != digest:
             raise UnsupportedLeaf("recursive or changed terrain routine")
         leaf, code = calls.fragments(pc, span, children)
-        if leaf.end != pc+span or leaf.ret != ("RTL" if pc in (MOVE, FACING, BOX, PAIR) else "RTS"):
+        if leaf.end != pc+span or leaf.ret != ("RTL" if pc in (MOVE, FACING, BOX, PAIR, FIXED_BOX) else "RTS"):
             raise UnsupportedLeaf("terrain extent or return")
         child_depth = depth+frame_setup(calls.image, leaf)[1]
         if child_depth > SCRATCH:
