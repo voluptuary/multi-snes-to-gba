@@ -128,3 +128,16 @@ and a changed dependency or body was rejected in each case. The scaler
 keeps X=50 distinct from X>50 across the index-width join. The step probe
 binds Y=$3000 and divisors 1..8. 354 unit tests passed. Pending ordinary
 dependency and integration replay; no linked palette timing claim.
+
+Palette integration reached 477 isolated pairs and 94/235 fixed cards.
+The scheduler published all three recipes in 2a549b8b.
+
+Private field, list, fade and arithmetic replay reached 509/1,929
+isolated pairs without losses. The 18 new recipes added 17 EBBR and
+15 EBGSB entries with 136,080 comparisons and 32 rejected controls.
+The gain check rejected redundant replacements of $C09C8F and $C09DA1.
+The final replay retained both accepted recipes. Fixed cards reached
+98/235. Newly exposed callers leave 332 dynamic nested gaps, zero mixed.
+These are offline results pending scheduler integration. Linked coverage
+remains 38. The 359-test suite passed. The development cartridge check
+passed 3,760 standalone and 1,410 probe frame comparisons.

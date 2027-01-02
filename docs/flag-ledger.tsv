@@ -566,3 +566,35 @@ $C4:37B8	eb_both_rule_c437b8_probe	16	16	$7E	$C4	verified
 $C4:9496	eb_both_rule_c49496_probe	16	16	$7E	$C4	verified
 $C4:954C	eb_both_rule_c4954c_probe	16	16	$7E	$C4	verified
 $C4:958E	eb_both_rule_c4958e_probe	16	16	$7E	$C4	verified
+# Isolated D=$1D00. Header reads 477 EBBR or 464 EBGSB pointers. PLD
+# clears NZ, V clear, C from bit 3 of the second header byte. Surface
+# masks X/Y coordinates to 6 bits and clears NVZC. Collision Y=0..22,
+# PLD clears NZ; CV follow the selected early exit or last box comparison.
+$C0:1DED	eb_both_rule_c01ded_probe	16	16	$7E	$C0	verified
+$C0:54C9	eb_both_rule_c054c9_probe	16	16	$7E	$C0	verified
+$C0:5FF6	eb_both_rule_c05ff6_probe	16	16	$7E	$C0	verified
+# Mosaic and fade restore P. Fade A.low >= 8, X=1..2. The controller
+# countdown runs at DBR=0, D=0. Only the returned state is compared.
+$C0:87AB	eb_both_rule_c087ab_probe	16	16	$7E	$C0	verified
+$C0:87CE	eb_both_rule_c087ce_probe	16	16	$7E	$C0	verified
+# Actor/action lists use even offsets below 60/140. Find returns C=1,
+# NZV=0. Unlink and detach end with index comparisons. Recycle sets NZ
+# from the old head. Release preserves CV with NZ from head or PLX.
+# Remove sets NZ from A, stop from $FFFF. Both preserve CV if inactive,
+# otherwise V clears and carry comes from the active cursor comparison.
+$C0:9CB5	eb_both_rule_c09cb5_probe	16	16	$7E	$C0	verified
+$C0:9C73	eb_both_rule_c09c73_probe	16	16	$7E	$C0	verified
+$C0:9C99	eb_both_rule_c09c99_probe	16	16	$7E	$C0	verified
+$C0:9C3B	eb_both_rule_c09c3b_probe	16	16	$7E	$C0	verified
+$C0:95F2	eb_both_rule_c095f2_probe	16	16	$7E	$C0	verified
+$C0:9D3E	eb_both_rule_c09d3e_probe	16	16	$7E	$C0	verified
+$C0:9D1F	eb_both_rule_c09d1f_probe	16	16	$7E	$C0	verified
+$C0:9D12	eb_both_rule_c09d12_probe	16	16	$7E	$C0	verified
+# Byte division preserves B and CV; NZ from quotient or remainder.
+# Signed shift preserves V, NZ from DEY, C from the final shifted bit
+# or unchanged for zero iterations. Scale returns NZV clear and C set
+# on bypass, else C from the low bit, X truncated and Y=$00FF.
+$C0:912C	eb_ebbr_rule_c0912c_probe	8	8	$7E	$C0	verified
+$C0:922B	eb_ebbr_rule_c0922b_probe	8	8	$7E	$C0	verified
+$C0:9262	eb_both_rule_c09262_probe	16	8	$7E	$C0	verified
+$C2:0F58	eb_both_rule_c20f58_probe	16	16	$7E	$C2	verified
