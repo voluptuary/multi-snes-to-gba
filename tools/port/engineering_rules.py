@@ -171,8 +171,18 @@ class Rule:
         return proposal
 
     def render(self, answer):
+        return self._render(answer, complement=False)
+
+    def negative(self, answer):
+        """Complement every output after validating the unchanged proposal."""
+        return self._render(answer, complement=True)
+
+    def _render(self, answer, *, complement):
         proposal = self.proposal(answer)
         expr = {name: expression(proposal[name], self.inputs) for name in self.outputs}
+        if complement:
+            # Trusted control code must not consume the worker's AST or text budget.
+            expr = {name: f"({value} ^ 65535u)" for name, value in expr.items()}
         lines = [self.signature, "{", "    const uint32_t a=first, x=second, y=third, p=out[2];"]
         for i, name in enumerate(self.inputs[4:], 3):
             lines.append(f"    const uint32_t {name}=out[{i}];")
@@ -190,15 +200,6 @@ class Rule:
             else:
                 lines.append(f"    out[{i}]=(uint16_t)({expr[name]});")
         return "\n".join(lines + [f"    return (uint16_t)({expr['a']});", "}", ""])
-
-    def negative(self, answer):
-        """Render the same contract with every output deliberately complemented."""
-        proposal = self.proposal(answer)
-        for value in proposal.values():
-            if not isinstance(value, str):
-                raise ValueError("expected short expression strings")
-        return self.render(json.dumps({name: f"(({value}) ^ 65535)"
-                                       for name, value in proposal.items()}))
 
 
 @dataclass(frozen=True)

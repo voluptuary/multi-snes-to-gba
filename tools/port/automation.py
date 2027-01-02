@@ -188,7 +188,8 @@ def private_inputs():
 def checkout(base):
     with TemporaryDirectory(prefix="eb-card-") as tmp:
         tree = Path(tmp) / "tree"
-        git("worktree", "add", "--detach", "-q", str(tree), base)
+        with batch.worktree_change():
+            git("worktree", "add", "--detach", "-q", str(tree), base)
         try:
             provision(tree)
             for src, name in private_inputs():
@@ -211,7 +212,8 @@ def checkout(base):
                 shutil.copytree(cache, tree / "build/routine-batch/probe-cache")
             yield tree
         finally:
-            git("worktree", "remove", "--force", str(tree))
+            with batch.worktree_change():
+                git("worktree", "remove", "--force", str(tree))
 
 
 def verified(folder):

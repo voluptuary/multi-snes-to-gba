@@ -112,6 +112,20 @@ class Expressions(TestCase):
         self.assertIn("(p ^ 65535u)", negative)
         self.assertIn("(0u ^ 65535u)", negative)
 
+    def test_control_does_not_consume_or_extend_proposal_limits(self):
+        rule = rules.Rule(123, "RTL", False, ())
+        # 30 names and 29 additions use 118 AST nodes before corruption.
+        expr = "+".join(["a"]*30)
+        proposal = dict(a=expr, x="x".ljust(512), y="y", p="p")
+        answer = json.dumps(proposal).ljust(8192)
+        self.assertIn(rules.expression(expr, rule.inputs), rule.render(answer))
+        self.assertEqual(rule.negative(answer).count("^ 65535u"), 4)
+        for bad in (answer+" ", json.dumps(dict(proposal, a=expr+"+a")),
+                    json.dumps(dict(proposal, x="x".ljust(513)))):
+            for render in (rule.render, rule.negative):
+                with self.assertRaises(ValueError):
+                    render(bad)
+
     def test_index_limit_matches_sampled_range(self):
         self.assertIsNone(rules.Rule(1, "RTL", False, ()).index_limit)
         self.assertEqual(rules.Rule(1, "RTL", False, (), index="a*2").index_limit, 15)

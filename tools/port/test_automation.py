@@ -1,5 +1,7 @@
+import fcntl
 from pathlib import Path
 import sqlite3
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -7,6 +9,35 @@ from tools.port import automation, routine_workers as workers
 
 
 class Automation(unittest.TestCase):
+    def test_worker_and_card_lock_only_git_mutations_in_common_directory(self):
+        batch = automation.batch
+        with TemporaryDirectory() as tmp:
+            common = Path(tmp)
+            events = []
+
+            def probe(locked):
+                with (common / "eb-worktrees.lock").open("a") as handle:
+                    if locked:
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    else:
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def git(*args):
+                if args == ("rev-parse", "--path-format=absolute", "--git-common-dir"):
+                    return str(common)
+                probe(True)
+                events.append(args[:2])
+                if args[1] == "add":
+                    Path(args[-2]).mkdir()
+
+            with patch.object(batch, "git", git), patch.object(automation, "git", git), \
+                    patch.object(automation, "ROOT", common), patch.object(automation, "private_inputs", list):
+                with automation.checkout("HEAD"), batch.worker_worktree("HEAD"):
+                    probe(False)
+                probe(False)
+            self.assertEqual(events, [("worktree","add")]*2+[("worktree","remove")]*2)
+
     def test_replay_recipes_uses_comparison_only(self):
         from tools.port.engineering_queue import Engineering
         run = Engineering.__new__(Engineering)

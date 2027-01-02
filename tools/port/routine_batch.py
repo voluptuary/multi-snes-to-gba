@@ -223,6 +223,15 @@ def git(*args, cwd=ROOT, data=None):
 
 
 @contextmanager
+def worktree_change():
+    """Git scans sibling admin directories during add/remove, even for detached trees."""
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    with (common / "eb-worktrees.lock").open("a") as lock:
+        flock(lock, LOCK_EX)
+        yield
+
+
+@contextmanager
 def worker_worktree(parent):
     # Keep project config discovery outside the shared checkout. OpenCode
     # evaluates rules in order; only these three exceptions follow deny-all.
@@ -237,7 +246,8 @@ def worker_worktree(parent):
     }
     with TemporaryDirectory(prefix="eb-worker-") as tmp:
         folder = Path(tmp) / "job"
-        git("worktree", "add", "-q", "--no-checkout", "--detach", str(folder), parent)
+        with worktree_change():
+            git("worktree", "add", "-q", "--no-checkout", "--detach", str(folder), parent)
         try:
             with (folder / "opencode.json").open("x") as stream:
                 json.dump(config, stream, indent=2)
@@ -245,7 +255,8 @@ def worker_worktree(parent):
             (folder / "context").mkdir()
             yield folder
         finally:
-            git("worktree", "remove", "--force", str(folder))
+            with worktree_change():
+                git("worktree", "remove", "--force", str(folder))
 
 
 def publish(folder, ref, parent, game, unit, cases, digest):
