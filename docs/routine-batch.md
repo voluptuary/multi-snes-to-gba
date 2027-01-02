@@ -87,7 +87,7 @@ Follow `STATUS.md` and `build/routine-batch/lanes.log` **in the automation
 checkout**. Under `build/routine-batch/`, `lanes.sqlite` owns claims,
 reservations and cooldowns. Old manifest history is imported read-only and
 deduplicated. `replay.sqlite`, `routines.tsv` and `task-cards.jsonl` are
-verification outputs, not additional queues. Inspect `local.log`, `free.log`,
+verification outputs, not additional queues. Inspect `local.log`, `free-*.log`,
 `opencode.log` or `codex.log` on gate failure. Repair the cause before
 resuming. Interrupted claims retain ownership and calls remain charged.
 
@@ -320,7 +320,13 @@ applicable source image, including a corrupted caller return control. The
 ordinary dependency sweep and cartridge gates still apply. No gameplay
 binding or transitive caller coverage is inferred.
 
-DeepSeek, Flint and Iceman have independent cooldowns. Prefer DeepSeek for
+The service can dispatch DeepSeek, Flint and Iceman concurrently. Each
+model holds one card through verification. Selection excludes busy models
+and independent cooldowns before claiming a card. The two subscription
+lanes still run one job each. Model work can start during local replay.
+At most two private replays run at once, and integration remains serialized.
+The foreground `once` command keeps
+its single job per lane. Prefer DeepSeek for
 at least 20 instructions or 10 outputs, Flint for at least 13 instructions
 or 8 outputs below that tier, and weight routine work 4:1:1 in favor of
 Iceman (`EB_ICEMAN_WEIGHT`, reservations in the last five hours). These

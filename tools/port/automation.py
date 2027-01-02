@@ -1,7 +1,7 @@
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 from hashlib import sha256
 import json
@@ -23,6 +23,7 @@ BRANCH = "auto/integration"
 SESSION = "eb-lanes"
 LOCK = threading.Lock()
 MERGE = threading.Lock()
+REPLAY_SLOTS = threading.BoundedSemaphore(2)
 RECIPES = "port/recipes.json"
 LANES = ("free", "codex", "opencode")
 
@@ -242,8 +243,9 @@ def gates(tree, log, collection=False, *, candidate=None):
                         *([["make", "collection-check"]] if collection else []),
                         *([] if candidate else [replay])):
             try:
-                subprocess.run(command, cwd=tree, env=env, check=True, stdout=stream, stderr=subprocess.STDOUT,
-                               timeout=5400)
+                with REPLAY_SLOTS if command is replay else nullcontext():
+                    subprocess.run(command, cwd=tree, env=env, check=True, stdout=stream,
+                                   stderr=subprocess.STDOUT, timeout=5400)
             except subprocess.CalledProcessError as exc:
                 if command is replay and candidate and exc.returncode == 3:
                     key, error = json.loads((tree / "build/routine-batch/candidate-error.json").read_text())
@@ -495,25 +497,45 @@ def attempt(db, lane, item, home, models):
         raise ValueError("invalid output set")
     for expression in answer.values():
         batch.engineering_rules.expression(expression, contract["inputs"])
-    revision = integrate(base, contract["id"], answer, before, OUT / (lane+".log"))
+    log = lane
+    if lane == "free" and len(models) == 1:
+        log = "free-" + model.split("/")[-1]
+    print(lane, model, "verifying", blocker, "in", log+".log", flush=True)
+    revision = integrate(base, contract["id"], answer, before, OUT / (log+".log"))
     finish(db, blocker, "verified", revision=revision)
 
 
-def loop(lane, once, stop):
+def next_job(db, lane, models, busy, now):
+    row = db.execute("select due from accounts where lane=?", (lane,)).fetchone()
+    if row and row[0] > now:
+        return None, (), row[0]-now
+    if lane == "free":
+        cooling = dict(db.execute("select lane,due from accounts where due>?", (now,)))
+        ready = [m for m in models if m not in cooling and m not in busy]
+        if not ready:
+            return None, (), min([cooling[m]-now for m in models if m in cooling]+[10])
+    cards = [json.loads(line) for line in (OUT / "task-cards.jsonl").read_text().splitlines()]
+    known = json.loads((OUT / "contracts.json").read_text())
+    item = claim(db, lane, cards, now, known)
+    if lane == "free" and item:
+        model = free_route(db, ready, now, known[item[0]["blocker"]])
+        busy.add(model)
+        models = (model,)
+    return item, models, 0
+
+
+def loop(lane, once, stop, busy):
     db = connect()
     home = workers.codex.HOME if lane == "codex" else None
     models = {"free": workers.FREE, "codex": workers.CODEX, "opencode": workers.GPT}[lane]
     while not stop.is_set():
         with LOCK:
-            cards = [json.loads(line) for line in (OUT / "task-cards.jsonl").read_text().splitlines()]
-            row = db.execute("select due from accounts where lane=?", (lane,)).fetchone()
-            delay = max(0, row[0]-time.time()) if row else 0
-            item = None if delay else claim(db, lane, cards, time.time())
+            item, routes, delay = next_job(db, lane, models, busy, time.time())
         if item:
             status(db)
             print(lane, "claimed", item[0]["blocker"], flush=True)
             try:
-                attempt(db, lane, item, home, models)
+                attempt(db, lane, item, home, routes)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
                 stop.set()
                 finish(db, item[0]["blocker"], "infrastructure: "+type(exc).__name__, delay=60)
@@ -523,6 +545,10 @@ def loop(lane, once, stop):
                 if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
                     reason = str(exc)[:400]
                 finish(db, item[0]["blocker"], reason)
+            finally:
+                if lane == "free":
+                    with LOCK:
+                        busy.remove(routes[0])
             state, reason = db.execute("select state,reason from cards where id=?",
                                        (item[0]["blocker"],)).fetchone()
             print(lane, state, reason, flush=True)
@@ -801,6 +827,12 @@ def local_pass(db, pending):
             del pending[key]
 
 
+def write_contracts(pending):
+    tmp = OUT / "contracts.tmp"
+    tmp.write_text(json.dumps(pending))
+    tmp.replace(OUT / "contracts.json")
+
+
 def run(once):
     with (OUT / "service.lock").open("a") as lock, (OUT / "lock").open("a") as batch_lock:
         for handle in (lock, batch_lock):
@@ -815,17 +847,19 @@ def run(once):
         db = connect()
         migrate(db)
         recover(db)
-        local_pass(db, pending)
-        # Reread the actual post-replay ranking, including newly exposed
-        # parents. The startup gap report must not masquerade as live state.
-        pending = audit_contracts(publish=True)
-        tmp = OUT / "contracts.tmp"
-        tmp.write_text(json.dumps(pending))
-        tmp.replace(OUT / "contracts.json")
+        if once:
+            local_pass(db, pending)
+            pending = audit_contracts(publish=True)
+        write_contracts(pending)
         stop = threading.Event()
-        with ThreadPoolExecutor(3) as pool:
-            jobs = [pool.submit(loop, lane, once, stop) for lane in LANES]
+        busy = set()
+        lanes = LANES if once else LANES + ("free",)*(len(workers.FREE)-1)
+        with ThreadPoolExecutor(len(lanes)) as pool:
+            jobs = [pool.submit(loop, lane, once, stop, busy) for lane in lanes]
             try:
+                if not once and any(rule.get("local") for rule in pending.values()):
+                    local_pass(db, pending)
+                    write_contracts(audit_contracts(publish=True))
                 while not all(job.done() for job in jobs):
                     for job in jobs:
                         if job.done():

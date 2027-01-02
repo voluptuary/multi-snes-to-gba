@@ -11,6 +11,31 @@ from tools.port import automation as lanes
 
 
 class LaneTest(unittest.TestCase):
+    def test_free_jobs_reserve_distinct_models_and_cards_until_release(self):
+        (self.root/"task-cards.jsonl").write_text("\n".join(map(json.dumps, self.cards)))
+        busy = set()
+        models = lanes.workers.FREE
+        lanes.pause(self.db, models[1], 20, "transport")
+        jobs = [lanes.next_job(self.db, "free", models, busy, 10) for _ in range(3)]
+        self.assertEqual(busy, {models[0], models[2]})
+        self.assertEqual([job[0][0]["blocker"] for job in jobs[:2]], ["3", "2"])
+        self.assertIsNone(jobs[2][0])
+        self.assertEqual(self.db.execute("select count(*) from cards").fetchone(), (2,))
+        item, route, _ = lanes.next_job(self.db, "free", models, busy, 20)
+        self.assertEqual(route, (models[1],))
+        self.assertEqual(item[0]["blocker"], "1")
+        self.assertEqual(self.db.execute("select count(*) from calls").fetchone(), (0,))
+
+    def test_unavailable_free_routes_leave_unowned_work_for_premium(self):
+        (self.root/"task-cards.jsonl").write_text(json.dumps(self.cards[0]))
+        models = lanes.workers.FREE
+        for model in models:
+            lanes.pause(self.db, model, 100, "limit")
+        self.assertIsNone(lanes.next_job(self.db, "free", models, set(), 10)[0])
+        job, routes, _ = lanes.next_job(self.db, "opencode", lanes.workers.GPT, set(), 10)
+        self.assertEqual(job[0]["blocker"], "1")
+        self.assertEqual(routes, lanes.workers.GPT)
+
     def test_transport_failure_is_recorded_without_leaking_or_pausing_other_models(self):
         item = lanes.claim(self.db, "free", self.cards, 0)
         with patch.object(lanes, "git"), patch.object(lanes, "verified"), \
